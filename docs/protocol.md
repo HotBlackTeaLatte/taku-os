@@ -14,7 +14,7 @@ Failure: `{"protocol":"taku/0.1","type":"response","id":"req-1","ok":false,"erro
 | --- | --- | --- | --- |
 | `methods.list` | `{}` | Array of the methods this repository implements | No device. Separate from the research capability list |
 | `capabilities.list` | `{}` | The capability list as stored | Includes research, emulator and physical-device status. Not every listed capability is a callable method |
-| `extensions.list` | `{}` | Registry array | Currently only the trusted local `device-report` |
+| `extensions.list` | `{}` | Registry array | Currently the trusted local `device-report` and [`screen-owner`](../examples/extensions/screen-owner/README.md) |
 | `system.info` | `{}` | model/manufacturer/androidRelease/apiLevel/securityPatch/abi/buildType/selinux/callerUid strings | getprop, getenforce, id. Does not read unique device identifiers |
 | `displays.status` | `{}` | displayIds:number[]; background:{displayId,active} or null | cmd display. `active` requires that the dynamic ID still exists |
 | `tasks.status` | `{}` | tasks:{id,state}[]; source/includesPrompts/includesResults | The existing task service `state.json`. Needs root or system UID and a readable filesystem path |

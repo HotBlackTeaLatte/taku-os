@@ -1,3 +1,4 @@
 [
- {"id":"device-report","title":"Live device capability report","entrypoint":"examples/extensions/device-report/index.mjs","capabilities":["system.info","displays.status","tasks.status"],"permissions":["authorized-adb-shell-or-on-device-shell","root-for-task-metadata"],"status":"experimental","version":"0.1.0"}
+ {"id":"device-report","title":"Live device capability report","entrypoint":"examples/extensions/device-report/index.mjs","capabilities":["system.info","displays.status","tasks.status"],"permissions":["authorized-adb-shell-or-on-device-shell","root-for-task-metadata"],"status":"experimental","version":"0.1.0"},
+ {"id":"screen-owner","title":"Screen owner focus check","entrypoint":"examples/extensions/screen-owner/index.mjs","capabilities":["displays.status"],"permissions":["authorized-adb-shell-or-on-device-shell"],"status":"experimental","version":"0.1.0"}
 ]
