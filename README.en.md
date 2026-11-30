@@ -24,11 +24,37 @@ This repository contains the Taku OS system ROM and documentation, but not the s
 
 ## Yours to shape, everywhere
 
-Say what you need. Keep what works.
+Say what you need. Keep what works. Click any video to watch it in full.
 
-- **A home screen made for you.** Say, "Track my half-marathon training." The agent creates a home screen with your plan, input fields, and buttons. Refine it through conversation, save it, and come back to it later.
-- **Can't find the app you need? Build one.** Describe what you want. The agent writes the code, compiles it, installs it on your phone, and opens it.
-- **Settings, without the search.** No more digging through menus. Ask the agent to change supported system settings for you.
+### A home screen made for you
+
+Say “I need a change of mood”, and Taku repaints your wallpaper and builds matching widgets that actually work. Refine it through conversation, save it, and come back to it later.
+
+<a href="docs/media/cases/playground-mood.mp4"><img src="docs/media/cases/playground-mood.gif" alt="A home screen made for you" width="100%"></a>
+<p align="right"><sub>Web demo · sample data</sub></p>
+
+### A Feed you shape
+
+Ask for a plant diary, and Taku puts a watering card with reminders at the top of your Feed.
+
+<a href="docs/media/cases/playground-plant.mp4"><img src="docs/media/cases/playground-plant.gif" alt="A plant diary card on the Feed" width="100%"></a>
+<p align="right"><sub>Web demo · sample data</sub></p>
+
+Say “Less Instagram, more about my Kyoto trip”, and Taku turns Instagram down and puts a trip countdown in its place.
+
+<a href="docs/media/cases/playground-less.mp4"><img src="docs/media/cases/playground-less.gif" alt="Tuning the Feed" width="100%"></a>
+<p align="right"><sub>Web demo · sample data</sub></p>
+
+### Can't find the app you need? Build one.
+
+Photograph a menu and ask for an app. The agent writes the code, compiles it, installs it, and opens an ordering app with dish photos, nutrition estimates, and a meal log.
+
+<a href="docs/media/cases/menu-scan.mp4"><img src="docs/media/cases/menu-scan.gif" alt="Menu scan to ordering app" width="100%"></a>
+<p align="right"><sub>Pixel 9 · real device · camera and menu kit in review: <a href="https://github.com/Taku-OS/taku-os/pull/58">#58</a></sub></p>
+
+### Settings, without the search
+
+No more digging through menus. Ask the agent to change supported system settings for you.
 
 ## Eyes and ears
 
@@ -40,10 +66,46 @@ With Taku OS, the agent can use your phone's hardware to interact with the world
 
 ## Intelligence everywhere
 
+The agent isn't stuck inside one app. It works across your apps, gets things ready before you ask, and is always within reach.
+
+### Across apps
+
+Ask for a table for four, and Taku reads the group chat in WhatsApp, finds a place in Google Maps and TableCheck that suits everyone, and books it once you pick.
+
+<a href="docs/media/cases/playground-dinner.mp4"><img src="docs/media/cases/playground-dinner.gif" alt="Across apps" width="100%"></a>
+<p align="right"><sub>Web demo · sample data</sub></p>
+
+On a real phone, the agent does this on a background screen while you keep using yours. It runs a poll in the group, books the table, adds it to your calendar, and prepares a ride.
+
+<a href="docs/media/cases/group-dinner.mp4"><img src="docs/media/cases/group-dinner.gif" alt="Group dinner on a real phone" width="100%"></a>
+<p align="right"><sub>Pixel 9 · real device</sub></p>
+
+### Ready before you ask
+
+Screenshot a post about Kyoto, and Taku checks you in for your flight, finds a hotel near Gion, and puts the whole trip in one panel.
+
+<a href="docs/media/cases/playground-kyoto.mp4"><img src="docs/media/cases/playground-kyoto.gif" alt="Ready before you ask" width="100%"></a>
+<p align="right"><sub>Web demo · sample data</sub></p>
+
+Save a post to Notebook. When you later walk near the place it mentions, Taku brings back the post and offers directions.
+
+<a href="docs/media/cases/notebook-recall.mp4"><img src="docs/media/cases/notebook-recall.gif" alt="Notebook recall nearby" width="100%"></a>
+<p align="right"><sub>Pixel 9 · real device</sub></p>
+
+### Watch it work
+
+Ask for a file-upload animation. The agent finds the motion reference you saved and builds a Figma prototype on a background screen you can watch.
+
+<a href="docs/media/cases/figma-prototype.mp4"><img src="docs/media/cases/figma-prototype.gif" alt="Saved post to Figma prototype" width="100%"></a>
+<p align="right"><sub>Pixel 9 · real device · Figma pieces in review: <a href="https://github.com/Taku-OS/taku-os/pull/82">#82</a>, <a href="https://github.com/Taku-OS/taku-os/pull/75">#75</a></sub></p>
+
+### Always within reach
+
 - **Tap and speak.** Tap the voice input at the bottom of the screen and say what you need.
 - **Hold the side button.** Enter voice mode and keep the conversation going.
 - **Go Live.** Talk with the agent in real time and let it work while you continue using your phone.
-- **What would you build?** We're curious what AI can do with access to system-level capabilities. Bring your ideas, experiment with Taku OS, and show us what a phone could do.
+
+**What would you build?** We're curious what AI can do with access to system-level capabilities. Bring your ideas, experiment with Taku OS, and show us what a phone could do. To see the code behind each real-device video, read [docs/cases.md](docs/cases.md).
 
 ## Get started
 
@@ -88,6 +150,7 @@ After trying Taku OS, you can modify the system code directly or start by buildi
 | Guides and API reference | [docs.taku.ai](https://docs.taku.ai) |
 | Current status by device | [docs/current-status.md](docs/current-status.md) |
 | Plugin development | [docs/plugins/README.md](docs/plugins/README.md) |
+| Real-device cases | [docs/cases.md](docs/cases.md) |
 | Philosophy | [PHILOSOPHY.md](PHILOSOPHY.md) |
 
 ## Architecture
