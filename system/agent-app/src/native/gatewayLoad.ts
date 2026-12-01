@@ -51,7 +51,7 @@ const READS: ReadonlySet<string> = new Set([
   'listThreads', 'readSession', 'resumeThread', 'composer/read', 'composer/receipt', 'composer/options/read',
   'getWorkspaces', 'requests/list', 'requests/read', 'readTaskDetail', 'workspaces/list', 'workspaces/apps',
   'workspaces/preview', 'workspaces/executionStatus', 'capture/read', 'accounts/read', 'accounts/keys',
-  'mainReply', 'readMatter', 'audioCapabilities', 'readSystemAi', 'readAppPermissions',
+  'mainReply', 'readMatter', 'audioCapabilities', 'readSystemAi', 'readAppPermissions', 'takuAccountRead',
 ]);
 /** Whether [action] may simply be asked again when the gateway answers BUSY. */
 export const isGatewayRead = (action: string): boolean => READS.has(action);

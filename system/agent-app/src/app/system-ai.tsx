@@ -40,6 +40,7 @@ import {
 } from "../model/appPermissions";
 import { createNativeAppPermissionsRepository } from "../model/appPermissionsRepository";
 import { AgyGeminiAccount, ChatGptAccount, OpenRouterKeys } from "../settings/AccountSettings";
+import { TakuCreditsAccount, type TakuAccountState } from "../settings/TakuCreditsAccount";
 import { ModelRouting } from "../settings/ModelRouting";
 import { useChatAppearance } from "../chat/chatTheme";
 import { saveChatAppearance } from "../native/chatAppearance";
@@ -68,6 +69,7 @@ type State = {
   usage: UsageRecord[];
   audioAvailable: boolean;
   providers: { name: string; configured: boolean }[];
+  takuAccount?: TakuAccountState;
 };
 type UsageRecord = {
   consumer: string;
@@ -234,6 +236,25 @@ function Label({
     </Text>
   );
 }
+/** One line for the Taku Credits row: who is signed in, the balance, and whether it can be used. */
+function takuCreditsSummary(account: TakuAccountState | undefined, t: SystemAiText): string {
+  switch (account?.authState) {
+    case "signed_in":
+    case "refreshing": {
+      const parts = [account.email || t("takuCreditsSignedIn")];
+      if (typeof account.creditsBalance === "number")
+        parts.push(t("takuCreditsBalance").replace("{balance}", account.creditsBalance.toFixed(2)));
+      parts.push(account.transientOffline ? t("takuCreditsOffline")
+        : account.providerRegistered ? t("takuCreditsAvailable") : t("takuCreditsConnecting"));
+      return parts.join(" · ");
+    }
+    case "oauth_pending": return t("takuCreditsSigningIn");
+    case "expired": return t("takuCreditsExpired");
+    case "locked_boot": return t("takuCreditsLocked");
+    default: return t("takuCreditsSignedOut");
+  }
+}
+
 function Row({
   title,
   sub,
@@ -294,6 +315,7 @@ function FeatureIcon({ name, color }: { name: string; color: string }) {
     text: <Path d="M4 5h16M12 5v14M8 19h8M5 9v-4M19 9v-4" />,
     manage: <><Rect x="4" y="4" width="16" height="16" rx="3" /><Path d="M8 9h8M8 13h8M8 17h5" /></>,
     shield: <><Path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z" /><Path d="m9 12 2 2 4-4" /></>,
+    account: <><Circle cx="12" cy="8.5" r="3.5" /><Path d="M5 20a7 7 0 0 1 14 0" /></>,
   };
   return <Svg width={24} height={24} viewBox="0 0 24 24" {...common}>{paths[name]}</Svg>;
 }
@@ -399,6 +421,8 @@ function ManagementDetails({ section, palette, accountText, onUpdated, onManagem
       <AgyGeminiAccount palette={palette} t={accountText} onChanged={onUpdated} />
       <View style={[styles.divider, { backgroundColor: palette.line }]} />
       <OpenRouterKeys palette={palette} t={accountText} onChanged={onUpdated} />
+      <View style={[styles.divider, { backgroundColor: palette.line }]} />
+      <TakuCreditsAccount palette={palette} t={accountText} onChanged={onUpdated} />
       <View style={[styles.divider, { backgroundColor: palette.line }]} />
       <Row palette={palette} title="Manage Magpie services" sub="Manage provider credentials and model routing in the Magpie console" onPress={onManagement} />
     </> : null}
@@ -785,6 +809,16 @@ export default function SystemAiScreen() {
                 <Label color={palette.ink} size={14} style={{ flex: 1 }}>{provider.name}</Label>
                 <Label color={palette.sub} size={13}>{provider.configured ? "Credential configured" : "No credential"}</Label>
               </View>)}
+            </View>
+            <View style={[styles.card, { backgroundColor: palette.card, marginTop: 12 }]}>
+              <Row
+                palette={palette}
+                title={t("takuCreditsTitle")}
+                sub={takuCreditsSummary(data.takuAccount, t)}
+                issue={data.takuAccount?.authState === "expired" ? t("takuCreditsExpired") : undefined}
+                icon="account"
+                onPress={() => setSection("account")}
+              />
             </View>
             <View style={styles.section}>
               <Label color={palette.ink} size={18} medium>Apps and features</Label>

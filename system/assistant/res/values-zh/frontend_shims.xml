@@ -5,4 +5,11 @@
  <string name="taku_link_unavailable">Taku 无法打开此链接。</string>
  <string name="taku_settings_unavailable">Taku AI 设置暂不可用。</string>
  <string name="taku_home_unavailable">Taku 主屏幕暂不可用。</string>
+ <string name="taku_account_signed_in">已登录 Taku Credits。</string>
+ <string name="taku_account_oauth_implicit">未使用授权码，已拒绝本次登录，请重试。</string>
+ <string name="taku_account_oauth_expired">Google 登录已超时，请重试。</string>
+ <string name="taku_account_oauth_cancelled">已取消 Google 登录。</string>
+ <string name="taku_account_oauth_state">此登录链接已失效，请重新发起登录。</string>
+ <string name="taku_account_offline">网络不可用，请检查网络后重试。</string>
+ <string name="taku_account_sign_in_failed">未能完成 Taku Credits 登录，请重试。</string>
 </resources>

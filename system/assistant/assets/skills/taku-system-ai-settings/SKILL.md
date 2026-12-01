@@ -22,8 +22,8 @@ content call --uri content://org.agentos.assistant.open-access --method manageSy
 ```
 
 `readSystemAi` returns `enabled`, `connected`, `assistantMode`, `assistantModel`,
-`jevEnabled`, `models`, `groups`, `bindings`, `providers`, `apps`, `usage`, and
-`audioAvailable`. `apps` contains `{id,name,enabled}` for each registered consumer.
+`jevEnabled`, `models`, `groups`, `bindings`, `providers`, `apps`, `usage`,
+`audioAvailable`, and `takuAccount`. `apps` contains `{id,name,enabled}` for each registered consumer.
 `providers` contains `{name,configured}` without credentials. `usage` contains
 `{consumer,model,at,elapsedMs,status,code}` for retained system AI calls.
 `at` is epoch milliseconds. Requests, responses, images, and credentials are absent.
@@ -111,6 +111,53 @@ Any other value reads as `dark`. The settings page writes the same key; if Andro
 write it says so and keeps the previous appearance. Where the device cannot blur (battery saver, no
 GPU blur) the window shows an opaque fallback instead: `#121212` for Dark, `#E3E3E3` for Light.
 
+
+## Taku Account (Taku Credits fallback)
+
+The built-in `taku-credits` provider is a secondary fallback channel for already-registered `taku.ai` users to spend Taku Credits. Configured BYOK providers and personal subscriptions (such as ChatGPT subscription) retain strictly higher priority. Signing in or out of Taku Credits never overwrites existing BYOK keys, ChatGPT connection mode, or Taku Audio voice settings.
+
+Non-secret account status is mirrored in `Settings.Global` (updated by the same `TakuAuthManager` owner as the Taku Credits UI):
+
+```sh
+settings get global taku_account_state
+```
+
+`taku_account_state` contains sanitized JSON only (`authState`, `userUnlocked`, `providerId`, `providerRegistered`, `transientOffline`, `priorityHint`, `email`, `creditsBalance`, `creditsUpdatedAt`). Access tokens, refresh tokens, passwords, Keystore keys, and local relay tokens never enter Settings, command logs, or responses.
+
+The Taku AI page is the only GUI for this account: open **Taku AI → Accounts and model services**
+(`/system-ai?section=account`, or the **Taku Credits** row under **Account and connection**). Its Taku
+Credits card signs in with Google or email, shows the balance, refreshes and signs out through the same
+native `TakuAuthManager` authority as the methods below.
+
+All account actions are available via `content://org.agentos.assistant.open-access` (with `taku.control` required for `taku_account/status`, `taku.root` required for mutating methods, and the primary Android user guard). Signing in (`login_password`, `login_oauth_start`) and signing out change whose Taku Credits the device spends, so, like `jev/connect`, they accept only trusted callers (root, system, shell, platform-signed) whatever the Permission Center grants; other apps get `PERMISSION_DENIED`.
+
+```sh
+content call --uri content://org.agentos.assistant.open-access --method taku_account/status
+content call --uri content://org.agentos.assistant.open-access --method taku_account/login_password --arg '{"email":"user@example.com","password":"..."}'
+content call --uri content://org.agentos.assistant.open-access --method taku_account/login_oauth_start --arg '{"launchBrowser":true}'
+content call --uri content://org.agentos.assistant.open-access --method taku_account/cancel_oauth
+content call --uri content://org.agentos.assistant.open-access --method taku_account/refresh
+content call --uri content://org.agentos.assistant.open-access --method taku_account/logout
+content call --uri content://org.agentos.assistant.open-access --method taku_account/clear_expired
+```
+
+Underscore aliases (`taku_account_status`, `taku_account_login_password`, `taku_account_login_oauth_start`, `taku_account_cancel_oauth`, `taku_account_refresh`, `taku_account_logout`, `taku_account_clear_expired`) are also accepted. Shell/root callers may alternatively supply `"passwordFile"` instead of `"password"` on `taku_account/login_password` to avoid exposing credentials in command arguments. Only a regular file of at most 4096 bytes is read (trailing newlines are dropped); a missing, unreadable, special (for example `/dev/zero`) or larger file returns `ERR_INVALID_ARGUMENT`. Because `org.agentos.assistant` runs as `system_app` (UID 1000), `/data/local/tmp` (`shell_data_file`) is denied by SELinux, so place `passwordFile` in an app-readable location (for example `/data/user/0/org.agentos.assistant/cache/` with matching label) or pass `"password"` directly. Unknown keys return `UNSUPPORTED_PARAMETER`.
+
+| Method | Parameters | Response (`Bundle.result` `ok:true`) | Error codes |
+| --- | --- | --- | --- |
+| `taku_account/status` | None | Sanitized `TakuAccountState` JSON | `PERMISSION_DENIED`, `ERR_USER_LOCKED` |
+| `taku_account/login_password` | `email`, `password` (or `passwordFile` for root/shell) | Verified `TakuAccountState` JSON (`signed_in`) | `PERMISSION_DENIED`, `ERR_USER_LOCKED`, `ERR_INVALID_ARGUMENT`, `ERR_INVALID_CREDENTIALS`, `ERR_TRANSIENT_OFFLINE` |
+| `taku_account/login_oauth_start` | Optional `redirectUri` (`redirect_uri`), optional boolean `launchBrowser` | `{authState:"oauth_pending", authorizeUrl, redirectUri, browserLaunched?}` | `PERMISSION_DENIED`, `ERR_USER_LOCKED`, `ERR_ALREADY_SIGNED_IN`, `ERR_INVALID_REDIRECT_URI`, `ERR_INVALID_ARGUMENT` |
+| `taku_account/cancel_oauth` | None | `TakuAccountState`; a pending Google sign-in returns to `signed_out`, any other state is unchanged | `PERMISSION_DENIED`, `ERR_USER_LOCKED` |
+| `taku_account/refresh` | None | Refreshed `TakuAccountState` with `creditsBalance` | `PERMISSION_DENIED`, `ERR_USER_LOCKED`, `ERR_NOT_SIGNED_IN`, `ERR_TRANSIENT_OFFLINE`, `ERR_TOKEN_EXPIRED` |
+| `taku_account/logout` | None | Cleared `TakuAccountState` (`signed_out`, `providerRegistered:false`) | `PERMISSION_DENIED`, `ERR_USER_LOCKED` |
+| `taku_account/clear_expired` | None | `TakuAccountState`; `expired` returns to `signed_out` so a new sign-in can start, any other state is unchanged | `PERMISSION_DENIED`, `ERR_USER_LOCKED` |
+
+`providerRegistered` reports whether the broker has confirmed the `taku-credits` provider for the current session. Right after a sign-in it can briefly be `false` while the broker or Magpie is starting; the assistant retries the registration on the next unlock and each time the broker starts its observer service (about once a minute). A sign-out takes effect immediately even if the broker is down, and the provider is removed on the same retry. A stored session that can no longer be decrypted (for example after a Keystore reset) is deleted and reported as `expired`.
+
+Limitations and upstream boundary:
+- Google OAuth (`taku_account/login_oauth_start`) generates the PKCE authorization URL and optionally opens the system browser; completing third-party Google sign-in and consent remains interactive in the browser and redirects back to `taku-account://auth/callback`, which opens the Taku AI account page. All other operations (`status`, `login_password`, `cancel_oauth`, `refresh`, `logout`, `clear_expired`) execute end-to-end without GUI interaction.
+- On-device UI and Agent APIs are login-only (no signup or password reset flows); use an existing `taku.ai` account.
 
 ## Taku Audio settings
 

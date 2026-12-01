@@ -5,4 +5,11 @@
  <string name="taku_link_unavailable">Taku couldn\'t open this link.</string>
  <string name="taku_settings_unavailable">Taku AI settings are unavailable.</string>
  <string name="taku_home_unavailable">Taku Home is unavailable.</string>
+ <string name="taku_account_signed_in">Signed in to Taku Credits.</string>
+ <string name="taku_account_oauth_implicit">Sign-in was refused because it did not use an authorization code. Try again.</string>
+ <string name="taku_account_oauth_expired">Google sign-in took too long. Try again.</string>
+ <string name="taku_account_oauth_cancelled">Google sign-in was canceled.</string>
+ <string name="taku_account_oauth_state">This sign-in link is no longer valid. Start the sign-in again.</string>
+ <string name="taku_account_offline">Network unavailable. Check the connection and try again.</string>
+ <string name="taku_account_sign_in_failed">Could not finish signing in to Taku Credits. Try again.</string>
 </resources>

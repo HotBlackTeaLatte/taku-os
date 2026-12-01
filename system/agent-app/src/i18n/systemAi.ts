@@ -52,6 +52,16 @@ const en = {
   noModels: 'No models',
   noAvailableGroupsTitle: 'No available model groups',
   noAvailableGroupsBody: 'Configure a model group supporting this feature in Magpie.',
+  takuCreditsTitle: 'Taku Credits',
+  takuCreditsSignedIn: 'Signed in',
+  takuCreditsBalance: '{balance} Credits',
+  takuCreditsAvailable: 'Available',
+  takuCreditsOffline: 'Offline',
+  takuCreditsConnecting: 'Connecting',
+  takuCreditsSigningIn: 'Finishing Google sign-in',
+  takuCreditsExpired: 'Session expired. Sign in again',
+  takuCreditsLocked: 'Unlock the phone to use',
+  takuCreditsSignedOut: 'Not signed in',
 } as const;
 
 export type SystemAiTextKey = keyof typeof en;
@@ -108,6 +118,16 @@ const zh: Record<SystemAiTextKey, string> = {
   noModels: '暂无模型',
   noAvailableGroupsTitle: '暂无可用模型组',
   noAvailableGroupsBody: '请在 Magpie 中配置支持此功能的模型组。',
+  takuCreditsTitle: 'Taku Credits',
+  takuCreditsSignedIn: '已登录',
+  takuCreditsBalance: '{balance} Credits',
+  takuCreditsAvailable: '可用',
+  takuCreditsOffline: '离线',
+  takuCreditsConnecting: '连接中',
+  takuCreditsSigningIn: '正在完成 Google 登录',
+  takuCreditsExpired: '登录已过期，请重新登录',
+  takuCreditsLocked: '解锁手机后可用',
+  takuCreditsSignedOut: '未登录',
 };
 
 export type SystemAiScene =

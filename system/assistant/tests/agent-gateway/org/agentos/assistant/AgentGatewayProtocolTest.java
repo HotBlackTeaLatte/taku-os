@@ -146,6 +146,20 @@ public final class AgentGatewayProtocolTest {
         check(AgentGatewayProtocol.request("openSettings", "{\"page\":\"account\"}").getString("page").equals("account"));
         rejectsWithCode("INVALID_SETTINGS_PAGE", () -> AgentGatewayProtocol.request("openSettings", "{\"page\":\"login\"}"));
         rejects(() -> AgentGatewayProtocol.request("openMagpieManagement", "{\"url\":\"https://example.com\"}"));
+        check(AgentGatewayProtocol.request("takuAccountRead", "{}").length() == 0);
+        rejects(() -> AgentGatewayProtocol.request("takuAccountRead", "{\"url\":\"https://example.com\"}"));
+        check(AgentGatewayProtocol.request("takuAccountLogin", "{\"email\":\"a@taku.ai\"}").length() == 1);
+        // The password only ever arrives as the secret field's descriptor.
+        rejects(() -> AgentGatewayProtocol.request("takuAccountLogin", "{\"email\":\"a@taku.ai\",\"password\":\"secret\"}"));
+        rejects(() -> AgentGatewayProtocol.request("takuAccountLogin", "{}"));
+        check(AgentGatewayProtocol.request("takuAccountGoogle", "{}").length() == 0);
+        rejects(() -> AgentGatewayProtocol.request("takuAccountGoogle", "{\"redirectUri\":\"https://example.com\"}"));
+        check(AgentGatewayProtocol.request("takuAccountCancel", "{}").length() == 0);
+        check(AgentGatewayProtocol.request("takuAccountClearExpired", "{}").length() == 0);
+        check(AgentGatewayProtocol.request("takuAccountRefresh", "{}").length() == 0);
+        rejects(() -> AgentGatewayProtocol.request("takuAccountRefresh", "{\"password\":\"secret\"}"));
+        check(AgentGatewayProtocol.request("takuAccountLogout", "{}").length() == 0);
+        rejects(() -> AgentGatewayProtocol.request("takuAccountLogout", "{\"command\":\"sh\"}"));
         rejectsWithCode("UNSUPPORTED_PLUGIN_OPERATION", () -> AgentGatewayProtocol.request("pluginManager", "{\"operation\":\"rpc\"}"));
         rejectsWithCode("INVALID_argument", () -> AgentGatewayProtocol.request("pluginManager", "{\"operation\":\"show\",\"argument\":\"\"}"));
         rejectsWithCode("INVALID_name", () -> AgentGatewayProtocol.request("pluginManager", "{\"operation\":\"call-tool\",\"name\":false}"));

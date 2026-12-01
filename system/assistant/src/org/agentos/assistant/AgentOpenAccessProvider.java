@@ -47,7 +47,12 @@ public final class AgentOpenAccessProvider extends ContentProvider {
         Payload(int uid, byte[] bytes) { this.uid = uid; this.bytes = bytes; }
     }
     /** Methods that hand out or replace a credential; trusted callers only. */
-    private static final Set<String> CREDENTIAL_METHODS = new HashSet<>(Arrays.asList("account/login/start", "jev/connect"));
+    private static final Set<String> CREDENTIAL_METHODS = new HashSet<>(Arrays.asList("account/login/start", "jev/connect",
+            // Signing in or out moves the device's Taku Credits spending to another account.
+            "taku_account/login_password", "taku_account_login_password",
+            "taku_account/login_oauth_start", "taku_account_login_oauth_start",
+            "taku_account/logout", "taku_account_logout"));
+    private static final int MAX_PASSWORD_BYTES = 4096;
     @Override public boolean onCreate() { return true; }
     @Override public Bundle call(String method, String arg, Bundle extras) {
         Bundle out = new Bundle();
@@ -80,6 +85,7 @@ public final class AgentOpenAccessProvider extends ContentProvider {
         boolean composer = method.startsWith("composer/") && !AgentGatewayProtocol.COMPOSER_IMPORT.equals(method);
         Context context = getContext();
         if (composer || method.startsWith("capture/") || method.startsWith("accounts/") || method.startsWith("requests/") ||
+                method.startsWith("taku_account/") || method.startsWith("taku_account_") ||
                 method.equals("readTaskDetail") || SYSTEM_AI.contains(method) || TURN_CONTROL.contains(method) ||
                 method.equals("manageAssistant") || method.equals("sessions/removals")) {
             String code = ComposerState.userError(context, caller);
@@ -89,8 +95,9 @@ public final class AgentOpenAccessProvider extends ContentProvider {
             }
         }
         // Credentials stay with trusted callers (root, system, shell, platform-signed), whatever
-        // the Permission Center grants: a ChatGPT sign-in hands out its device code, and a Jev
-        // key replaces the user's own, as Taku Audio refuses Fal key changes.
+        // the Permission Center grants: a ChatGPT sign-in hands out its device code, a Jev key
+        // replaces the user's own, and a Taku sign-in or sign-out changes whose Credits the device
+        // spends, as Taku Audio refuses Fal key changes.
         if (CREDENTIAL_METHODS.contains(method)
                 && !AppPermissionCatalog.isTrustedSubject(ctx, caller, AppPermissionCatalog.SCOPE_TAKU_CONTROL)) {
             out.putString("result", error("PERMISSION_DENIED").toString());
@@ -200,6 +207,63 @@ public final class AgentOpenAccessProvider extends ContentProvider {
                         : TaskRequests.cancelQueued(thread, validated.getString("taskId"));
             } else if (SYSTEM_AI.contains(method)) {
                 result = SystemAiUiBridge.execute(context, method, AgentGatewayProtocol.request(method, arg));
+            } else if (method.equals("taku_account/status") || method.equals("taku_account_status")) {
+                only(input);
+                TakuAccountTokenServer.ensureStarted(context);
+                result = TakuAuthManager.get(context).status();
+            } else if (method.equals("taku_account/login_password") || method.equals("taku_account_login_password")) {
+                only(input, "email", "password", "passwordFile");
+                TakuAccountTokenServer.ensureStarted(context);
+                String email = input.optString("email", "");
+                String password = input.optString("password", "");
+                if (password.isEmpty() && input.has("passwordFile")) {
+                    if (!agent) throw new IOException("ERR_INVALID_ARGUMENT");
+                    password = readPasswordFile(input.optString("passwordFile", "").trim());
+                }
+                result = TakuAuthManager.get(context).loginWithPassword(email, password);
+            } else if (method.equals("taku_account/login_oauth_start") || method.equals("taku_account_login_oauth_start")) {
+                only(input, "redirectUri", "redirect_uri", "launchBrowser");
+                if (input.has("launchBrowser") && !(input.get("launchBrowser") instanceof Boolean)) {
+                    throw new IOException("ERR_INVALID_ARGUMENT");
+                }
+                TakuAccountTokenServer.ensureStarted(context);
+                String redirectUri = input.has("redirectUri")
+                        ? input.optString("redirectUri", "")
+                        : input.optString("redirect_uri", "");
+                result = TakuAuthManager.get(context).startGoogleOAuth(redirectUri.isEmpty() ? null : redirectUri);
+                if (input.optBoolean("launchBrowser", false)) {
+                    boolean launched = false;
+                    try {
+                        context.startActivity(
+                                new android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                Uri.parse(result.getString("authorizeUrl")))
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                        launched = true;
+                    } catch (Exception ignored) {
+                    }
+                    result.put("browserLaunched", launched);
+                }
+            } else if (method.equals("taku_account/refresh") || method.equals("taku_account_refresh")) {
+                only(input);
+                TakuAccountTokenServer.ensureStarted(context);
+                result = TakuAuthManager.get(context).refreshAccount();
+            } else if (method.equals("taku_account/logout") || method.equals("taku_account_logout")) {
+                only(input);
+                TakuAccountTokenServer.ensureStarted(context);
+                result = TakuAuthManager.get(context).logout();
+            } else if (method.equals("taku_account/cancel_oauth") || method.equals("taku_account_cancel_oauth")) {
+                only(input);
+                TakuAccountTokenServer.ensureStarted(context);
+                TakuAuthManager manager = TakuAuthManager.get(context);
+                manager.cancelOAuth();
+                result = manager.status();
+            } else if (method.equals("taku_account/clear_expired") || method.equals("taku_account_clear_expired")) {
+                only(input);
+                TakuAccountTokenServer.ensureStarted(context);
+                TakuAuthManager manager = TakuAuthManager.get(context);
+                manager.clearExpired();
+                result = manager.status();
             } else throw new IOException("UNKNOWN_METHOD");
             envelope = new JSONObject().put("ok", true).put("result", result);
             return transport(out, envelope, caller);
@@ -269,6 +333,30 @@ public final class AgentOpenAccessProvider extends ContentProvider {
     @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
     @Override public int update(Uri uri, ContentValues values, String selection, String[] args) { throw new UnsupportedOperationException(); }
     @Override public int delete(Uri uri, String selection, String[] args) { throw new UnsupportedOperationException(); }
+
+    /**
+     * Reads a shell-supplied password file without ever buffering more than the limit: only a
+     * regular file is accepted (not /dev/zero or a FIFO), and anything longer, missing or
+     * unreadable is `ERR_INVALID_ARGUMENT`.
+     */
+    private static String readPasswordFile(String path) throws IOException {
+        if (path.isEmpty()) throw new IOException("ERR_INVALID_ARGUMENT");
+        java.nio.file.Path file = java.nio.file.Paths.get(path);
+        byte[] raw = null;
+        try {
+            if (!java.nio.file.Files.isRegularFile(file)) throw new IOException("ERR_INVALID_ARGUMENT");
+            try (java.io.InputStream in = java.nio.file.Files.newInputStream(file)) {
+                raw = in.readNBytes(MAX_PASSWORD_BYTES + 1);
+            }
+            if (raw.length > MAX_PASSWORD_BYTES) throw new IOException("ERR_INVALID_ARGUMENT");
+            return new String(raw, StandardCharsets.UTF_8).replaceAll("[\\r\\n]+$", "");
+        } catch (IOException | RuntimeException failure) {
+            if ("ERR_INVALID_ARGUMENT".equals(failure.getMessage())) throw (IOException) failure;
+            throw new IOException("ERR_INVALID_ARGUMENT");
+        } finally {
+            if (raw != null) Arrays.fill(raw, (byte) 0);
+        }
+    }
 
     /** Rejects any parameter outside [allowed] (`UNSUPPORTED_PARAMETER`), like the gateway's protocol check. */
     private static void only(JSONObject input, String... allowed) throws IOException {
