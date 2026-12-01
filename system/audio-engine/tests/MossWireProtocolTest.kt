@@ -28,10 +28,12 @@ fun main() {
     val tool = session.getJSONArray("tools").getJSONObject(0)
     check(update.getString("action") == "session.update" && tool.getString("type") == "function" && tool.getString("name") == "taku_agent", "client tool registered")
     val actions = tool.getJSONObject("parameters").getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
-    check((0 until actions.length()).map(actions::getString) == listOf("submit", "steer", "cancel", "status", "confirm"), "Live Talk tool actions")
+    check((0 until actions.length()).map(actions::getString) == listOf("submit", "steer", "cancel", "status", "confirm", "video", "standby", "mute", "stop"), "Live Talk tool actions")
     val toolProperties = tool.getJSONObject("parameters").getJSONObject("properties")
     check(toolProperties.has("taskId") && toolProperties.getJSONObject("optionIndex").getString("type") == "integer", "task and option arguments")
     check(toolProperties.getJSONObject("attachScreen").getString("type") == "boolean", "submit may attach the shared screen")
+    check(toolProperties.getJSONObject("videoSource").getJSONArray("enum").let { a -> (0 until a.length()).map(a::getString) == listOf("screen", "camera", "none") }, "videoSource enum")
+    check(toolProperties.getJSONObject("standbyMode").getJSONArray("enum").let { a -> (0 until a.length()).map(a::getString) == listOf("hot", "cold", "wake") }, "standbyMode enum")
     check(tool.getJSONObject("parameters").getJSONArray("required").length() == 1, "status needs no text")
     val instructions = session.getString("instructions")
     check(instructions.contains("User: hello") && instructions.contains("Assistant: hi there"), "fresh session carries confirmed history")
@@ -93,6 +95,13 @@ fun main() {
     check(event("session.updated", JSONObject().put("error", "bad tool")) == MossWireProtocol.Event.SessionUpdated("bad tool"), "update error surfaced")
     check(event("response.audio.context", JSONObject().put("run_id", "r").put("turn_id", "t").put("chunk_id", "c")) ==
         MossWireProtocol.Event.AudioContext("r", "t", "c"), "audio context")
+    // CON-373 real device payload captured from api.mosi.cn: turn_id and chunk_id are empty strings.
+    check(MossWireProtocol.parse("""{"action":"response.audio.started","data":{"kind":"speech","run_id":"run-2552478a-019e-4ca6-834a-a70bdf15ac46","turn_id":""}}""") ==
+        MossWireProtocol.Event.AudioStarted("run-2552478a-019e-4ca6-834a-a70bdf15ac46", ""), "real MOSS audio.started with empty turn_id")
+    check(MossWireProtocol.parse("""{"action":"response.audio.context","data":{"chunk_id":"","run_id":"run-2552478a-019e-4ca6-834a-a70bdf15ac46","turn_id":""}}""") ==
+        MossWireProtocol.Event.AudioContext("run-2552478a-019e-4ca6-834a-a70bdf15ac46", "", ""), "real MOSS audio.context with empty turn_id/chunk_id")
+    check(MossWireProtocol.parse("""{"action":"response.audio.context","data":{"run_id":"r2"}}""") ==
+        MossWireProtocol.Event.AudioContext("r2", "", ""), "audio.context missing optional turn_id/chunk_id")
     check(event("response.audio.stop", JSONObject().put("run_id", "r").put("turn_id", "t").put("reason", "barge_in")) ==
         MossWireProtocol.Event.AudioStop("r", "t"), "server barge-in")
     check(event("response.interrupted") == MossWireProtocol.Event.Interrupted("", ""), "interrupted without ids")
@@ -107,9 +116,31 @@ fun main() {
     check(summary.calls.map { it.callId } == listOf("k"), "response.done repeats function calls for dedupe")
     check(event("conversation.item.created", JSONObject().put("item", JSONObject().put("call_id", "k"))) == MossWireProtocol.Event.ItemCreated("k"), "item created")
     check(event("error", JSONObject().put("error", JSONObject().put("code", "unknown_call_id"))) == MossWireProtocol.Event.Failure("unknown_call_id"), "error code")
+    check(event("error", JSONObject().put("error", JSONObject().put("type", "billing_error").put("code", "insufficient_credits").put("message", "No credits"))) ==
+        MossWireProtocol.Event.Failure("insufficient_credits", "billing_error", "No credits"), "structured billing error")
     check(event("session.closing", JSONObject().put("code", "draining").put("reconnect", true)) == MossWireProtocol.Event.Closing("draining", true), "closing")
-    check(event("pong") is MossWireProtocol.Event.Ignored, "unknown events ignored")
+    check(event("pong", JSONObject().put("timestamp", 12345L)) == MossWireProtocol.Event.Pong(12345L), "pong parses timestamp")
+    check(event("unknown.future.event") is MossWireProtocol.Event.Ignored, "unknown events ignored")
     rejects("invalid JSON") { MossWireProtocol.parse("{") }
+
+    // CON-373 HTTP & server error classification and signal quality.
+    check(MossWireProtocol.classifyHttpError(402, """{"error":{"type":"billing_error","code":"insufficient_credits"}}""") == "PROVIDER_BILLING", "HTTP 402 billing")
+    check(MossWireProtocol.classifyHttpError(400, """{"error":{"type":"billing_error","code":"insufficient_credits"}}""") == "PROVIDER_BILLING", "body billing error")
+    check(MossWireProtocol.classifyHttpError(401, null) == "PROVIDER_AUTH_FAILED", "HTTP 401 auth")
+    check(MossWireProtocol.classifyHttpError(403, null) == "PROVIDER_AUTH_FAILED", "HTTP 403 auth")
+    check(MossWireProtocol.classifyHttpError(429, null) == "PROVIDER_RATE_LIMITED", "HTTP 429 rate limit")
+    check(MossWireProtocol.classifyHttpError(502, null) == "NETWORK_FAILED", "HTTP 502 network")
+    check(MossWireProtocol.classifyHttpError(0, null) == "NETWORK_FAILED", "transport network failure")
+    check(MossWireProtocol.classifyServerError("insufficient_credits", "billing_error") == "PROVIDER_BILLING", "server billing")
+    check(MossWireProtocol.classifyServerError("invalid_api_key", "authentication_error") == "PROVIDER_AUTH_FAILED", "server auth")
+    check(MossWireProtocol.classifyServerError("rate_limit_exceeded") == "PROVIDER_RATE_LIMITED", "server rate limit")
+    check(MossWireProtocol.classifyServerError("other") == "PROVIDER_REJECTED", "server other rejected")
+    check(MossWireProtocol.connectionQuality(35, 0, false) == "good", "good signal")
+    check(MossWireProtocol.connectionQuality(220, 0, false) == "fair", "fair signal on RTT")
+    check(MossWireProtocol.connectionQuality(50, 60 * 1024L, false) == "fair", "fair signal on queue")
+    check(MossWireProtocol.connectionQuality(450, 0, false) == "poor", "poor signal on RTT")
+    check(MossWireProtocol.connectionQuality(35, 0, true) == "poor", "poor signal when video paused")
+    check(MossWireProtocol.connectionQuality(null, 0, false) == "unknown", "unknown signal before first pong")
 
     // Layered backpressure: video yields long before audio is at risk.
     val policy = MossBackpressure()

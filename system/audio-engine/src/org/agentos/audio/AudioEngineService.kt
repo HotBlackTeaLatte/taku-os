@@ -91,7 +91,12 @@ class AudioEngineService : Service(), LiveVideoHost {
         }
     }
     fun closeHostSessions() { for((_, value) in clients) if(value.first.startsWith("0:") || value.first.startsWith("2000:")) runtime.disconnect(value.first) }
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if(intent?.action == AudioClient.ACTION_PROMOTE_LIVE) {
+            promoteLiveForeground(intent.getBooleanExtra("camera", false), intent.getBooleanExtra("projection", false))
+        }
+        return START_NOT_STICKY
+    }
     override fun onBind(intent: Intent): IBinder = endpoint.binder
     private fun trusted(uid: Int): Boolean = uid == 0 || uid == 2000 || uid == 1000 || packageManager.checkSignatures(uid,applicationInfo.uid) == PackageManager.SIGNATURE_MATCH
     private fun allowedConfig(uid: Int,snapshot: JSONObject?=config): Boolean {
@@ -292,6 +297,27 @@ class AudioEngineService : Service(), LiveVideoHost {
             .put("targetLanguage",request.targetLanguage).put("targetPackage",request.targetPackage).put("output",request.output).put("originalAudio",request.originalAudio)
             .putDictation(runtime.dictationMetadata(owner,id),request.profileId,request.language,runtime.drainDeadlineMonotonicMs(owner,id))
     }
+    private fun promoteLiveForeground(camera: Boolean, projection: Boolean) {
+        val notifications=getSystemService(android.app.NotificationManager::class.java)
+        notifications.createNotificationChannel(android.app.NotificationChannel("audio-reading","Read aloud",android.app.NotificationManager.IMPORTANCE_LOW))
+        synchronized(foregroundLock) {
+            val active=foreground ?: foregroundNotification("Taku Live Talk",LIVE_LISTENING,true).also {
+                foreground=it;foregroundTitle="Taku Live Talk";liveStandbyText=LIVE_LISTENING;liveVideoText=null
+            }
+            foregroundMicrophone=true
+            foregroundCamera=camera
+            foregroundProjection=projection
+            val started=runCatching { startForeground(100,active,foregroundTypes()) }.isSuccess
+            if(!started) {
+                foregroundCamera=false;foregroundProjection=false
+                val micStarted=runCatching { startForeground(100,active,foregroundTypes()) }.isSuccess
+                if(!micStarted) {
+                    foregroundMicrophone=false
+                    runCatching { startForeground(100,active,foregroundTypes()) }
+                }
+            }
+        }
+    }
     private fun showPlaybackNotification(title: String,microphone: Boolean=false) {
         val notifications=getSystemService(android.app.NotificationManager::class.java)
         notifications.createNotificationChannel(android.app.NotificationChannel("audio-reading","Read aloud",android.app.NotificationManager.IMPORTANCE_LOW))
@@ -330,6 +356,7 @@ class AudioEngineService : Service(), LiveVideoHost {
             foreground=null;foregroundCamera=false;foregroundProjection=false;liveVideoText=null
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
+        stopSelf()
     }
     /**
      * Adds the camera or media-projection foreground type only while that capture runs and drops it
@@ -402,7 +429,7 @@ class AudioEngineService : Service(), LiveVideoHost {
         }
         val resource=runtime.resources(owner)
         val permissions=JSONObject()
-        for(name in listOf("RECORD_AUDIO","CAPTURE_AUDIO_OUTPUT","MODIFY_AUDIO_ROUTING","CALL_AUDIO_INTERCEPTION","POST_NOTIFICATIONS"))permissions.put(name,checkSelfPermission("android.permission.$name")==PackageManager.PERMISSION_GRANTED)
+        for(name in listOf("RECORD_AUDIO","CAMERA","CAPTURE_AUDIO_OUTPUT","CAPTURE_VIDEO_OUTPUT","MODIFY_AUDIO_ROUTING","CALL_AUDIO_INTERCEPTION","POST_NOTIFICATIONS"))permissions.put(name,checkSelfPermission("android.permission.$name")==PackageManager.PERMISSION_GRANTED)
         val mode=getSystemService(android.media.AudioManager::class.java).mode
         val inCall=mode==android.media.AudioManager.MODE_IN_CALL || mode==android.media.AudioManager.MODE_IN_COMMUNICATION
         val common=mutableListOf<String>()

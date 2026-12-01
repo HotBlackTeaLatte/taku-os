@@ -28,12 +28,25 @@ sealed interface LiveAudioEvent {
     data class TaskResult(val offerId: String, val sent: Boolean) : LiveAudioEvent
     /**
      * Video sharing state. [source] is `none`, `screen` or `camera`; [masked] means frames are
-     * withheld for privacy (locked device); [reason] explains a stop (`DEVICE_LOCKED`,
-     * `NETWORK_THROTTLED`, `VIDEO_UNSUPPORTED`, `PERMISSION_DENIED`, `CAPTURE_FAILED`, ...).
+     * withheld for privacy (locked device or `FLAG_SECURE`); [phase] is `off`, `switching`,
+     * `active`, `paused`, `masked` or `error`; [reason] explains a stop or pause (`DEVICE_LOCKED`,
+     * `FLAG_SECURE`, `NETWORK_THROTTLED`, `VIDEO_UNSUPPORTED`, `PERMISSION_DENIED`, `CAPTURE_FAILED`, ...).
      */
-    data class Video(val source: String, val active: Boolean, val masked: Boolean = false, val reason: String = "") : LiveAudioEvent
+    data class Video(
+        val source: String,
+        val active: Boolean,
+        val masked: Boolean = false,
+        val reason: String = "",
+        val phase: String = if(active) "active" else if(masked) "masked" else if(reason.isNotBlank()) "error" else "off",
+    ) : LiveAudioEvent
     /** [state] is `active`, `hot_standby` or `cold_standby`; [reason] says why it changed (`quiet`, `speech_wake`, `task_event`, `manual`, `locked`, ...). */
     data class Standby(val state: String, val reason: String) : LiveAudioEvent
+    /**
+     * Live connection phase and signal quality. [phase] is `connecting`, `handshaking` or
+     * `connected`; [rttMs] is measured WebSocket ping/pong latency when available; [quality] is
+     * `good`, `fair`, `poor` or `unknown`.
+     */
+    data class Connection(val phase: String, val rttMs: Int? = null, val quality: String = "unknown", val uploadQueueBytes: Long = 0L) : LiveAudioEvent
 }
 sealed interface LiveAudioCommand {
     data class Mute(val muted: Boolean) : LiveAudioCommand

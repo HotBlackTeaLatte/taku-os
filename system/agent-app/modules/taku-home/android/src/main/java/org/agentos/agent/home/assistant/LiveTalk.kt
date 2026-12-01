@@ -24,8 +24,28 @@ internal data class LiveTaskView(val requestId: String?, val taskId: String?, va
 }
 
 /** Shared screen or camera state reported by the Audio Engine; `masked` means frames are withheld for privacy. */
-internal data class LiveVideoView(val source: String = "none", val active: Boolean = false, val masked: Boolean = false, val reason: String? = null) {
-  fun json() = JSONObject().put("source", source).put("active", active).put("masked", masked).put("reason", reason ?: JSONObject.NULL)
+internal data class LiveVideoView(
+  val source: String = "none",
+  val active: Boolean = false,
+  val masked: Boolean = false,
+  val reason: String? = null,
+  val phase: String = "off",
+) {
+  fun json() = JSONObject().put("source", source).put("active", active).put("masked", masked)
+    .put("reason", reason ?: JSONObject.NULL).put("phase", phase)
+}
+
+/** Connection phase, auto-reconnect progress and measured signal quality shared by GUI and Agent. */
+internal data class LiveConnectionView(
+  val phase: String = "connecting",
+  val attempt: Int = 0,
+  val maxAttempts: Int = 0,
+  val rttMs: Int? = null,
+  val quality: String = "unknown",
+  val uploadQueueBytes: Long = 0L,
+) {
+  fun json() = JSONObject().put("phase", phase).put("attempt", attempt).put("maxAttempts", maxAttempts)
+    .put("rttMs", rttMs ?: JSONObject.NULL).put("quality", quality).put("uploadQueueBytes", uploadQueueBytes)
 }
 
 internal data class LiveTalkSnapshot(
@@ -45,9 +65,13 @@ internal data class LiveTalkSnapshot(
   val levels: List<Float> = emptyList(),
   val task: LiveTaskView? = null,
   val error: String? = null,
+  /** Last failure code observed in this session; retained across close so GUI and Agent can inspect it. */
+  val lastError: String? = null,
   /** The `ai-setup` service whose setup page fixes [error] (`fal` for a missing fal key), else null. */
   val setup: String? = null,
   val video: LiveVideoView = LiveVideoView(),
+  /** Connection phase, reconnect attempt count and signal quality (RTT / upload queue). */
+  val connection: LiveConnectionView = LiveConnectionView(),
   /** Every task this session tracks: the most recent ([task]) and older ones still running or unannounced. */
   val tasks: List<LiveTaskView> = emptyList(),
   /** `active`, `hot_standby` or `cold_standby`, as reported by the Audio Engine. */
@@ -70,7 +94,8 @@ internal data class LiveTalkSnapshot(
     .put("input", input?.json("itemId") ?: JSONObject.NULL)
     .put("output", output?.json("responseId")?.put("source", "generated") ?: JSONObject.NULL)
     .put("levels", JSONArray(levels)).put("task", task?.json() ?: JSONObject.NULL).put("error", error ?: JSONObject.NULL)
-    .put("setup", setup ?: JSONObject.NULL).put("video", video.json())
+    .put("lastError", lastError ?: JSONObject.NULL)
+    .put("setup", setup ?: JSONObject.NULL).put("video", video.json()).put("connection", connection.json())
     .put("tasks", JSONArray(tasks.map(LiveTaskView::json))).put("standbyState", standby).put("lockScreenMode", lockScreenMode)
 }
 
@@ -113,6 +138,10 @@ internal class LiveTalk(
     var muteId: String? = null
     var engineSequence = 0L
     var connected = false
+    var everConnected = false
+    var reconnectAttempts = 0
+    var reconnectJob: Job? = null
+    var lastNotedVideo: String? = null
     var permit = Permit()
     var version = 0L
     var handoffText: String? = null
@@ -150,7 +179,10 @@ internal class LiveTalk(
     if (!handoff && prior != null && prior.view.open && prior.view.threadId == threadId) {
       if (prior.view.lifecycle !in setOf("disconnected", "failed")) return
       if (prior.handoff) return
-      update(prior) { it.copy(lifecycle = "connecting", provider = null, error = null, setup = null) }
+      prior.reconnectJob?.cancel(); prior.reconnectJob = null
+      prior.reconnectAttempts = 0
+      update(prior) { it.copy(lifecycle = "connecting", provider = null, error = null, setup = null, standby = "active",
+        connection = LiveConnectionView(phase = "connecting")) }
       return
     }
     close()
@@ -173,8 +205,11 @@ internal class LiveTalk(
 
   fun connect(sessionId: String) {
     val s = session?.takeIf { it.view.sessionId == sessionId && it.view.lifecycle == "connecting" && !it.handoff && it.client == null } ?: return
+    s.reconnectJob?.cancel(); s.reconnectJob = null
     val generation = s.view.generation + 1
-    update(s) { it.copy(generation = generation, error = null, setup = null) }
+    val connPhase = if (s.reconnectAttempts > 0) "reconnecting" else "connecting"
+    update(s) { it.copy(generation = generation, error = if (s.reconnectAttempts > 0) it.error else null, setup = null,
+      connection = LiveConnectionView(phase = connPhase, attempt = s.reconnectAttempts, maxAttempts = if (s.reconnectAttempts > 0) MAX_AUTO_RECONNECT else 0)) }
     s.engineSequence = 0
     lateinit var client: AudioClient
     client = AudioClient(context, object : AudioClient.Listener {
@@ -210,6 +245,8 @@ internal class LiveTalk(
       if (s.client === client && !s.connected) disconnect(s, "CONNECT_TIMEOUT")
     }
     try {
+      // Promote AudioEngineService from our foreground process before binding so Android grants WIU mic/camera access.
+      client.promoteForeground()
       client.connect()
     } catch (_: Exception) {
       disconnect(s, "ENGINE_UNAVAILABLE")
@@ -228,11 +265,13 @@ internal class LiveTalk(
 
   fun close() {
     val s = session?.takeIf { it.view.open } ?: return
+    s.reconnectJob?.cancel(); s.reconnectJob = null
     release(s)
     s.handoff = false
     s.handoffText = null
     update(s) { it.copy(lifecycle = "closed", capturing = false, speech = false, playback = "stopped", input = null,
-      output = null, responseId = null, levels = emptyList(), error = null, setup = null) }
+      output = null, responseId = null, levels = emptyList(), error = null, lastError = it.error ?: it.lastError, setup = null,
+      video = LiveVideoView(), connection = LiveConnectionView(phase = "idle")) }
   }
 
   fun failHandoff(code: String) {
@@ -292,6 +331,7 @@ internal class LiveTalk(
 
   private fun disconnect(s: Session, code: String) {
     if (session !== s || !s.view.open) return
+    s.reconnectJob?.cancel(); s.reconnectJob = null
     release(s)
     s.handoff = false
     val text = s.handoffText
@@ -299,7 +339,26 @@ internal class LiveTalk(
     s.handoffTextId = null
     if (text != null) recoverHandoff(text)
     val provider = s.view.provider
-    update(s) { it.copy(lifecycle = if (code in CONNECTION_ERRORS) "disconnected" else "failed", error = code, video = LiveVideoView(),
+    val retryable = code in AUTO_RETRY_ERRORS && s.everConnected && !s.view.muted && s.reconnectAttempts < MAX_AUTO_RECONNECT
+    if (retryable) {
+      val attempt = ++s.reconnectAttempts
+      val backoffMs = 1_500L shl (attempt - 1)
+      update(s) { it.copy(lifecycle = "connecting", error = code, lastError = code, setup = null, video = LiveVideoView(),
+        connection = LiveConnectionView(phase = "reconnecting", attempt = attempt, maxAttempts = MAX_AUTO_RECONNECT),
+        capturing = false, speech = false, playback = if (it.playback == "speaking") "interrupted" else it.playback,
+        input = it.input?.takeIf(LiveCaption::final), levels = emptyList()) }
+      s.reconnectJob = scope.launch {
+        delay(backoffMs)
+        if (session === s && s.view.open && s.view.lifecycle == "connecting" && s.client == null) {
+          connect(s.view.sessionId)
+        }
+      }
+      return
+    }
+    val nextLifecycle = if (code in CONNECTION_ERRORS) "disconnected" else "failed"
+    update(s) { it.copy(lifecycle = nextLifecycle, error = code, lastError = code, video = LiveVideoView(),
+      connection = LiveConnectionView(phase = nextLifecycle, attempt = s.reconnectAttempts,
+        maxAttempts = if (s.reconnectAttempts > 0) MAX_AUTO_RECONNECT else 0),
       setup = provider?.let { accepted -> LiveTalkSetup.service(code, accepted, null) },
       capturing = false, speech = false, playback = if (it.playback == "speaking") "interrupted" else it.playback,
       input = it.input?.takeIf(LiveCaption::final), levels = emptyList()) }
@@ -358,7 +417,7 @@ internal class LiveTalk(
         s.videoId -> {
           s.videoId = null
           // A refused video request leaves the voice session running; it only reports why.
-          if (!ok) update(s) { it.copy(video = LiveVideoView(reason = code)) }
+          if (!ok) update(s) { it.copy(video = LiveVideoView("none", active = false, masked = false, reason = code, phase = "error")) }
         }
       }
       return
@@ -403,17 +462,56 @@ internal class LiveTalk(
       update(s) { it.copy(standby = value.getString("state")) }
       return
     }
+    if (kind == "Connection") {
+      val phase = value.optString("phase").ifBlank { "connecting" }
+      val rtt = value.opt("rttMs").let { if (it is Number) it.toInt() else null }
+      val quality = value.optString("quality").ifBlank { "unknown" }
+      val queued = value.optLong("uploadQueueBytes", 0L)
+      update(s) {
+        val displayPhase = if (s.reconnectAttempts > 0 && phase != "connected") "reconnecting" else phase
+        it.copy(connection = LiveConnectionView(
+          phase = displayPhase,
+          attempt = if (phase == "connected") 0 else s.reconnectAttempts,
+          maxAttempts = if (phase == "connected") 0 else if (s.reconnectAttempts > 0) MAX_AUTO_RECONNECT else 0,
+          rttMs = rtt ?: it.connection.rttMs,
+          quality = if (quality != "unknown") quality else it.connection.quality,
+          uploadQueueBytes = queued,
+        ))
+      }
+      return
+    }
     if (kind == "Video") {
-      update(s) { it.copy(video = LiveVideoView(value.getString("source"), value.getBoolean("active"),
-        value.optBoolean("masked"), value.optString("reason").ifBlank { null })) }
+      val source = value.getString("source")
+      val active = value.getBoolean("active")
+      val masked = value.optBoolean("masked")
+      val reason = value.optString("reason").ifBlank { null }
+      val phase = value.optString("phase").ifBlank {
+        when {
+          active -> "active"
+          masked -> "masked"
+          reason == "NETWORK_THROTTLED" -> "paused"
+          reason != null -> "error"
+          else -> "off"
+        }
+      }
+      val nextVideo = LiveVideoView(source, active, masked, reason, phase)
+      update(s) { it.copy(video = nextVideo) }
+      noteVideo(s, nextVideo)
       return
     }
     if (kind == "Mic") {
       val muted = value.getBoolean("muted")
       if (muted == s.view.muted) {
         s.connected = !muted
+        if (!muted) {
+          s.everConnected = true
+          s.reconnectAttempts = 0
+          s.reconnectJob?.cancel(); s.reconnectJob = null
+        }
         s.connecting?.cancel()
-        update(s) { it.copy(lifecycle = "active", capturing = !muted) }
+        update(s) { it.copy(lifecycle = "active", capturing = !muted, error = null, standby = "active",
+          connection = if (!muted) it.connection.copy(phase = "connected", attempt = 0, maxAttempts = 0)
+            else it.connection.copy(phase = "idle", attempt = 0, maxAttempts = 0)) }
         if (!muted) {
           s.afterInput = ""
           s.announcement = null
@@ -514,17 +612,29 @@ internal class LiveTalk(
     val action = value.getString("action")
     val args = runCatching { JSONObject(value.optString("args", "{}")) }.getOrDefault(JSONObject())
     val requested = (args.opt("taskId") as? String)?.takeIf(String::isNotBlank)
+    val videoSource = (args.opt("videoSource") as? String)?.takeIf(String::isNotBlank)
+    val standbyMode = (args.opt("standbyMode") as? String)?.takeIf(String::isNotBlank)
     val owned = target(s, requested)
     val prior = s.command
     when {
       input == null || s.view.speech || input.text.length > AssistantSession.MAX_TEXT -> toolReply(s, call, "notSent", "No confirmed user input belongs to this call.")
       // Keyguard Action Gate: nothing that acts on the phone or reads private data while it is locked.
-      LiveVoiceAnswer.lockedGate(locked(), action) != null -> {
+      LiveVoiceAnswer.lockedGate(locked(), action, videoSource) != null -> {
         if (!s.view.lockScreenMode) update(s) { it.copy(lockScreenMode = true) }
         if (action == "status") toolReply(s, call, "status", lockedStatus(s))
         else toolReply(s, call, "blocked", UNLOCK_MESSAGE, "UNLOCK_REQUIRED")
       }
       action == "status" -> toolReply(s, call, "status", statusSummary(s))
+      action == "video" -> handleLiveVideoTool(s, call, videoSource)
+      action == "standby" -> handleLiveStandbyTool(s, call, standbyMode)
+      action == "mute" -> {
+        toolReply(s, call, "applied", "Microphone paused.")
+        scope.launch { delay(250); if (session === s && s.view.open) setMuted(true) }
+      }
+      action == "stop" -> {
+        toolReply(s, call, "applied", "Ending Live Talk.")
+        scope.launch { delay(300); if (session === s && s.view.open) close() }
+      }
       requested != null && owned == null -> toolReply(s, call, "notSent", "No task of this Live Talk session has that taskId.")
       action == "submit" && prior != null -> toolReply(s, call, "notSent", "Another voice request is still being sent. Try again after its receipt.")
       action == "submit" && s.task?.terminal == false && s.background.count { !it.terminal } >= MAX_TASKS - 1 ->
@@ -746,7 +856,92 @@ internal class LiveTalk(
     val engine = s.engineId ?: throw AssistantException("LIVE_CONNECTING", "Wait for Live Talk to connect")
     if (!s.connected || s.view.muted) throw AssistantException("LIVE_CONNECTING", "Resume Live Talk before sharing video")
     if (s.view.provider !in VIDEO_PROVIDERS) throw AssistantException("VIDEO_UNSUPPORTED", "The selected Live Talk provider does not support video")
+    if (source != "none") s.client?.promoteForeground(camera = source == "camera")
+    // Reflect switching immediately so GUI and Agent see feedback without waiting for MediaCodec/Camera setup.
+    update(s) { it.copy(video = LiveVideoView(source, active = false, masked = false, reason = null, phase = if (source == "none") "off" else "switching")) }
     s.videoId = send(s, "audio.live.video", JSONObject().put("sessionId", engine).put("source", source))
+  }
+
+  /** Sends typed text to the active Live Talk provider (e.g. from Taku Agent or automated verification). */
+  fun sendText(text: String) {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty() || trimmed.length > AssistantSession.MAX_TEXT)
+      throw AssistantException("INVALID_ARGUMENT", "text must contain 1..${AssistantSession.MAX_TEXT} characters")
+    val s = session ?: throw AssistantException("SESSION_CHANGED", "Live Talk is not open")
+    val engine = s.engineId ?: throw AssistantException("LIVE_CONNECTING", "Wait for Live Talk to connect")
+    if (!s.connected || s.view.muted) throw AssistantException("LIVE_CONNECTING", "Resume Live Talk before sending text")
+    send(s, "audio.live.text", JSONObject().put("sessionId", engine).put("text", trimmed))
+  }
+
+  /** Handles AI self-control `taku_agent(action="video")` through the same authoritative `setVideo` path. */
+  private fun handleLiveVideoTool(s: Session, callId: String, videoSource: String?) {
+    if (videoSource == null || videoSource !in VIDEO_SOURCES) {
+      toolReply(s, callId, "notSent", "Specify videoSource as screen, camera, or none.")
+      return
+    }
+    try {
+      setVideo(videoSource)
+    } catch (e: AssistantException) {
+      toolReply(s, callId, "failed", e.message ?: "Could not switch video.", e.code)
+      return
+    }
+    scope.launch {
+      // Wait briefly for the engine's authoritative Video event (active / off / masked / error) so the receipt is truthful.
+      val deadline = android.os.SystemClock.elapsedRealtime() + 2_200L
+      while (session === s && s.view.open && s.connected && android.os.SystemClock.elapsedRealtime() < deadline) {
+        val v = s.view.video
+        val settled = when (videoSource) {
+          "none" -> v.source == "none" && !v.active && v.phase != "switching"
+          else -> (v.source == videoSource && (v.active || v.masked)) || v.phase == "error"
+        }
+        if (settled) break
+        delay(80)
+      }
+      if (session !== s || !s.view.open || !s.connected) return@launch
+      val v = s.view.video
+      when {
+        videoSource == "none" && v.source == "none" -> toolReply(s, callId, "applied", "Video sharing is now off.")
+        v.source == videoSource && v.active -> toolReply(s, callId, "applied",
+          if (videoSource == "camera") "Back camera is now active and streaming." else "Screen sharing is now active and streaming.")
+        v.masked -> toolReply(s, callId, "masked", "Video is masked (${v.reason ?: "privacy"}).", v.reason)
+        v.phase == "error" -> toolReply(s, callId, "failed", "Video could not start (${v.reason ?: "error"}).", v.reason)
+        else -> toolReply(s, callId, "applied", "Switching video to $videoSource.")
+      }
+    }
+  }
+
+  /** Handles AI self-control `taku_agent(action="standby")` through the same authoritative `setStandby` path. */
+  private fun handleLiveStandbyTool(s: Session, callId: String, standbyMode: String?) {
+    if (standbyMode == null || standbyMode !in setOf("hot", "cold", "wake")) {
+      toolReply(s, callId, "notSent", "Specify standbyMode as hot, cold, or wake.")
+      return
+    }
+    try {
+      setStandby(standbyMode)
+      toolReply(s, callId, "applied", "Standby mode set to $standbyMode.")
+    } catch (e: AssistantException) {
+      toolReply(s, callId, "failed", e.message ?: "Could not change standby mode.", e.code)
+    }
+  }
+
+  /** Keeps MOSS-Live silently informed about actual screen/camera visibility without prompting speech. */
+  private fun noteVideo(s: Session, video: LiveVideoView) {
+    val engine = s.engineId ?: return
+    if (!s.connected || s.view.muted || s.view.provider !in VIDEO_PROVIDERS || s.view.standby != "active") return
+    if (video.phase == "switching" || video.reason == "STANDBY") return
+    val key = "${video.source}:${video.active}:${video.masked}:${video.phase}:${video.reason.orEmpty()}"
+    if (s.lastNotedVideo == key) return
+    s.lastNotedVideo = key
+    val note = when {
+      video.active && video.source == "screen" -> "Live video status: screen sharing is active."
+      video.active && video.source == "camera" -> "Live video status: back camera is active."
+      video.masked && video.reason == "FLAG_SECURE" -> "Live video status: screen is masked because the current app shows protected content (FLAG_SECURE)."
+      video.masked -> "Live video status: video is masked (${video.reason ?: "privacy"})."
+      video.phase == "paused" -> "Live video status: video is temporarily paused due to slow network (${video.reason ?: "NETWORK_THROTTLED"})."
+      video.phase == "error" -> "Live video status: video failed (${video.reason ?: "error"})."
+      else -> "Live video status: video sharing is off."
+    }
+    send(s, "audio.live.context", JSONObject().put("sessionId", engine).put("text", note))
   }
 
   /**
@@ -978,6 +1173,8 @@ internal class LiveTalk(
     const val UNLOCK_MESSAGE = "This action requires unlocking the phone. Ask the user to unlock it; then repeat the request."
     const val LOCKED_NOTICE = "A background task has finished. Unlock your phone to see the details."
     private const val SNAPSHOT_TIMEOUT_MS = 2_500L
+    private const val MAX_AUTO_RECONNECT = 3
+    private val AUTO_RETRY_ERRORS = setOf("NETWORK_FAILED", "PROVIDER_DISCONNECTED", "SESSION_EXPIRED", "CONNECT_TIMEOUT")
     private val CONNECTION_ERRORS = setOf("NETWORK_FAILED", "ENGINE_UNAVAILABLE", "QUEUE_BACKLOG", "CONNECT_TIMEOUT", "PROVIDER_DISCONNECTED", "SESSION_EXPIRED")
     private val RETRYABLE_REPLACEMENT = setOf("LIVE_TASK_STARTING", "GATEWAY_UNAVAILABLE", "RUNTIME_UNAVAILABLE")
   }

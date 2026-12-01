@@ -3,6 +3,7 @@ package org.agentos.audio
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -22,7 +23,10 @@ import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
 import java.util.concurrent.Executor
@@ -39,20 +43,30 @@ internal interface LiveVideoHost {
  * Screen capture mirrors the default display into a non-secure virtual display, so SurfaceFlinger
  * leaves `FLAG_SECURE` windows (passwords, payments, DRM) black. The platform-signed system build holds
  * `CAPTURE_VIDEO_OUTPUT` and mirrors without a prompt; any other install falls back to the standard
- * MediaProjection consent. Frames are capped at [MAX_FPS] while the picture changes, and a static picture
- * repeats roughly every [REPEAT_US] so the provider keeps a current view.
+ * MediaProjection consent. Rotation or display-size changes (e.g. entering a full-screen landscape game)
+ * rebuild the encoder and resize the virtual display automatically, and protected black screens are
+ * reported explicitly via [Listener.masked].
  */
 internal class LiveVideoIo(private val context: Context, private val listener: Listener) {
     interface Listener {
+        /** Capture pipeline is active and producing frames for [source]. Video thread. */
+        fun started(source: String) {}
         /** One encoded frame (H.264 Annex B with SPS/PPS on key frames, or a raw VP8 frame). Video thread. */
         fun frame(source: String, monotonicUs: Long, keyFrame: Boolean, data: ByteArray)
+        /** Privacy masking changed for [source] (e.g. `FLAG_SECURE`, `DISPLAY_PAUSED`). Video thread. */
+        fun masked(source: String, masked: Boolean, reason: String) {}
         /** Capture ended without being asked (projection revoked, camera lost, codec error). Video thread. */
         fun stopped(source: String, reason: String)
     }
 
+    internal data class ScreenMetrics(val width: Int, val height: Int, val dpi: Int, val rotation: Int)
+
     private val thread = HandlerThread("audio-live-video").apply { start() }
     private val handler = Handler(thread.looper)
     private val executor = Executor { handler.post(it) }
+    private val displayManager by lazy { context.getSystemService(DisplayManager::class.java) }
+    private val powerManager by lazy { context.getSystemService(PowerManager::class.java) }
+    private val keyguardManager by lazy { context.getSystemService(android.app.KeyguardManager::class.java) }
     private var codec: MediaCodec? = null
     private var input: Surface? = null
     private var display: VirtualDisplay? = null
@@ -64,6 +78,16 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
     private var generation = 0L
     /** Foreground types this instance asked for; released even when capture failed before it had a handle. */
     private var declared = false
+    private var screenWidth = 0
+    private var screenHeight = 0
+    private var screenRotation = -1
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private var resizeTask: Runnable? = null
+    private var secureRecheckTask: Runnable? = null
+    private var secureMasked = false
+    private var smallFrameStreak = 0
+    private var blackProbeStreak = 0
+    private var lastSecureProbeMs = 0L
     @Volatile var source = "none"
         private set
 
@@ -76,7 +100,7 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
             this.source = source
             try {
                 mime = if(codecName == "vp8") MediaFormat.MIMETYPE_VIDEO_VP8 else MediaFormat.MIMETYPE_VIDEO_AVC
-                if(source == "screen") startScreen(current) else startCamera(current)
+                if(source == "screen") startScreen(current) else startCamera(current, bridged = false)
             } catch(error: Exception) {
                 fail(current, (error as? AudioFailure)?.code ?: "CAPTURE_FAILED", error)
             }
@@ -106,16 +130,36 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
     }
 
     private fun startScreen(current: Long) {
-        val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        val (width, height) = scaled(bounds.width(), bounds.height())
-        val dpi = context.resources.displayMetrics.densityDpi
+        val metrics = screenMetrics(context)
+        val (width, height) = scaled(metrics.width, metrics.height)
+        val dpi = metrics.dpi
+        screenWidth = width; screenHeight = height; screenRotation = metrics.rotation
         val surface = encoder(current, width, height)
+        val vdCallback = object : VirtualDisplay.Callback() {
+            override fun onPaused() {
+                if(current == generation && source == "screen" && !secureMasked) {
+                    secureMasked = true
+                    listener.masked("screen", true, "FLAG_SECURE")
+                }
+            }
+            override fun onResumed() {
+                if(current == generation && source == "screen" && secureMasked) {
+                    secureMasked = false
+                    smallFrameStreak = 0
+                    blackProbeStreak = 0
+                    listener.masked("screen", false, "")
+                    requestKeyframe()
+                }
+            }
+        }
         if(context.checkSelfPermission(CAPTURE_VIDEO_OUTPUT) == PackageManager.PERMISSION_GRANTED) {
             // System build: mirror the default display directly, no consent prompt.
-            display = context.getSystemService(DisplayManager::class.java)
-                .createVirtualDisplay("taku-live-screen", width, height, dpi, surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
+            display = displayManager.createVirtualDisplay("taku-live-screen", width, height, dpi, surface,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, vdCallback, handler)
                 ?: throw AudioFailure("CAPTURE_FAILED", "Screen mirroring is unavailable")
-            Log.i("AudioLive", "video screen path=system size=${width}x$height")
+            registerDisplayListener(current)
+            Log.i("AudioLive", "video screen path=system size=${width}x$height rotation=${metrics.rotation}")
+            listener.started("screen")
             return
         }
         // Development install: ask once with the standard MediaProjection consent.
@@ -132,9 +176,11 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
                     granted.registerCallback(object : MediaProjection.Callback() {
                         override fun onStop() { handler.post { fail(current, "PROJECTION_STOPPED") } }
                     }, handler)
-                    display = granted.createVirtualDisplay("taku-live-screen", width, height, dpi, 0, surface, null, handler)
+                    display = granted.createVirtualDisplay("taku-live-screen", width, height, dpi, 0, surface, vdCallback, handler)
                         ?: throw AudioFailure("CAPTURE_FAILED", "Screen sharing is unavailable")
-                    Log.i("AudioLive", "video screen path=projection size=${width}x$height")
+                    registerDisplayListener(current)
+                    Log.i("AudioLive", "video screen path=projection size=${width}x$height rotation=${metrics.rotation}")
+                    listener.started("screen")
                 } catch(error: Exception) {
                     fail(current, (error as? AudioFailure)?.code ?: "CAPTURE_FAILED", error)
                 }
@@ -142,9 +188,75 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
         }
     }
 
-    private fun startCamera(current: Long) {
-        if(context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
-            throw AudioFailure("PERMISSION_DENIED", "Allow Taku Audio to use the camera")
+    private fun registerDisplayListener(current: Long) {
+        unregisterDisplayListener()
+        val watcher = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if(displayId != Display.DEFAULT_DISPLAY || current != generation || source != "screen") return
+                resizeTask?.let(handler::removeCallbacks)
+                val task = Runnable { rebuildScreenIfChanged(current) }
+                resizeTask = task
+                handler.postDelayed(task, RESIZE_DEBOUNCE_MS)
+            }
+        }
+        displayListener = watcher
+        displayManager.registerDisplayListener(watcher, handler)
+    }
+
+    private fun unregisterDisplayListener() {
+        resizeTask?.let(handler::removeCallbacks); resizeTask = null
+        displayListener?.let { runCatching { displayManager.unregisterDisplayListener(it) } }
+        displayListener = null
+    }
+
+    /** Rebuilds the encoder and resizes the VirtualDisplay when Display 0 rotates or changes resolution. */
+    private fun rebuildScreenIfChanged(current: Long) {
+        if(current != generation || source != "screen") return
+        val vd = display ?: return
+        val metrics = screenMetrics(context)
+        val (width, height) = scaled(metrics.width, metrics.height)
+        if(width == screenWidth && height == screenHeight && metrics.rotation == screenRotation) return
+        val oldCodec = codec
+        val oldSurface = input
+        try {
+            vd.setSurface(null)
+            runCatching { oldCodec?.stop() }; runCatching { oldCodec?.release() }
+            runCatching { oldSurface?.release() }
+            codec = null; input = null; config = null
+            screenWidth = width; screenHeight = height; screenRotation = metrics.rotation
+            smallFrameStreak = 0; blackProbeStreak = 0
+            val newSurface = encoder(current, width, height)
+            vd.resize(width, height, metrics.dpi)
+            vd.setSurface(newSurface)
+            Log.i("AudioLive", "video screen resized size=${width}x$height rotation=${metrics.rotation}")
+            if(secureMasked) {
+                secureMasked = false
+                listener.masked("screen", false, "")
+            }
+            requestKeyframe()
+        } catch(error: Exception) {
+            fail(current, (error as? AudioFailure)?.code ?: "CAPTURE_FAILED", error)
+        }
+    }
+
+    private fun startCamera(current: Long, bridged: Boolean) {
+        val hasPerm = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if(!hasPerm) {
+            if(bridged) throw AudioFailure("PERMISSION_DENIED", "Allow Taku Audio to use the camera")
+            requestCameraBridge(current, needPermission = true)
+            return
+        }
+        try {
+            declare(camera = true, projection = false)
+        } catch(error: AudioFailure) {
+            if(error.code == "PERMISSION_DENIED" && !bridged) {
+                requestCameraBridge(current, needPermission = false)
+                return
+            }
+            throw error
+        }
         val manager = context.getSystemService(CameraManager::class.java)
         val id = manager.cameraIdList.firstOrNull {
             manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
@@ -155,7 +267,6 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
             ?: sizes.minByOrNull { it.width * it.height } ?: throw AudioFailure("CAPTURE_FAILED", "No camera size is available")
         // The encoder surface must match a size the camera supports exactly.
         val surface = encoder(current, size.width, size.height)
-        declare(camera = true, projection = false)
         manager.openCamera(id, executor, object : CameraDevice.StateCallback() {
             override fun onOpened(device: CameraDevice) {
                 if(current != generation) { device.close(); return }
@@ -168,8 +279,11 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
                             session = configured
                             val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply { addTarget(surface) }.build()
                             runCatching { configured.setRepeatingRequest(request, null, handler) }
+                                .onSuccess {
+                                    Log.i("AudioLive", "video camera=$id size=${size.width}x${size.height}")
+                                    listener.started("camera")
+                                }
                                 .onFailure { fail(current, "CAPTURE_FAILED", it as? Exception) }
-                            Log.i("AudioLive", "video camera=$id size=${size.width}x${size.height}")
                         }
                         override fun onConfigureFailed(failed: CameraCaptureSession) { fail(current, "CAPTURE_FAILED") }
                     }))
@@ -177,6 +291,17 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
             override fun onDisconnected(device: CameraDevice) { device.close(); fail(current, "CAMERA_UNAVAILABLE") }
             override fun onError(device: CameraDevice, error: Int) { device.close(); fail(current, "CAMERA_UNAVAILABLE") }
         })
+    }
+
+    private fun requestCameraBridge(current: Long, needPermission: Boolean) {
+        LiveCameraBridge.request(context, needPermission) { ok ->
+            handler.post {
+                if(current != generation) return@post
+                if(!ok) { fail(current, "PERMISSION_DENIED"); return@post }
+                try { startCamera(current, bridged = true) }
+                catch(error: Exception) { fail(current, (error as? AudioFailure)?.code ?: "CAPTURE_FAILED", error) }
+            }
+        }
     }
 
     /** A surface-input hardware encoder whose output is delivered on the video thread. */
@@ -210,6 +335,7 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
                 if(info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) { config = bytes; return }
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                 val data = if(key && mime == MediaFormat.MIMETYPE_VIDEO_AVC) config?.plus(bytes) ?: bytes else bytes
+                if(source == "screen") inspectSecureFrame(current, key, data.size)
                 listener.frame(source, info.presentationTimeUs, key, data)
             }
             override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) { fail(current, "CAPTURE_FAILED", error) }
@@ -222,6 +348,68 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
         return surface
     }
 
+    /**
+     * Detects `FLAG_SECURE` / protected windows whose content SurfaceFlinger blanks to exact `#000000`.
+     * Normal screens produce large frames and incur zero probes; only repeated tiny frames trigger a
+     * lightweight 48x48 content-region check.
+     */
+    private fun inspectSecureFrame(current: Long, keyFrame: Boolean, size: Int) {
+        if(context.checkSelfPermission(CAPTURE_VIDEO_OUTPUT) != PackageManager.PERMISSION_GRANTED) return
+        if(keyguardManager.isKeyguardLocked || !powerManager.isInteractive) return
+        val normalThreshold = if(keyFrame) SECURE_NORMAL_KEY_BYTES else SECURE_NORMAL_DELTA_BYTES
+        if(size > normalThreshold) {
+            smallFrameStreak = 0
+            blackProbeStreak = 0
+            if(secureMasked) {
+                secureRecheckTask?.let(handler::removeCallbacks); secureRecheckTask = null
+                secureMasked = false
+                listener.masked("screen", false, "")
+                requestKeyframe()
+            }
+            return
+        }
+        val tinyThreshold = if(keyFrame) SECURE_TINY_KEY_BYTES else SECURE_TINY_DELTA_BYTES
+        if(size <= tinyThreshold) smallFrameStreak++
+        val now = SystemClock.elapsedRealtime()
+        if(smallFrameStreak >= 3 && now - lastSecureProbeMs >= SECURE_PROBE_INTERVAL_MS) {
+            probeSecureState(current)
+        }
+    }
+
+    private fun probeSecureState(current: Long) {
+        if(current != generation || source != "screen") return
+        if(keyguardManager.isKeyguardLocked || !powerManager.isInteractive) return
+        lastSecureProbeMs = SystemClock.elapsedRealtime()
+        val black = runCatching { probeContentRegionBlack(context) }.getOrDefault(false)
+        if(current != generation || source != "screen") return
+        if(black) {
+            blackProbeStreak++
+            if(blackProbeStreak >= SECURE_PROBE_CONFIRM_COUNT && !secureMasked) {
+                secureMasked = true
+                Log.i("AudioLive", "video screen masked=true reason=FLAG_SECURE")
+                listener.masked("screen", true, "FLAG_SECURE")
+            }
+            scheduleSecureRecheck(current)
+        } else {
+            blackProbeStreak = 0
+            if(secureMasked) {
+                secureRecheckTask?.let(handler::removeCallbacks); secureRecheckTask = null
+                secureMasked = false
+                smallFrameStreak = 0
+                Log.i("AudioLive", "video screen masked=false")
+                listener.masked("screen", false, "")
+                requestKeyframe()
+            }
+        }
+    }
+
+    private fun scheduleSecureRecheck(current: Long) {
+        secureRecheckTask?.let(handler::removeCallbacks)
+        val task = Runnable { probeSecureState(current) }
+        secureRecheckTask = task
+        handler.postDelayed(task, SECURE_PROBE_INTERVAL_MS)
+    }
+
     private fun declare(camera: Boolean, projection: Boolean) {
         declared = true
         (context as? LiveVideoHost)?.videoForeground(camera, projection)
@@ -229,6 +417,10 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
 
     private fun stopNow() {
         generation++
+        unregisterDisplayListener()
+        secureRecheckTask?.let(handler::removeCallbacks); secureRecheckTask = null
+        secureMasked = false; smallFrameStreak = 0; blackProbeStreak = 0
+        screenWidth = 0; screenHeight = 0; screenRotation = -1
         runCatching { session?.close() }; session = null
         runCatching { camera?.close() }; camera = null
         runCatching { display?.release() }; display = null
@@ -247,8 +439,80 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
         const val REPEAT_US = 3_000_000L
         const val BIT_RATE = 400_000
         const val KEY_INTERVAL_S = 10
-
         const val SNAPSHOT_LONG_SIDE = 1280
+        private const val RESIZE_DEBOUNCE_MS = 150L
+        private const val SECURE_PROBE_INTERVAL_MS = 1_500L
+        private const val SECURE_PROBE_CONFIRM_COUNT = 2
+        private const val SECURE_TINY_DELTA_BYTES = 512
+        private const val SECURE_TINY_KEY_BYTES = 2_048
+        private const val SECURE_NORMAL_DELTA_BYTES = 1_600
+        private const val SECURE_NORMAL_KEY_BYTES = 4_096
+
+        /** Live rotated pixel dimensions of Display 0 (accurate even from a non-visual Service context). */
+        fun screenMetrics(context: Context): ScreenMetrics {
+            val dm = context.getSystemService(DisplayManager::class.java)
+            val disp = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+            val dpi = context.resources.displayMetrics.densityDpi.coerceAtLeast(160)
+            if(disp != null) {
+                val mode = disp.mode
+                val rot = disp.rotation
+                val landscape = rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
+                val pw = mode.physicalWidth
+                val ph = mode.physicalHeight
+                if(pw > 0 && ph > 0) {
+                    val w = if(landscape) maxOf(pw, ph) else minOf(pw, ph)
+                    val h = if(landscape) minOf(pw, ph) else maxOf(pw, ph)
+                    return ScreenMetrics(w, h, dpi, rot)
+                }
+            }
+            val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            return ScreenMetrics(bounds.width().coerceAtLeast(16), bounds.height().coerceAtLeast(16), dpi, Surface.ROTATION_0)
+        }
+
+        /**
+         * One-shot 48x48 mirror check: returns true only when >=99% of the central content region
+         * (excluding status/navigation bars) is exact `#000000`, which is what SurfaceFlinger writes
+         * when mirroring a `FLAG_SECURE` / protected window into a non-secure VirtualDisplay.
+         */
+        private fun probeContentRegionBlack(context: Context): Boolean {
+            val w = 48; val h = 48
+            val probeThread = HandlerThread("audio-live-secure-probe").apply { start() }
+            val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 2)
+            val result = java.util.concurrent.atomic.AtomicBoolean(false)
+            val done = java.util.concurrent.CountDownLatch(1)
+            reader.setOnImageAvailableListener({ source ->
+                source.acquireLatestImage()?.use { image ->
+                    if(done.count == 0L) return@use
+                    val plane = image.planes[0]
+                    val buf = plane.buffer
+                    val rowStride = plane.rowStride
+                    val pixelStride = plane.pixelStride
+                    val yStart = h * 12 / 100; val yEnd = h * 88 / 100
+                    val xStart = w * 5 / 100; val xEnd = w * 95 / 100
+                    var total = 0; var black = 0
+                    for(y in yStart until yEnd) {
+                        val rowOff = y * rowStride
+                        for(x in xStart until xEnd) {
+                            val off = rowOff + x * pixelStride
+                            val r = buf.get(off).toInt() and 0xff
+                            val g = buf.get(off + 1).toInt() and 0xff
+                            val b = buf.get(off + 2).toInt() and 0xff
+                            total++
+                            if(r == 0 && g == 0 && b == 0) black++
+                        }
+                    }
+                    result.set(total > 0 && black * 100 >= total * 99)
+                    done.countDown()
+                }
+            }, Handler(probeThread.looper))
+            val vd = context.getSystemService(DisplayManager::class.java).createVirtualDisplay(
+                "taku-live-secure-probe", w, h, 160, reader.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
+            return try {
+                if(!done.await(400, java.util.concurrent.TimeUnit.MILLISECONDS)) false else result.get()
+            } finally {
+                runCatching { vd?.release() }; runCatching { reader.close() }; probeThread.quitSafely()
+            }
+        }
 
         /**
          * One still image of the screen the user is sharing, as a PNG on the read end of a pipe. It
@@ -258,8 +522,8 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
         fun snapshot(context: Context): android.os.ParcelFileDescriptor {
             if(context.checkSelfPermission(CAPTURE_VIDEO_OUTPUT) != PackageManager.PERMISSION_GRANTED)
                 throw AudioFailure("SCREENSHOT_UNAVAILABLE", "Screen snapshots need the Taku OS system build")
-            val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-            val (width, height) = scaled(bounds.width(), bounds.height(), SNAPSHOT_LONG_SIDE)
+            val metrics = screenMetrics(context)
+            val (width, height) = scaled(metrics.width, metrics.height, SNAPSHOT_LONG_SIDE)
             val thread = HandlerThread("audio-live-snapshot").apply { start() }
             val reader = android.media.ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 2)
             val captured = java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap?>()
@@ -276,7 +540,7 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
                 }
             }, Handler(thread.looper))
             val display = context.getSystemService(DisplayManager::class.java).createVirtualDisplay("taku-live-snapshot", width, height,
-                context.resources.displayMetrics.densityDpi, reader.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
+                metrics.dpi, reader.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
             val bitmap = try {
                 if(!ready.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) throw AudioFailure("SCREENSHOT_UNAVAILABLE", "The screen could not be captured")
                 captured.get()!!
@@ -336,6 +600,77 @@ class LiveProjectionActivity : Activity() {
 
     override fun onDestroy() {
         if(isFinishing) LiveProjection.deliver(RESULT_CANCELED, null)
+        super.onDestroy()
+    }
+}
+
+/**
+ * Hands runtime CAMERA permission and TOP-state FGS promotion from [LiveCameraBridgeActivity] back
+ * to [LiveVideoIo] when camera capture starts without permission or from another app's foreground.
+ */
+internal object LiveCameraBridge {
+    private var pending: ((Boolean) -> Unit)? = null
+
+    @Synchronized fun request(context: Context, needPermission: Boolean, result: (Boolean) -> Unit) {
+        pending?.invoke(false)
+        pending = result
+        val intent = Intent(context, LiveCameraBridgeActivity::class.java)
+            .putExtra("needPermission", needPermission)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        runCatching { context.startActivity(intent) }.onFailure { deliver(false) }
+    }
+
+    @Synchronized fun deliver(granted: Boolean) {
+        val result = pending ?: return
+        pending = null
+        result(granted)
+    }
+}
+
+/**
+ * Brief transparent Activity in `org.agentos.audio` that enters TOP state to request `CAMERA`
+ * permission if needed and promote [AudioEngineService] with `FOREGROUND_SERVICE_TYPE_CAMERA`.
+ */
+class LiveCameraBridgeActivity : Activity() {
+    private var settled = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if(checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            promoteAndFinish(true)
+        } else if(savedInstanceState == null) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 2)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        val granted = requestCode == 2 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        promoteAndFinish(granted)
+    }
+
+    private fun promoteAndFinish(granted: Boolean) {
+        if(settled) return
+        settled = true
+        if(granted) {
+            runCatching {
+                startForegroundService(Intent().setComponent(ComponentName(this, AudioEngineService::class.java))
+                    .setAction(AudioClient.ACTION_PROMOTE_LIVE).putExtra("camera", true))
+            }
+            // Keep this Activity in TOP state briefly so onStartCommand runs startForeground with WIU allowed.
+            android.os.Handler(mainLooper).postDelayed({
+                LiveCameraBridge.deliver(true)
+                finish()
+                overridePendingTransition(0, 0)
+            }, 150)
+            return
+        }
+        LiveCameraBridge.deliver(false)
+        finish()
+        overridePendingTransition(0, 0)
+    }
+
+    override fun onDestroy() {
+        if(isFinishing && !settled) { settled = true; LiveCameraBridge.deliver(false) }
         super.onDestroy()
     }
 }

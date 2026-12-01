@@ -847,6 +847,7 @@ taku_call "$A" assistant/live-start '{"threadId":"ID"}'
 taku_call "$A" assistant/live-toggle-mic
 taku_call "$A" assistant/live-set-mic '{"sessionId":"SESSION_ID","muted":true}'
 taku_call "$A" assistant/live-set-video '{"sessionId":"SESSION_ID","source":"screen"}'
+taku_call "$A" assistant/live-text '{"sessionId":"SESSION_ID","text":"Describe what is on screen"}'
 taku_call "$A" assistant/live-get
 taku_call "$A" assistant/live-standby '{"sessionId":"SESSION_ID","mode":"cold"}'
 taku_call "$A" assistant/live-stop
@@ -879,13 +880,24 @@ replaces it in place with the same confirmed text context: `lifecycle` stays
 `active`, the generation does not change and no error is reported.
 
 `live-set-video` requires a nonempty `sessionId` and `source` (`none`, `screen` or `camera`); starting
-`screen` or `camera` requires an unlocked device. It works only with MOSS-Live (`VIDEO_UNSUPPORTED`
+`screen` or `camera` requires an unlocked device. On system builds with `CAPTURE_VIDEO_OUTPUT`,
+MOSS-Live enables `screen` by default once connected while unlocked; `camera` is optional, and the
+model can also switch `screen`/`camera`/`none`, change standby, mute, or stop Live Talk directly via
+`taku_agent` (subject to the Keyguard Action Gate). Video works only with MOSS-Live (`VIDEO_UNSUPPORTED`
 otherwise, or when that connection has no video stream). Read `result.liveTalk.video`
-(`source`, `active`, `masked`, `reason`): `masked:true` with `DEVICE_LOCKED` means frames are
-withheld until unlock, `NETWORK_THROTTLED` means video paused for a slow network while audio
-continues, and a refused request leaves `source:"none"` with its error code as `reason`.
-Windows marked secure (passwords, payments, protected media) stay black in shared frames.
-`live-get` returns the same snapshot without changing anything. `standbyState` is `active`,
+(`source`, `active`, `masked`, `reason`, `phase`): `phase` is `off`, `switching`, `active`, `paused`,
+`masked` or `error`; `masked:true` with `DEVICE_LOCKED` or `FLAG_SECURE` means frames are withheld for
+privacy, `NETWORK_THROTTLED` (`phase:"paused"`) means video paused for a slow network while audio
+continues, and a refused request reports `phase:"error"` with its error code as `reason`. Screen
+sharing dynamically resizes on orientation/resolution changes (such as full-screen landscape games).
+`live-text` sends typed text (1–16,000 chars) to an active, unmuted Live Talk session.
+`live-get` returns the same snapshot without changing anything, including `result.liveTalk.connection`
+(`phase`, `attempt`, `maxAttempts`, `rttMs`, `quality`, `uploadQueueBytes`), `error`, and `lastError`
+(retained across `closed`). Distinct failure codes include `PROVIDER_BILLING` (HTTP 402 / insufficient
+credits), `PROVIDER_AUTH_FAILED` (401/403), `PROVIDER_RATE_LIMITED` (429), `PROVIDER_NOT_CONFIGURED`,
+`PROVIDER_PROTOCOL_ERROR`, `CONNECT_TIMEOUT`, `NETWORK_FAILED`, `PERMISSION_DENIED`, `AEC_UNAVAILABLE`,
+`DEVICE_LOCKED`, and `BATTERY_LOW`. Transient post-connect network drops auto-reconnect up to 3 times
+(`connection.phase:"reconnecting"`); billing/auth/config/protocol failures never auto-retry. `standbyState` is `active`,
 `hot_standby` (connected, video paused) or `cold_standby` (disconnected, listening on the phone;
 speaking reconnects and keeps the words that woke it); `live-standby` with `sessionId` and `mode`
 (`hot`, `cold` or `wake`) changes it. `lockScreenMode:true` means the phone is locked: every

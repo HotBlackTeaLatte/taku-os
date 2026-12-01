@@ -68,6 +68,7 @@ type SpeechEvent = {speech: ReplySpeech | null};
 type TakuVoiceModule = {
   isAvailable(): boolean;
   openSettings(): Promise<void>;
+  openAudioSettings?(): Promise<void>;
   enterChat(owner: string, threadId: string): Promise<void>;
   leaveChat(owner: string): Promise<void>;
   start(owner: string, threadId: string): Promise<VoiceStartSnapshot>;
@@ -88,6 +89,12 @@ export function voiceAvailable(): boolean {
 export async function openVoiceSettings(): Promise<void> {
   if (!nativeModule) throw new Error('Voice settings are not available');
   await nativeModule.openSettings();
+}
+
+export async function openAudioSettings(): Promise<void> {
+  if (!nativeModule) throw new Error('Audio settings are not available');
+  if (nativeModule.openAudioSettings) await nativeModule.openAudioSettings();
+  else await nativeModule.openSettings();
 }
 
 export async function startVoice(owner: string, threadId: string): Promise<VoiceStartSnapshot> {

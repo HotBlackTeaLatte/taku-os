@@ -33,9 +33,12 @@ internal object LiveVoiceAnswer {
   }
 
   /** Keyguard Action Gate for a tool call: what a locked phone answers instead, or null to proceed. */
-  fun lockedGate(locked: Boolean, action: String): String? = when {
+  fun lockedGate(locked: Boolean, action: String, videoSource: String? = null): String? = when {
     !locked -> null
     action == "status" -> "status"
+    // Stopping video, muting, standby, or ending the session never exposes private data while locked.
+    action in setOf("stop", "mute", "standby") -> null
+    action == "video" && videoSource == "none" -> null
     else -> "UNLOCK_REQUIRED"
   }
 

@@ -2,6 +2,21 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {requireOptionalNativeModule} from 'expo';
 
 type Caption = {text: string; final: boolean};
+export type LiveVideoState = {
+  source: 'none' | 'screen' | 'camera';
+  active: boolean;
+  masked: boolean;
+  reason: string | null;
+  phase?: 'off' | 'switching' | 'active' | 'paused' | 'masked' | 'error';
+};
+export type LiveConnectionState = {
+  phase: 'idle' | 'connecting' | 'handshaking' | 'connected' | 'reconnecting' | 'disconnected' | 'failed';
+  attempt: number;
+  maxAttempts: number;
+  rttMs: number | null;
+  quality: 'good' | 'fair' | 'poor' | 'unknown';
+  uploadQueueBytes: number;
+};
 export type LiveTalkState = {
   sessionId: string;
   sequence: number;
@@ -19,13 +34,17 @@ export type LiveTalkState = {
   task: {requestId: string | null; taskId: string | null; turnId: string | null; state: string; version: number; error: string | null} | null;
   /** All tasks this session tracks (older ones keep running beside the newest, at most 8). */
   tasks?: {requestId: string | null; taskId: string | null; turnId: string | null; state: string; version: number; error: string | null}[];
-  /** Shared screen or camera; `masked` means frames are withheld while the device is locked. */
-  video?: {source: 'none' | 'screen' | 'camera'; active: boolean; masked: boolean; reason: string | null};
+  /** Shared screen or camera; `masked` means frames are withheld for privacy. */
+  video?: LiveVideoState;
+  /** Connection phase, auto-reconnect attempts, RTT and signal quality. */
+  connection?: LiveConnectionState;
   /** Two-level standby reported by the Audio Engine. */
   standbyState?: 'active' | 'hot_standby' | 'cold_standby';
   /** The phone is locked: phone actions and private details wait until it is unlocked. */
   lockScreenMode?: boolean;
   error: string | null;
+  /** Last failure code observed in this session; retained across close. */
+  lastError?: string | null;
   /** The setup page that fixes `error`: `fal` when Live Talk needs a fal key. */
   setup?: 'fal' | null;
 };

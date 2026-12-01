@@ -44,6 +44,18 @@ class AudioClient(context: Context, private val listener: Listener) : AutoClosea
         bound = context.bindService(Intent().setComponent(ComponentName("org.agentos.audio", "org.agentos.audio.AudioEngineService")), connection, Context.BIND_AUTO_CREATE or Context.BIND_INCLUDE_CAPABILITIES)
         if (!bound) listener.failed("Install Taku Audio first")
     }
+    /**
+     * Starts AudioEngineService as a foreground service from the caller's process (e.g. a TOP
+     * Activity) so Android grants while-in-use microphone/camera/projection capabilities.
+     */
+    fun promoteForeground(camera: Boolean = false, projection: Boolean = false): Boolean = runCatching {
+        val intent = Intent().setComponent(ComponentName("org.agentos.audio", "org.agentos.audio.AudioEngineService"))
+            .setAction(ACTION_PROMOTE_LIVE).putExtra("camera", camera).putExtra("projection", projection)
+        context.startForegroundService(intent) != null
+    }.getOrDefault(false)
+    companion object {
+        const val ACTION_PROMOTE_LIVE = "org.agentos.audio.PROMOTE_LIVE"
+    }
     fun call(method: String, params: JSONObject): String {
         val id = java.util.UUID.randomUUID().toString()
         val message = Message.obtain(null,1)

@@ -191,6 +191,11 @@ The first key save stores that default. `live.gemini` and `live.moss` report
 `configured`, `masked`, and `error` for the separate Gemini and MOSS-Live keys. `masked` is null without a readable key. `error` is null or `KEY_UNREADABLE`.
 `live.configured` reports whether the selected provider has a saved, readable key.
 The Audio Engine checks provider authorization and applies voice policy at session open.
+ROM builds pre-grant `RECORD_AUDIO`, `CAMERA`, and `POST_NOTIFICATIONS` to `org.agentos.audio`
+(`fixed="false"`), and `audio.capabilities` reports `CAMERA` and `CAPTURE_VIDEO_OUTPUT` alongside
+microphone permissions; on upgraded devices where `CAMERA` is not yet granted, switching to camera
+prompts for runtime permission automatically. Never pass API keys via `adb shell content call` on
+shared logs; configure keys through Taku Audio settings (`org.agentos.audio/.AudioHomeActivity`).
 
 You can select any provider before saving its key. The selection applies to
 the next Live Talk open, including reconnect. Live Talk has no automatic provider

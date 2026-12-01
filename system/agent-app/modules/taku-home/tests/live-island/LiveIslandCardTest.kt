@@ -24,6 +24,10 @@ fun main() {
     base.copy(videoSource = "screen", videoActive = true),
     base.copy(videoSource = "camera", videoActive = true, muted = true),
     base.copy(videoSource = "screen", videoActive = false, videoMasked = true),
+    base.copy(videoSource = "screen", videoActive = false, videoMasked = true, videoReason = "FLAG_SECURE"),
+    base.copy(lifecycle = "connecting", connectionPhase = "reconnecting"),
+    base.copy(lifecycle = "failed", error = "PROVIDER_BILLING"),
+    base.copy(lifecycle = "failed", error = "PROVIDER_AUTH_FAILED"),
   )
   for (view in states) {
     val payload = LiveIslandCard.payload(view)

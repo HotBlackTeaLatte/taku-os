@@ -35,6 +35,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         data class Command(val generation: Long, val command: LiveAudioCommand) : Work
         data object MuteChanged : Work
         class Video(val generation: Long, val source: String, val monotonicUs: Long, val keyFrame: Boolean, val data: ByteArray) : Work
+        data class VideoStarted(val generation: Long, val source: String) : Work
+        data class VideoMasked(val generation: Long, val source: String, val masked: Boolean, val reason: String) : Work
         data class VideoStopped(val generation: Long, val source: String, val reason: String) : Work
         class Wake(val reason: String, val preroll: ByteArray? = null) : Work
         data class StandbyPaused(val reason: String?) : Work
@@ -87,18 +89,27 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     @Volatile private var videoCodec: String? = null
     /** The source the user asked for; it stays wanted while privacy masking withholds it. */
     @Volatile private var videoWanted = "none"
+    private var initialVideoApplied = false
     private var videoSending = false
     private var videoMasked = false
+    private var videoProtectedMasked = false
     private var awaitingKey = true
     private var privacyCheckedAt = 0L
+    private var handshakeSentAt = 0L
+    private var lastPingSentAt = 0L
+    private var lastRttMs: Int? = null
     /** Maps encoder timestamps onto the 16 kHz microphone sample clock the provider aligns video with. */
     @Volatile private var clockSamples = 0L
     @Volatile private var clockUs = 0L
     private var videoCreated = false
     private val video by lazy { videoCreated = true; LiveVideoIo(context, object : LiveVideoIo.Listener {
+        override fun started(source: String) { work.offer(Work.VideoStarted(generation.get(), source)) }
         override fun frame(source: String, monotonicUs: Long, keyFrame: Boolean, data: ByteArray) {
             // A full queue drops the frame; video never fails the voice session.
             work.offer(Work.Video(generation.get(), source, monotonicUs, keyFrame, data))
+        }
+        override fun masked(source: String, masked: Boolean, reason: String) {
+            work.offer(Work.VideoMasked(generation.get(), source, masked, reason))
         }
         override fun stopped(source: String, reason: String) { work.offer(Work.VideoStopped(generation.get(), source, reason)) }
     }) }
@@ -132,11 +143,14 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         override fun localSpeechMayEnd(): Boolean = false
         override fun speechChanged(active: Boolean) { if(!active) deliverTools() }
         override fun remember(turn: LiveOutputTurn) = this@MossLiveDriver.remember("model", turn.text.toString())
-        override fun chunkPlayed(ack: PlaybackChunkAck) { send(MossWireProtocol.playbackChunkCompleted(ack)) }
+        override fun chunkPlayed(ack: PlaybackChunkAck) {
+            if(ack.runId.isNotBlank() && ack.turnId.isNotBlank() && ack.chunkId.isNotBlank())
+                send(MossWireProtocol.playbackChunkCompleted(ack))
+        }
         override fun turnPlayed(turn: LiveOutputTurn) {
             val moss = turn as? MossTurn ?: return
             moss.played = true
-            send(MossWireProtocol.playbackCompleted(moss.runId, moss.turnId))
+            if(moss.runId.isNotBlank() && moss.turnId.isNotBlank()) send(MossWireProtocol.playbackCompleted(moss.runId, moss.turnId))
             turns.remove(key(moss.runId, moss.turnId))
             if(output === moss) output = null
         }
@@ -170,8 +184,6 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         if(command is LiveAudioCommand.SetVideo && command.source != "none") {
             if(videoCodec == null) throw AudioFailure("VIDEO_UNSUPPORTED", "The provider did not accept a video stream for this connection")
             if(deviceLocked()) throw AudioFailure("DEVICE_LOCKED", "Unlock the device before sharing the screen or camera")
-            if(command.source == "camera" && context.checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                throw AudioFailure("PERMISSION_DENIED", "Allow Taku Audio to use the camera")
         }
         if(command is LiveAudioCommand.ToolResult) {
             val call = calls[command.callId] ?: throw AudioFailure("SESSION_CHANGED", "The provider tool call is no longer active")
@@ -221,6 +233,10 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                     io?.play()
                     val now = SystemClock.elapsedRealtime()
                     if(now - privacyCheckedAt >= PRIVACY_CHECK_MS) { privacyCheckedAt = now; checkPrivacy() }
+                    if(standbyState == LiveStandbyPolicy.ACTIVE && now - lastPingSentAt >= PING_INTERVAL_MS) {
+                        lastPingSentAt = now
+                        runCatching { send(MossWireProtocol.ping(now)) }
+                    }
                 }
                 val now = SystemClock.elapsedRealtime()
                 if(!muted.get() && now - standbyCheckedAt >= STANDBY_CHECK_MS) { standbyCheckedAt = now; checkStandby(now) }
@@ -257,6 +273,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         connectionGeneration = generation.incrementAndGet()
         val current = connectionGeneration
         connectDeadline = SystemClock.elapsedRealtime() + 20000
+        if(!stopped.get()) sink.live(LiveAudioEvent.Connection("connecting"))
         val operation = EngineConfig.Control(JSONObject().put("op", "mossCredential"))
         credential = operation
         val key = try { operation.use { it.execute().getString("key") } } finally { credential = null }
@@ -270,13 +287,16 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             override fun onMessage(webSocket: WebSocket, text: String) = receive(current, text.length) { Work.Message(current, text) }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) = receive(current, bytes.size) { Work.Binary(current, bytes.toByteArray()) }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if(!stopped.get() && current == generation.get())
-                    failure.compareAndSet(null, when(response?.code) { 401, 403 -> "PROVIDER_AUTH_FAILED"; 429 -> "PROVIDER_REJECTED"; else -> "NETWORK_FAILED" })
+                val status = response?.code ?: 0
+                val body = runCatching { response?.body?.string()?.take(4096) }.getOrNull()
+                val code = MossWireProtocol.classifyHttpError(status, body)
+                Log.w("AudioLive", "provider=moss-live wsFailure http=$status code=$code err=${t.javaClass.simpleName}")
+                if(!stopped.get() && current == generation.get()) failure.compareAndSet(null, code)
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(code, null)
                 if(!stopped.get() && current == generation.get())
-                    failure.compareAndSet(null, when(code) { 1008 -> "PROVIDER_REJECTED"; 1013 -> "PROVIDER_REJECTED"; else -> "NETWORK_FAILED" })
+                    failure.compareAndSet(null, when(code) { 1008 -> "PROVIDER_REJECTED"; 1013 -> "PROVIDER_RATE_LIMITED"; else -> "NETWORK_FAILED" })
             }
         })
     }
@@ -298,6 +318,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             is Work.Open -> if(item.generation == generation.get()) {
                 socket = item.socket
                 attachRequested = providerSession
+                handshakeSentAt = SystemClock.elapsedRealtime()
+                if(!stopped.get()) sink.live(LiveAudioEvent.Connection("handshaking"))
                 send(MossWireProtocol.attachSession(providerSession))
             }
             is Work.Message -> {
@@ -309,7 +331,10 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 if(item.generation == generation.get()) handleAudio(item.bytes)
             }
             is Work.Command -> if(item.command is LiveAudioCommand.SetStandby) setStandby(item.command.mode)
-                else if(item.generation == generation.get()) { markActivity(); handleCommand(item.command) }
+                else if(item.generation == generation.get()) {
+                    if(item.command !is LiveAudioCommand.ContextNote) markActivity()
+                    handleCommand(item.command)
+                }
             is Work.Wake -> wake(item.reason, item.preroll)
             is Work.StandbyPaused -> if(standbyState == LiveStandbyPolicy.COLD) {
                 // A real call or other media keeps the microphone free; a listener failure returns to a live connection.
@@ -324,6 +349,29 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 }
             }
             is Work.Video -> if(item.generation == generation.get()) sendVideo(item)
+            is Work.VideoStarted -> if(item.generation == generation.get() && item.source == videoWanted && !videoMasked) {
+                videoSending = true
+                videoProtectedMasked = false
+                screenShared = item.source == "screen"
+                awaitingKey = true
+                send(MossWireProtocol.videoState(item.source, true))
+                video.requestKeyframe()
+                emit(LiveAudioEvent.Video(item.source, true, masked = false, reason = "", phase = "active"))
+                Log.i("AudioLive", "provider=moss-live videoActive source=${item.source}")
+            }
+            is Work.VideoMasked -> if(item.generation == generation.get() && item.source == videoWanted && videoSending) {
+                videoProtectedMasked = item.masked
+                screenShared = item.source == "screen" && !item.masked
+                if(item.masked) {
+                    runCatching { send(MossWireProtocol.videoState(item.source, false)) }
+                    emit(LiveAudioEvent.Video(item.source, false, masked = true, reason = item.reason, phase = "masked"))
+                } else {
+                    runCatching { send(MossWireProtocol.videoState(item.source, true)) }
+                    awaitingKey = true
+                    video.requestKeyframe()
+                    emit(LiveAudioEvent.Video(item.source, true, masked = false, reason = "", phase = "active"))
+                }
+            }
             is Work.VideoStopped -> if(item.generation == generation.get() && item.source == videoWanted) {
                 stopVideo(item.reason)
             }
@@ -353,6 +401,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         when(event) {
             is MossWireProtocol.Event.SessionAttached -> {
                 if(handshake != Handshake.Attaching) return
+                if(handshakeSentAt > 0L) lastRttMs = (SystemClock.elapsedRealtime() - handshakeSentAt).coerceIn(1L, 60_000L).toInt()
                 // A rejected resume yields a fresh session: replay the confirmed conversation as context.
                 val resumed = attachRequested != null && event.sessionId == attachRequested
                 providerSession = event.sessionId
@@ -386,12 +435,31 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                     openConnection()
                     return
                 }
-                if(event.code in RECOVERABLE) return
-                throw AudioFailure("PROVIDER_REJECTED", "Live provider rejected the session")
+                if(event.code in RECOVERABLE || (connected && event.code in RECOVERABLE_ACTIVE)) {
+                    Log.w("AudioLive", "provider=moss-live recoverable error code=${event.code} msg=${event.message}")
+                    return
+                }
+                val mapped = MossWireProtocol.classifyServerError(event.code, event.type)
+                Log.w("AudioLive", "provider=moss-live serverError code=${event.code} type=${event.type} mapped=$mapped")
+                throw AudioFailure(mapped, event.message.ifBlank { "Live provider rejected the session" })
+            }
+            is MossWireProtocol.Event.Pong -> {
+                val base = if(event.timestamp > 0L) event.timestamp else lastPingSentAt
+                if(base > 0L) {
+                    val rtt = (SystemClock.elapsedRealtime() - base).coerceIn(1L, 60_000L).toInt()
+                    lastRttMs = rtt
+                    emitConnection("connected")
+                }
             }
             is MossWireProtocol.Event.Closing -> Log.i("AudioLive", "provider=moss-live closing code=${event.code} reconnect=${event.reconnect}")
             else -> if(connected && !muted.get()) conversation(event)
         }
+    }
+
+    private fun emitConnection(phase: String) {
+        val queued = socket?.queueSize() ?: 0L
+        val quality = MossWireProtocol.connectionQuality(lastRttMs, queued, backpressure.videoPaused)
+        emit(LiveAudioEvent.Connection(phase, lastRttMs, quality, queued))
     }
 
     private fun ready() {
@@ -401,6 +469,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         send(MossWireProtocol.micState(true))
         connected = true; connectDeadline = 0
         lastActivity = SystemClock.elapsedRealtime()
+        lastPingSentAt = lastActivity
+        runCatching { send(MossWireProtocol.ping(lastActivity)) }
         preroll?.let { pcm ->
             // The words that woke cold standby go first, so nothing the user said is lost.
             var offset = 0
@@ -408,14 +478,29 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             Log.i("AudioLive", "provider=moss-live standby preroll bytes=${pcm.size}")
         }
         preroll = null
+        // Screen sharing defaults ON for MOSS-Live on system builds with CAPTURE_VIDEO_OUTPUT.
+        if(!initialVideoApplied) {
+            initialVideoApplied = true
+            if(videoWanted == "none" && videoCodec != null &&
+                context.checkSelfPermission(LiveVideoIo.CAPTURE_VIDEO_OUTPUT) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                videoWanted = "screen"
+                if(deviceLocked()) {
+                    videoMasked = true
+                    emit(LiveAudioEvent.Video("screen", false, masked = true, reason = "DEVICE_LOCKED", phase = "masked"))
+                } else {
+                    startVideo("screen", videoCodec!!)
+                }
+            }
+        }
         // Video paused by standby resumes once the conversation is connected again.
         if(videoStandby) {
             videoStandby = false
-            if(!deviceLocked()) videoCodec?.let { startVideo(videoWanted, it) }
+            if(!deviceLocked() && videoWanted != "none") videoCodec?.let { startVideo(videoWanted, it) }
         }
         audio.resumeClock()
         if(!announced) { announced = true; sink.ready() }
         sink.live(LiveAudioEvent.Mic(false))
+        emitConnection("connected")
         Log.i("AudioLive", "provider=moss-live ready monotonicMs=${SystemClock.elapsedRealtime()} outputRate=$outputRate")
     }
 
@@ -436,10 +521,16 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             }
             is MossWireProtocol.Event.AudioStarted -> turn(event.runId, event.turnId)
             is MossWireProtocol.Event.AudioContext -> {
-                if(event.runId.isBlank() || event.turnId.isBlank() || event.chunkId.isBlank())
-                    throw AudioFailure("PROVIDER_PROTOCOL_ERROR", "Live provider returned an incomplete audio context")
-                turn(event.runId, event.turnId)
-                audioContext = PlaybackChunkAck(event.runId, event.turnId, event.chunkId)
+                // Real MOSS-Live servers may omit turn_id and/or chunk_id (empty string); tolerate
+                // missing ids instead of killing the session, and skip chunk-level ack when chunk_id is blank.
+                val effectiveRunId = event.runId.ifBlank { output?.runId.orEmpty() }
+                if(effectiveRunId.isBlank()) {
+                    Log.w("AudioLive", "provider=moss-live ignoring audio context without run_id")
+                    return
+                }
+                val activeTurn = turn(effectiveRunId, event.turnId)
+                val effectiveTurnId = event.turnId.ifBlank { activeTurn?.turnId.orEmpty() }
+                audioContext = PlaybackChunkAck(effectiveRunId, effectiveTurnId, event.chunkId)
             }
             is MossWireProtocol.Event.OutputTranscript -> {
                 val turn = turn(event.runId, event.turnId) ?: return
@@ -453,18 +544,18 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                     if(turn.played) remember("model", turn.text.toString())
                 }
             }
-            is MossWireProtocol.Event.AudioDone -> turns[key(event.runId, event.turnId)]?.complete = true
+            is MossWireProtocol.Event.AudioDone -> findTurn(event.runId, event.turnId)?.complete = true
             is MossWireProtocol.Event.AudioStop -> stopTurn(event.runId, event.turnId)
             is MossWireProtocol.Event.Interrupted -> {
-                if(event.turnId.isNotBlank()) stopTurn(event.runId, event.turnId)
+                if(event.runId.isNotBlank()) stopTurn(event.runId, event.turnId)
                 else output?.let { stopTurn(it.runId, it.turnId) }
             }
-            is MossWireProtocol.Event.ResponseEnded -> turns[key(event.runId, event.turnId)]?.let { turn ->
+            is MossWireProtocol.Event.ResponseEnded -> findTurn(event.runId, event.turnId)?.let { turn ->
                 turn.complete = true
                 if(turn.inputId == input?.id && input?.final == true) input = null
                 if(output === turn) output = null
                 // A reply that produced no audio has nothing left to acknowledge.
-                if(turn.startFrame < 0 && turn.pendingBytes == 0) turns.remove(key(event.runId, event.turnId))
+                if(turn.startFrame < 0 && turn.pendingBytes == 0) turns.remove(key(turn.runId, turn.turnId))
             }
             is MossWireProtocol.Event.ToolCall -> toolCall(event)
             is MossWireProtocol.Event.ToolCalls -> event.calls.forEach(::toolCall)
@@ -479,9 +570,13 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     private fun handleAudio(bytes: ByteArray) {
         if(!connected || muted.get()) return
         val audio = io ?: return
-        val ack = audioContext ?: throw AudioFailure("PROVIDER_PROTOCOL_ERROR", "Live provider sent audio without context")
+        val ack = audioContext
         audioContext = null
-        val turn = turns[key(ack.runId, ack.turnId)] ?: return
+        val turn = if(ack != null) findTurn(ack.runId, ack.turnId) ?: turn(ack.runId, ack.turnId) else output
+        if(turn == null) {
+            Log.w("AudioLive", "provider=moss-live dropping audio frame without active turn bytes=${bytes.size}")
+            return
+        }
         val pcm = MossWireProtocol.decodeAudio(bytes)
         // A chunk for a reply the user already cut off is acknowledged unplayed by playback.stopped.
         if(turn.interrupted) return
@@ -489,7 +584,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     }
 
     private fun stopTurn(runId: String, turnId: String) {
-        val turn = turns[key(runId, turnId)] ?: return
+        val turn = findTurn(runId, turnId) ?: return
         if(turn.stopReported) return
         val playing = io?.outputs?.contains(turn) == true
         val playedMs = if(playing) io?.stopPlayback("interrupted", turn) ?: 0L else 0L
@@ -500,13 +595,18 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             other.stopReported = true
             turns.remove(key(other.runId, other.turnId))
             if(output === other) output = null
-            send(MossWireProtocol.playbackStopped(other.runId, other.turnId, if(other === turn) playedMs else 0L))
+            if(other.runId.isNotBlank() && other.turnId.isNotBlank()) send(MossWireProtocol.playbackStopped(other.runId, other.turnId, if(other === turn) playedMs else 0L))
         }
     }
 
+    private fun findTurn(runId: String, turnId: String): MossTurn? {
+        if(runId.isBlank()) return output
+        return turns[key(runId, turnId)] ?: turns.values.firstOrNull { it.runId == runId }
+    }
+
     private fun turn(runId: String, turnId: String): MossTurn? {
-        if(runId.isBlank() || turnId.isBlank()) return output
-        turns[key(runId, turnId)]?.let { return it }
+        if(runId.isBlank()) return output
+        findTurn(runId, turnId)?.let { return it }
         if(turns.size >= 64) throw AudioFailure("QUEUE_BACKLOG", "Live reply history exceeds capacity")
         val turn = MossTurn("m$connectionGeneration-$runId-$turnId", input?.id, runId, turnId)
         turns[key(runId, turnId)] = turn
@@ -525,7 +625,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         }
         val action = args.optString("action")
         val text = args.optString("text")
-        if(action !in MossWireProtocol.TOOL_ACTIONS || text.isBlank() && action != "status" || text.length > 12000 ||
+        if(action !in MossWireProtocol.TOOL_ACTIONS || (text.isBlank() && action !in MossWireProtocol.TEXT_OPTIONAL_ACTIONS) || text.length > 12000 ||
             args.has("taskId") && args.optString("taskId").length > 128)
             throw AudioFailure("PROVIDER_PROTOCOL_ERROR", "Live provider returned invalid tool arguments")
         if(calls.size >= 64) throw AudioFailure("QUEUE_BACKLOG", "Live tool history exceeds capacity")
@@ -542,6 +642,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         args.opt("taskId")?.let { if(it is String && it.isNotBlank()) forwarded.put("taskId", it) }
         if(args.opt("attachScreen") == true && action == "submit") forwarded.put("attachScreen", true)
         args.opt("optionIndex")?.let { if(it is Number && it.toDouble() == it.toInt().toDouble() && it.toInt() in 0..31) forwarded.put("optionIndex", it.toInt()) }
+        args.opt("videoSource")?.let { if(it is String && it in MossWireProtocol.VIDEO_SOURCES) forwarded.put("videoSource", it) }
+        args.opt("standbyMode")?.let { if(it is String && it in MossWireProtocol.STANDBY_MODES) forwarded.put("standbyMode", it) }
         calls[event.callId] = ToolCall(event.callId, turn.id, action, text, forwarded.toString())
         deliverTools()
     }
@@ -689,21 +791,20 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         if(source == videoWanted && (source == "none" || videoSending || videoMasked)) return
         if(videoWanted != "none") stopVideo("")
         if(source == "none") return
-        val codec = videoCodec ?: run { emit(LiveAudioEvent.Video(source, false, reason = "VIDEO_UNSUPPORTED")); return }
-        if(deviceLocked()) { emit(LiveAudioEvent.Video(source, false, masked = true, reason = "DEVICE_LOCKED")); return }
+        val codec = videoCodec ?: run { emit(LiveAudioEvent.Video(source, false, reason = "VIDEO_UNSUPPORTED", phase = "error")); return }
+        if(deviceLocked()) { emit(LiveAudioEvent.Video(source, false, masked = true, reason = "DEVICE_LOCKED", phase = "masked")); return }
         videoWanted = source
         startVideo(source, codec)
     }
 
     private fun startVideo(source: String, codec: String) {
-        screenShared = source == "screen"
+        screenShared = false
         videoMasked = false
+        videoProtectedMasked = false
+        videoSending = false
         awaitingKey = true
-        // The provider requires the first frame after enabling to be a key frame.
-        send(MossWireProtocol.videoState(source, true))
-        videoSending = true
+        emit(LiveAudioEvent.Video(source, false, masked = false, reason = "", phase = "switching"))
         video.start(source, codec)
-        emit(LiveAudioEvent.Video(source, true))
         Log.i("AudioLive", "provider=moss-live video source=$source codec=$codec")
     }
 
@@ -716,9 +817,15 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         screenShared = false
         if(videoSending && connected) runCatching { send(MossWireProtocol.videoState(source, false)) }
         videoSending = false
+        videoProtectedMasked = false
         if(!masked) videoWanted = "none"
         videoMasked = masked
-        emit(LiveAudioEvent.Video(if(masked) source else "none", false, masked, reason))
+        val phase = when {
+            masked -> "masked"
+            reason.isNotBlank() && reason != "MIC_MUTED" -> "error"
+            else -> "off"
+        }
+        emit(LiveAudioEvent.Video(if(masked) source else "none", false, masked, reason, phase))
     }
 
     /** Locked or dark screen: withhold frames immediately and resume the wanted source once unlocked. */
@@ -730,19 +837,21 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     }
 
     private fun sendVideo(frame: Work.Video) {
-        if(!videoSending || frame.source != videoWanted || videoMasked) return
+        if(!videoSending || frame.source != videoWanted || videoMasked || videoProtectedMasked) return
         if(awaitingKey && !frame.keyFrame) return
         val ws = socket ?: return
         when(backpressure.video(ws.queueSize(), frame.keyFrame, SystemClock.elapsedRealtime())) {
             MossBackpressure.Video.SKIP -> return
             MossBackpressure.Video.PAUSE -> {
                 send(MossWireProtocol.videoState(frame.source, false))
-                emit(LiveAudioEvent.Video(frame.source, false, reason = "NETWORK_THROTTLED"))
+                emit(LiveAudioEvent.Video(frame.source, false, masked = false, reason = "NETWORK_THROTTLED", phase = "paused"))
+                emitConnection("connected")
                 return
             }
             MossBackpressure.Video.RESUME -> {
                 send(MossWireProtocol.videoState(frame.source, true))
-                emit(LiveAudioEvent.Video(frame.source, true))
+                emit(LiveAudioEvent.Video(frame.source, true, masked = false, reason = "", phase = "active"))
+                emitConnection("connected")
                 awaitingKey = true
                 video.requestKeyframe()
                 if(!frame.keyFrame) return
@@ -819,9 +928,13 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         @Volatile var screenShared = false
             private set
         private const val PRIVACY_CHECK_MS = 100L
+        private const val PING_INTERVAL_MS = 5_000L
         private const val STANDBY_CHECK_MS = 500L
         private const val BATTERY_CHECK_MS = 30_000L
         /** Request-level rejections that leave the conversation usable. */
-        private val RECOVERABLE = setOf("unknown_call_id", "tool_task_conflict", "unknown_tool_task", "unsupported_control")
+        private val RECOVERABLE = setOf("unknown_call_id", "tool_task_conflict", "unknown_tool_task", "unsupported_control",
+            "invalid_playback_ack", "unknown_run", "unknown_turn", "unknown_chunk")
+        /** Per-request rejections that official MOSS-Live docs specify leave an active session intact. */
+        private val RECOVERABLE_ACTIVE = setOf("invalid_public_request", "invalid_event_id")
     }
 }

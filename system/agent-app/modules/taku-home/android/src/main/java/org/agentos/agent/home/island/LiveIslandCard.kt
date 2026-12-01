@@ -27,6 +27,9 @@ internal object LiveIslandCard {
     val videoSource: String = "none",
     val videoActive: Boolean = false,
     val videoMasked: Boolean = false,
+    val videoReason: String? = null,
+    val connectionPhase: String = "connected",
+    val error: String? = null,
   ) {
     /** The screen or camera is being sent right now; the capsule must always say so (D1). */
     val sharing get() = videoActive && !videoMasked && videoSource != "none"
@@ -34,6 +37,7 @@ internal object LiveIslandCard {
 
   /** Short capsule text (SystemUI allows 1–16 characters). */
   fun status(view: View): String = when {
+    view.lifecycle == "connecting" && view.connectionPhase == "reconnecting" -> "Reconnecting"
     view.lifecycle == "connecting" -> "Connecting"
     view.lifecycle == "disconnected" || view.lifecycle == "failed" -> "Disconnected"
     view.sharing -> if (view.videoSource == "camera") "Camera" else "Sharing"
@@ -45,15 +49,24 @@ internal object LiveIslandCard {
   }
 
   fun title(view: View): String = when {
+    view.lifecycle == "connecting" && view.connectionPhase == "reconnecting" -> "Taku Live · reconnecting"
     view.lifecycle == "disconnected" || view.lifecycle == "failed" -> "Taku Live disconnected"
     view.sharing -> if (view.videoSource == "camera") "Taku Live · camera on" else "Taku Live · sharing screen"
+    view.videoMasked && view.videoReason == "FLAG_SECURE" -> "Taku Live · protected screen"
     view.muted -> "Taku Live · microphone paused"
     else -> "Taku Live"
   }
 
   /** The latest spoken caption, else the delegated task state, else a hint. */
   fun body(view: View): String = when {
-    view.lifecycle == "disconnected" || view.lifecycle == "failed" -> "Open the conversation to reconnect."
+    view.lifecycle == "connecting" && view.connectionPhase == "reconnecting" -> "Reconnecting to Live Talk…"
+    view.lifecycle == "disconnected" || view.lifecycle == "failed" -> when (view.error) {
+      "PROVIDER_BILLING" -> "Insufficient Live credits. Open Taku Audio to check your account."
+      "PROVIDER_AUTH_FAILED" -> "Live API key was rejected. Open Taku Audio to update your key."
+      else -> "Open the conversation to reconnect."
+    }
+    view.videoMasked && view.videoReason == "FLAG_SECURE" -> "Screen sharing is paused for protected content."
+    view.videoReason == "NETWORK_THROTTLED" && !view.videoActive -> "Video paused due to slow network; audio continues."
     view.sharing && view.input.isNullOrBlank() && view.output.isNullOrBlank() ->
       if (view.videoSource == "camera") "Taku sees your camera. Open the conversation to stop." else "Taku sees your screen. Open the conversation to stop."
     !view.output.isNullOrBlank() && view.playback == "speaking" -> view.output

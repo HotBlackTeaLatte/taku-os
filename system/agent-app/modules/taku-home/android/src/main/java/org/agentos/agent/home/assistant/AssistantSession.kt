@@ -528,8 +528,13 @@ class AssistantSession private constructor(private val context: Context, private
     if (source !in LiveTalk.VIDEO_SOURCES) throw AssistantException("INVALID_ARGUMENT", "source must be none, screen or camera")
     val current = requireLiveSession(null, sessionId)?.takeIf { it.open } ?: throw AssistantException("SESSION_CHANGED", "Live Talk has changed")
     if (source != "none" && voiceDeviceUnavailable()) throw AssistantException("DEVICE_LOCKED", "Unlock the device before sharing the screen or camera")
-    if (current.video.source == source && (source == "none" || current.video.active)) return
+    if (current.video.source == source && (source == "none" && current.video.phase == "off" || current.video.active)) return
     live.setVideo(source)
+  }
+
+  fun sendLiveText(sessionId: String, text: String) {
+    requireLiveSession(null, sessionId)?.takeIf { it.open } ?: throw AssistantException("SESSION_CHANGED", "Live Talk has changed")
+    live.sendText(text)
   }
 
   private fun requireLiveSession(threadId: String?, sessionId: String?): LiveTalkSnapshot? {
@@ -1557,7 +1562,8 @@ class AssistantSession private constructor(private val context: Context, private
 
   companion object {
     private const val CHAT_ACTIVITY = "org.agentos.agent.MainActivity"
-    private val DETACHABLE = setOf("active", "disconnected")
+    /** Retain active, disconnected and failed sessions across chat focus changes so errors stay inspectable and actionable. */
+    private val DETACHABLE = setOf("active", "disconnected", "failed")
     const val MAX_TEXT = 16_000
     /** Saved dictation settings the desktop entry and its field microphone share. */
     const val DESKTOP_SCOPE = "assistant-entry"
