@@ -30,6 +30,12 @@ internal object SystemInvocation {
   val forSubmit: String? get() = latest?.takeIf { supported }
 
   fun unsupported(id: String) { supported = false; if (latest == id) latest = null }
+
+  /**
+   * The overlay this invocation opened was closed or dismissed: later messages, from Home or
+   * another conversation, no longer name it and so never claim its one-shot screenshot.
+   */
+  fun end() { latest = null }
 }
 
 /** System invocation has no legacy drawer: hardware entries always present the new UI. */
@@ -68,7 +74,7 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
     setUiEnabled(false)
     if (request?.containsKey("jevTestToken") != true) {
       val capturedAt = SystemClock.elapsedRealtime()
-      val autoScreenshot = SystemAssistantEntry.routeFor(args?.getString(SystemAssistantEntry.TRIGGER)).autoScreenshot
+      val autoScreenshot = SystemAssistantEntry.autoScreenshot(args)
       // Named before the UI can open: a message sent before this invocation's capture reaches the
       // gateway names it too, so the gateway sends it as plain text instead of reading the
       // previous invocation's screenshot.

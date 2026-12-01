@@ -428,7 +428,10 @@ final class SystemAiUiBridge {
               throw new IOException("SETTINGS_WRITE_FAILED");
             }
           }
-          return new JSONObject().put("enabled", prefs.getBoolean("includeScreenshot", false));
+          // The power-key one-shot screenshot attaches to the overlay's next message regardless of
+          // this switch; Android's assist_screenshot_enabled turns it off with every other capture.
+          return new JSONObject().put("enabled", prefs.getBoolean("includeScreenshot", false))
+              .put("invocationScreenshotPending", AssistantInvocationCapture.grantPending(c));
         }
       }
       case "setAssistScreenshots": {

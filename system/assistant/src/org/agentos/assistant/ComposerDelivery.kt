@@ -51,8 +51,7 @@ internal object ComposerDelivery {
     }
 
     @JvmStatic
-    @JvmOverloads
-    fun call(context: Context, method: String, input: JSONObject, allowAutoScreenshot: Boolean = false): JSONObject {
+    fun call(context: Context, method: String, input: JSONObject): JSONObject {
         val prefs = context.getSharedPreferences("agent-settings", Context.MODE_PRIVATE)
         val runtime = MatterRuntime.get(context)
         val id = input.getString("requestId")
@@ -63,8 +62,7 @@ internal object ComposerDelivery {
             val (request, created) = try {
                 ComposerState.reserveSubmission(prefs, input) { target, output ->
                     checkNotNull(options).apply(prefs, target, output)
-                    AssistantInvocationCapture.reserve(context, id, output, allowAutoScreenshot,
-                        input.optString("invocationId").ifEmpty { null })
+                    AssistantInvocationCapture.reserve(context, id, output, input.optString("invocationId").ifEmpty { null })
                 }
             } catch (failure: Exception) {
                 synchronized(ComposerPreferences::class.java) {

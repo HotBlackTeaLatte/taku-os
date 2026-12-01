@@ -162,42 +162,65 @@ public final class ComposerStateTest {
         check(!next.getJSONObject("options").getBoolean("includeScreenshot"), "the next send uses the updated screenshot preference");
     }
 
+    /**
+     * Drives the real [InvocationGrant] through ComposerState: the power-key screenshot goes with
+     * the first message that is actually sent, returns when that message was not sent, and is
+     * spent once the runtime accepts it. (Writing the PNG itself needs Android and is not here.)
+     */
     private static void invocationCaptureIsReservedOnlyForSendableRequests() throws Exception {
         MemoryPreferences prefs = new MemoryPreferences();
         prefs.edit().putBoolean("includeScreenshot", false).commit();
-        boolean[] grant = {true};
+        InvocationGrant[] grant = {new InvocationGrant(true, null)};
+        String[] request = {""};
         int[] consulted = {0};
         kotlin.jvm.functions.Function2<String, JSONObject, kotlin.Unit> reserveCapture = (thread, options) -> {
             consulted[0]++;
-            if (grant[0]) {
-                grant[0] = false;
-                options.put("includeScreenshot", true)
-                        .put("invocationScreenshot", "00000000-0000-4000-8000-000000000016");
+            InvocationGrant claimed = grant[0].claim(request[0]);
+            if (claimed != null) {
+                grant[0] = claimed;
+                options.put("includeScreenshot", true).put("invocationScreenshot", request[0]);
             }
             return kotlin.Unit.INSTANCE;
         };
+        String first = "00000000-0000-4000-8000-000000000016", retry = "00000000-0000-4000-8000-000000000017",
+                later = "00000000-0000-4000-8000-000000000018", other = "00000000-0000-4000-8000-000000000019";
         String revision = ComposerState.write(prefs, THREAD, "", "What is on screen?").getString("revision");
         JSONObject input = new JSONObject().put("threadId", THREAD).put("action", "sendMessage")
-                .put("revision", revision).put("requestId", "00000000-0000-4000-8000-000000000016")
-                .put("attachmentIds", new JSONArray());
-        JSONObject first = STORE.reserveSubmission(prefs, input, reserveCapture).getFirst();
-        check(first.getJSONObject("options").getBoolean("includeScreenshot"), "the first message after a power-key invocation carries the screenshot");
+                .put("revision", revision).put("requestId", first).put("attachmentIds", new JSONArray());
+        request[0] = first;
+        JSONObject sent = STORE.reserveSubmission(prefs, input, reserveCapture).getFirst();
+        check(sent.getJSONObject("options").getBoolean("includeScreenshot"), "the first message after a power-key invocation carries the screenshot");
         check(!prefs.getBoolean("includeScreenshot", true), "the one-shot grant never writes the global screenshot preference");
-        check(!grant[0] && consulted[0] == 1, "the grant is consumed by the first message");
+        check(first.equals(grant[0].getClaimedBy()) && !grant[0].getPending(), "the first message holds the grant while it is delivered");
         check(!STORE.reserveSubmission(prefs, input, reserveCapture).getSecond() && consulted[0] == 1,
                 "a replay uses the frozen capture without reserving a new one");
-        STORE.finishSubmission(prefs, first, true);
+        check(grant[0].claim(other) == null, "another request cannot take a grant a request is delivering");
+
+        // The runtime did not send it: the draft stays, and the retry (a new request) carries the screenshot.
+        STORE.finishSubmission(prefs, sent, false);
+        grant[0] = grant[0].settle(first, "notSent");
+        check(grant[0].getPending(), "a message that was not sent returns the grant");
+        request[0] = retry;
+        String again = ComposerState.read(prefs, THREAD).getString("revision");
+        JSONObject resent = STORE.reserveSubmission(prefs, new JSONObject(input.toString()).put("revision", again)
+                .put("requestId", retry), reserveCapture).getFirst();
+        check(resent.getJSONObject("options").getBoolean("includeScreenshot"), "the retry after a failed send still carries the screenshot");
+        STORE.finishSubmission(prefs, resent, true);
+        grant[0] = grant[0].settle(retry, "accepted");
+        check(!grant[0].getAvailable(), "an accepted message spends the grant");
+
+        request[0] = later;
         String next = ComposerState.write(prefs, THREAD, ComposerState.read(prefs, THREAD).getString("revision"), "And now?").getString("revision");
         JSONObject second = STORE.reserveSubmission(prefs, new JSONObject(input.toString()).put("revision", next)
-                .put("requestId", "00000000-0000-4000-8000-000000000017"), reserveCapture).getFirst();
-        check(consulted[0] == 2, "a fresh request resolves its own capture options");
-        check(!second.getJSONObject("options").getBoolean("includeScreenshot"), "the second message falls back to the global preference");
+                .put("requestId", later), reserveCapture).getFirst();
+        check(!second.getJSONObject("options").getBoolean("includeScreenshot"), "the next message falls back to the global preference");
+
         MemoryPreferences empty = new MemoryPreferences();
         String blank = ComposerState.write(empty, THREAD, "", "").getString("revision");
-        boolean[] untouched = {true};
+        InvocationGrant fresh = new InvocationGrant(true, null);
         rejects("INVALID_TEXT", () -> STORE.reserveSubmission(empty, new JSONObject(input.toString()).put("revision", blank)
-                .put("requestId", "00000000-0000-4000-8000-000000000018"), (thread, options) -> { untouched[0] = false; return kotlin.Unit.INSTANCE; }));
-        check(untouched[0], "an unsendable draft keeps the grant for the real first message");
+                .put("requestId", other), (thread, options) -> { throw new AssertionError("an unsendable draft must not reserve"); }));
+        check(fresh.getPending(), "an unsendable draft keeps the grant for the real first message");
     }
 
     private static void handoffPreservesDisplacedDraft() throws Exception {
