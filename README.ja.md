@@ -30,26 +30,30 @@ Taku OS は Android をベースに構築されており、一般的な Android 
 
 「気分を変えたい」と言えば、Taku が壁紙を描き直し、ちゃんと使えるウィジェットをそろえます。会話しながら調整して保存し、あとからいつでも使えます。
 
-<a href="docs/media/cases/playground-mood.mp4"><img src="docs/media/cases/playground-mood.gif" alt="あなたのためのホーム画面" width="100%"></a>
+https://github.com/user-attachments/assets/17dd630e-1bea-4340-9280-8a2630877ad0
+
 <p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
 
 ### 自分で形づくる Feed
 
 植物日記を頼むと、Taku が水やりリマインダー付きのカードを Feed の一番上に置きます。
 
-<a href="docs/media/cases/playground-plant.mp4"><img src="docs/media/cases/playground-plant.gif" alt="Feed の植物日記カード" width="100%"></a>
+https://github.com/user-attachments/assets/bec68954-5b38-4f4f-813b-d6c0a3f7e257
+
 <p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
 
 「Instagram は控えめに、京都旅行をもっと」と言えば、Taku が Instagram の表示を減らし、旅行までのカウントダウンを代わりに置きます。
 
-<a href="docs/media/cases/playground-less.mp4"><img src="docs/media/cases/playground-less.gif" alt="Feed の調整" width="100%"></a>
+https://github.com/user-attachments/assets/f94146e8-47ea-4c48-89a7-1bcca74d9b9a
+
 <p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
 
 ### 欲しいアプリがない？ 自分で作ろう。
 
 メニューを撮影してアプリを頼むと、エージェントがコードを書き、コンパイルし、インストールして、料理写真、栄養の目安、食事記録を備えた注文アプリを開きます。
 
-<a href="docs/media/cases/menu-scan.mp4"><img src="docs/media/cases/menu-scan.gif" alt="メニューから注文アプリへ" width="100%"></a>
+https://github.com/user-attachments/assets/5259f48b-9422-4ec7-885e-80bacade1df6
+
 <p align="right"><sub>Pixel 9 · 実機で録画 · カメラとメニューキットはレビュー中：<a href="https://github.com/Taku-OS/taku-os/pull/58">#58</a></sub></p>
 
 ### 設定を探さずに変更
@@ -72,31 +76,36 @@ Taku OS では、エージェントがスマートフォンのハードウェア
 
 4 人で行けるお店を頼むと、Taku が WhatsApp のグループを読み、Google Maps と TableCheck で全員に合うお店を探して、選んだら予約まで済ませます。
 
-<a href="docs/media/cases/playground-dinner.mp4"><img src="docs/media/cases/playground-dinner.gif" alt="アプリをまたいで" width="100%"></a>
+https://github.com/user-attachments/assets/b3a4a4d5-6325-4d3f-8904-c79df1dbfa70
+
 <p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
 
 実機では、エージェントがバックグラウンド画面でこれを進めるので、その間もスマートフォンを使い続けられます。グループで投票を取り、予約し、カレンダーに登録して、配車も準備します。
 
-<a href="docs/media/cases/group-dinner.mp4"><img src="docs/media/cases/group-dinner.gif" alt="実機でのグループディナー" width="100%"></a>
+https://github.com/user-attachments/assets/2917a0b2-f791-42c5-bc9c-efa541d0e5e1
+
 <p align="right"><sub>Pixel 9 · 実機で録画</sub></p>
 
 ### 頼む前に、準備しておく
 
 京都の投稿をスクリーンショットすると、Taku がフライトのチェックインを済ませ、祇園近くのホテルを探し、旅行全体を 1 つのパネルにまとめます。
 
-<a href="docs/media/cases/playground-kyoto.mp4"><img src="docs/media/cases/playground-kyoto.gif" alt="頼む前に、準備しておく" width="100%"></a>
+https://github.com/user-attachments/assets/1b206f6d-68fb-427c-a6eb-e47d8a5633ff
+
 <p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
 
 投稿を Notebook に保存しておくと、あとでその場所の近くに来たとき、Taku が投稿を呼び戻して道順を案内します。
 
-<a href="docs/media/cases/notebook-recall.mp4"><img src="docs/media/cases/notebook-recall.gif" alt="Notebook の到着リマインダー" width="100%"></a>
+https://github.com/user-attachments/assets/38ebb70f-53e5-4d67-9aa1-c3a06513d6c3
+
 <p align="right"><sub>Pixel 9 · 実機で録画</sub></p>
 
 ### 作業を見守る
 
 ファイルアップロードのアニメーションを頼むと、エージェントが保存しておいたモーションの参考を見つけ、見守れるバックグラウンド画面で Figma のプロトタイプを作ります。
 
-<a href="docs/media/cases/figma-prototype.mp4"><img src="docs/media/cases/figma-prototype.gif" alt="保存した投稿から Figma プロトタイプへ" width="100%"></a>
+https://github.com/user-attachments/assets/405f5043-d434-43f2-9cd4-7b5eeee0f415
+
 <p align="right"><sub>Pixel 9 · 実機で録画 · Figma 関連はレビュー中：<a href="https://github.com/Taku-OS/taku-os/pull/82">#82</a>、<a href="https://github.com/Taku-OS/taku-os/pull/75">#75</a></sub></p>
 
 ### いつでも呼び出せる

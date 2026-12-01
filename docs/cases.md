@@ -83,4 +83,4 @@ The README feature sections use five recordings from the interactive web demo (t
 
 The playground is a scripted web demo with sample data, not Taku OS running in the browser. The recordings play at real speed. The white dot marks where the visitor taps. GitHub does not run scripts or embedded pages in a README, so the README shows recordings instead of the live demo.
 
-All README videos are 1280×720 and every preview is 960×540, shown at full width. The vertical Notebook recording is centred on a dark 16:9 canvas.
+The README embeds each case as a GitHub-hosted video, so the player loads nothing until you press play. The original 1280×720 MP4s stay in `docs/media/cases/` and are the files linked above. The vertical Notebook recording is centred on a dark 16:9 canvas.

@@ -30,26 +30,30 @@ Taku OS 基于 Android 构建，支持常见的 Android 应用。你可以使用
 
 说一句“我想换个心情”，Taku 就为你换上新壁纸，并搭配一套真正能用的小组件。你可以通过对话继续调整、保存，并在之后随时使用。
 
-<a href="docs/media/cases/playground-mood.mp4"><img src="docs/media/cases/playground-mood.gif" alt="为你打造的主页" width="100%"></a>
+https://github.com/user-attachments/assets/17dd630e-1bea-4340-9280-8a2630877ad0
+
 <p align="right"><sub>网页演示 · 示例数据</sub></p>
 
 ### 由你塑造的 Feed
 
 让 Taku 做个植物日记，它会在 Feed 最上方放一张带浇水提醒的卡片。
 
-<a href="docs/media/cases/playground-plant.mp4"><img src="docs/media/cases/playground-plant.gif" alt="Feed 上的植物日记卡片" width="100%"></a>
+https://github.com/user-attachments/assets/bec68954-5b38-4f4f-813b-d6c0a3f7e257
+
 <p align="right"><sub>网页演示 · 示例数据</sub></p>
 
 说一句“少看 Instagram，多看京都行程”，Taku 就调低 Instagram，换上行程倒计时。
 
-<a href="docs/media/cases/playground-less.mp4"><img src="docs/media/cases/playground-less.gif" alt="调整 Feed" width="100%"></a>
+https://github.com/user-attachments/assets/f94146e8-47ea-4c48-89a7-1bcca74d9b9a
+
 <p align="right"><sub>网页演示 · 示例数据</sub></p>
 
 ### 找不到想要的应用？自己创建一个。
 
 拍下菜单，再说一句要个 App。Agent 会编写代码、编译、安装并打开一个点单 App，里面有菜品图、营养估算和饮食记录。
 
-<a href="docs/media/cases/menu-scan.mp4"><img src="docs/media/cases/menu-scan.gif" alt="拍菜单生成点单 App" width="100%"></a>
+https://github.com/user-attachments/assets/5259f48b-9422-4ec7-885e-80bacade1df6
+
 <p align="right"><sub>Pixel 9 · 真机录制 · 相机与菜单套件审核中：<a href="https://github.com/Taku-OS/taku-os/pull/58">#58</a></sub></p>
 
 ### 调整设置，无需翻找菜单
@@ -72,31 +76,36 @@ Agent 不被困在某一个 App 里。它能跨 App 办事，在你开口前做�
 
 让 Taku 找一家四个人都合适的餐厅，它会读取 WhatsApp 群聊，在 Google Maps 和 TableCheck 里找到合适的店，等你选定后完成订位。
 
-<a href="docs/media/cases/playground-dinner.mp4"><img src="docs/media/cases/playground-dinner.gif" alt="跨 App 办事" width="100%"></a>
+https://github.com/user-attachments/assets/b3a4a4d5-6325-4d3f-8904-c79df1dbfa70
+
 <p align="right"><sub>网页演示 · 示例数据</sub></p>
 
 在真机上，Agent 会在后台屏完成这些操作，你可以照常用手机。它在群里发起投票、订位、写入日历，并准备好叫车。
 
-<a href="docs/media/cases/group-dinner.mp4"><img src="docs/media/cases/group-dinner.gif" alt="真机上的群聊约饭" width="100%"></a>
+https://github.com/user-attachments/assets/2917a0b2-f791-42c5-bc9c-efa541d0e5e1
+
 <p align="right"><sub>Pixel 9 · 真机录制</sub></p>
 
 ### 你还没开口，就已备好
 
 截图一条京都帖子，Taku 就帮你值机、找好祇园附近的酒店，并把整趟行程放进一个面板。
 
-<a href="docs/media/cases/playground-kyoto.mp4"><img src="docs/media/cases/playground-kyoto.gif" alt="你还没开口，就已备好" width="100%"></a>
+https://github.com/user-attachments/assets/1b206f6d-68fb-427c-a6eb-e47d8a5633ff
+
 <p align="right"><sub>网页演示 · 示例数据</sub></p>
 
 把帖子存进 Notebook。之后你走到帖子提到的地点附近，Taku 会把原帖送回来，并提供路线。
 
-<a href="docs/media/cases/notebook-recall.mp4"><img src="docs/media/cases/notebook-recall.gif" alt="Notebook 到达提醒" width="100%"></a>
+https://github.com/user-attachments/assets/38ebb70f-53e5-4d67-9aa1-c3a06513d6c3
+
 <p align="right"><sub>Pixel 9 · 真机录制</sub></p>
 
 ### 看着它完成
 
 让 Agent 做一个文件上传动效。它会找到你收藏的动效参考，在你可以观看的后台屏里用 Figma 搭出原型。
 
-<a href="docs/media/cases/figma-prototype.mp4"><img src="docs/media/cases/figma-prototype.gif" alt="收藏帖子做成 Figma 原型" width="100%"></a>
+https://github.com/user-attachments/assets/405f5043-d434-43f2-9cd4-7b5eeee0f415
+
 <p align="right"><sub>Pixel 9 · 真机录制 · Figma 相关改动审核中：<a href="https://github.com/Taku-OS/taku-os/pull/82">#82</a>、<a href="https://github.com/Taku-OS/taku-os/pull/75">#75</a></sub></p>
 
 ### 随时叫到

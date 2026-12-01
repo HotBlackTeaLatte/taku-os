@@ -30,26 +30,30 @@ Say what you need. Keep what works. Click any video to watch it in full.
 
 Say “I need a change of mood”, and Taku repaints your wallpaper and builds matching widgets that actually work. Refine it through conversation, save it, and come back to it later.
 
-<a href="docs/media/cases/playground-mood.mp4"><img src="docs/media/cases/playground-mood.gif" alt="A home screen made for you" width="100%"></a>
+https://github.com/user-attachments/assets/17dd630e-1bea-4340-9280-8a2630877ad0
+
 <p align="right"><sub>Web demo · sample data</sub></p>
 
 ### A Feed you shape
 
 Ask for a plant diary, and Taku puts a watering card with reminders at the top of your Feed.
 
-<a href="docs/media/cases/playground-plant.mp4"><img src="docs/media/cases/playground-plant.gif" alt="A plant diary card on the Feed" width="100%"></a>
+https://github.com/user-attachments/assets/bec68954-5b38-4f4f-813b-d6c0a3f7e257
+
 <p align="right"><sub>Web demo · sample data</sub></p>
 
 Say “Less Instagram, more about my Kyoto trip”, and Taku turns Instagram down and puts a trip countdown in its place.
 
-<a href="docs/media/cases/playground-less.mp4"><img src="docs/media/cases/playground-less.gif" alt="Tuning the Feed" width="100%"></a>
+https://github.com/user-attachments/assets/f94146e8-47ea-4c48-89a7-1bcca74d9b9a
+
 <p align="right"><sub>Web demo · sample data</sub></p>
 
 ### Can't find the app you need? Build one.
 
 Photograph a menu and ask for an app. The agent writes the code, compiles it, installs it, and opens an ordering app with dish photos, nutrition estimates, and a meal log.
 
-<a href="docs/media/cases/menu-scan.mp4"><img src="docs/media/cases/menu-scan.gif" alt="Menu scan to ordering app" width="100%"></a>
+https://github.com/user-attachments/assets/5259f48b-9422-4ec7-885e-80bacade1df6
+
 <p align="right"><sub>Pixel 9 · real device · camera and menu kit in review: <a href="https://github.com/Taku-OS/taku-os/pull/58">#58</a></sub></p>
 
 ### Settings, without the search
@@ -72,31 +76,36 @@ The agent isn't stuck inside one app. It works across your apps, gets things rea
 
 Ask for a table for four, and Taku reads the group chat in WhatsApp, finds a place in Google Maps and TableCheck that suits everyone, and books it once you pick.
 
-<a href="docs/media/cases/playground-dinner.mp4"><img src="docs/media/cases/playground-dinner.gif" alt="Across apps" width="100%"></a>
+https://github.com/user-attachments/assets/b3a4a4d5-6325-4d3f-8904-c79df1dbfa70
+
 <p align="right"><sub>Web demo · sample data</sub></p>
 
 On a real phone, the agent does this on a background screen while you keep using yours. It runs a poll in the group, books the table, adds it to your calendar, and prepares a ride.
 
-<a href="docs/media/cases/group-dinner.mp4"><img src="docs/media/cases/group-dinner.gif" alt="Group dinner on a real phone" width="100%"></a>
+https://github.com/user-attachments/assets/2917a0b2-f791-42c5-bc9c-efa541d0e5e1
+
 <p align="right"><sub>Pixel 9 · real device</sub></p>
 
 ### Ready before you ask
 
 Screenshot a post about Kyoto, and Taku checks you in for your flight, finds a hotel near Gion, and puts the whole trip in one panel.
 
-<a href="docs/media/cases/playground-kyoto.mp4"><img src="docs/media/cases/playground-kyoto.gif" alt="Ready before you ask" width="100%"></a>
+https://github.com/user-attachments/assets/1b206f6d-68fb-427c-a6eb-e47d8a5633ff
+
 <p align="right"><sub>Web demo · sample data</sub></p>
 
 Save a post to Notebook. When you later walk near the place it mentions, Taku brings back the post and offers directions.
 
-<a href="docs/media/cases/notebook-recall.mp4"><img src="docs/media/cases/notebook-recall.gif" alt="Notebook recall nearby" width="100%"></a>
+https://github.com/user-attachments/assets/38ebb70f-53e5-4d67-9aa1-c3a06513d6c3
+
 <p align="right"><sub>Pixel 9 · real device</sub></p>
 
 ### Watch it work
 
 Ask for a file-upload animation. The agent finds the motion reference you saved and builds a Figma prototype on a background screen you can watch.
 
-<a href="docs/media/cases/figma-prototype.mp4"><img src="docs/media/cases/figma-prototype.gif" alt="Saved post to Figma prototype" width="100%"></a>
+https://github.com/user-attachments/assets/405f5043-d434-43f2-9cd4-7b5eeee0f415
+
 <p align="right"><sub>Pixel 9 · real device · Figma pieces in review: <a href="https://github.com/Taku-OS/taku-os/pull/82">#82</a>, <a href="https://github.com/Taku-OS/taku-os/pull/75">#75</a></sub></p>
 
 ### Always within reach
