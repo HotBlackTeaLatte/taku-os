@@ -194,7 +194,8 @@ internal object MossWireProtocol {
         data class ToolCall(val callId: String, val name: String, val arguments: String) : Event
         data class ToolCalls(val calls: List<ToolCall>) : Event
         data class ItemCreated(val callId: String) : Event
-        data class Pong(val timestamp: Long) : Event
+        /** [clientTimestamp] echoes the `timestamp` of the ping it answers (0 when absent). */
+        data class Pong(val clientTimestamp: Long) : Event
         data class Closing(val code: String, val reconnect: Boolean) : Event
         data class Failure(val code: String, val type: String = "", val message: String = "") : Event
         data class Ignored(val action: String) : Event
@@ -291,7 +292,8 @@ internal object MossWireProtocol {
                     .map { Event.ToolCall(id(it, "call_id"), it.optString("name"), it.optString("arguments")) })
             }
             "conversation.item.created" -> Event.ItemCreated(data.optJSONObject("item")?.let { id(it, "call_id") }.orEmpty())
-            "pong" -> Event.Pong(data.optLong("timestamp", message.optLong("timestamp", 0L)))
+            // Documented field: data.client_timestamp. Older servers echoed data.timestamp or a top-level timestamp.
+            "pong" -> Event.Pong(data.optLong("client_timestamp", data.optLong("timestamp", message.optLong("timestamp", 0L))))
             "session.closing" -> Event.Closing(id("code"), data.optBoolean("reconnect", false))
             "error" -> {
                 val err = data.optJSONObject("error") ?: message.optJSONObject("error")
@@ -342,4 +344,27 @@ internal class MossBackpressure {
         const val VIDEO_RESUME_MS = 2000L
         const val AUDIO_FATAL_BYTES = 512L * 1024
     }
+}
+
+/**
+ * Pings still waiting for their pong. A pong is measured only against the ping whose timestamp it
+ * echoes, so a late answer to an earlier ping is never taken as a fast answer to the latest one.
+ */
+internal class MossPingClock(private val capacity: Int = 8) {
+    private val pending = ArrayDeque<Long>()
+
+    fun sent(timestamp: Long) {
+        pending.addLast(timestamp)
+        while(pending.size > capacity) pending.removeFirst()
+    }
+
+    /** Round trip for a pong echoing [echoed] that arrived at [now], or null when it answers no outstanding ping. */
+    fun received(echoed: Long, now: Long): Int? {
+        if(echoed <= 0L || !pending.remove(echoed)) return null
+        // Older pings are now out of order; their pongs, if any still arrive, are not measured.
+        while(pending.isNotEmpty() && pending.first() < echoed) pending.removeFirst()
+        return (now - echoed).coerceIn(1L, 60_000L).toInt()
+    }
+
+    fun reset() = pending.clear()
 }

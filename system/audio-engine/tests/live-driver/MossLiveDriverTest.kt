@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.agentos.audio
+import android.content.Context
+import android.os.SystemClock
+import okhttp3.WebSocket
+import org.json.JSONObject
+import java.util.concurrent.ArrayBlockingQueue
+
+private fun MossLiveDriver.set(name: String, value: Any?) {
+  javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
+}
+private fun MossLiveDriver.get(name: String): Any? = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+private fun MossLiveDriver.invoke(name: String, vararg args: Any?) = javaClass.declaredMethods.single { it.name == name }.apply { isAccessible = true }.invoke(this, *args)
+private fun MossLiveDriver.drain() {
+  @Suppress("UNCHECKED_CAST") val queue = get("work") as ArrayBlockingQueue<Any>
+  while(true) invoke("handle", queue.poll() ?: break)
+}
+private fun MossLiveDriver.sent(): List<JSONObject> = (get("socket") as WebSocket).messages.map(::JSONObject)
+private fun readyDriver(video: String? = null): MossLiveDriver {
+  val driver = MossLiveDriver(Context(), AudioRequest(purpose = "LIVE_TALK", profileId = "moss-live", video = video))
+  driver.set("sink", object : AudioDriver.Sink {
+    override fun ready() {}; override fun text(text: String, final: Boolean) {}
+    override fun completed() {}; override fun failed(code: String) { error(code) }; override fun released(restored: Boolean) {}
+  })
+  driver.set("socket", WebSocket())
+  driver.set("videoCodec", "h264")
+  driver.invoke("ready")
+  driver.drain()
+  return driver
+}
+private fun MossLiveDriver.standbyCall(id: String, mode: String) {
+  invoke("conversation", MossWireProtocol.Event.InputTranscript("input-$id", "Please enter standby", true))
+  invoke("conversation", MossWireProtocol.Event.ToolCall(id, "taku_agent", """{"action":"standby","standbyMode":"$mode"}"""))
+  live(LiveAudioCommand.SetStandby(mode, id)); drain()
+}
+private fun List<JSONObject>.outputsFor(call: String) = filter { it.optString("action") == "conversation.item.create" && it.toString().contains(call) }
+private fun List<JSONObject>.responseCreates() = filter { it.optString("action") == "response.create" }
+
+/**
+ * Host regression for MossLiveDriver's control flow (CON-373 review R1): standby receipts, video
+ * restored on replacement connections, ping/pong pairing and the empty-id audio path. Android media,
+ * sockets and audio hardware are fakes under fakes/; this does not exercise real capture or playback.
+ */
+fun main() {
+  // M1 hot: receipt first, exactly once, standby reached; confirmation and reply tails never wake it.
+  val hot = readyDriver()
+  check(hot.get("videoSending") == true)
+  hot.standbyCall("hot-call", "hot")
+  check(hot.get("standbyState") == "hot_standby") { "hot reached: ${hot.get("standbyState")}" }
+  check(hot.get("videoSending") == false)
+  check(hot.sent().outputsFor("hot-call").size == 1)
+  val creates = hot.sent().responseCreates().size
+  hot.invoke("conversation", MossWireProtocol.Event.ItemCreated("hot-call"))
+  hot.invoke("conversation", MossWireProtocol.Event.ResponseEnded("run-x", "", "completed"))
+  hot.invoke("conversation", MossWireProtocol.Event.AudioDone("run-x", ""))
+  hot.drain()
+  check(hot.get("standbyState") == "hot_standby" && hot.get("videoSending") == false) { "tails woke hot standby" }
+  check(hot.sent().responseCreates().size == creates) { "control receipt asked for a spoken reply" }
+  try { hot.live(LiveAudioCommand.ToolResult("hot-call", """{"state":"applied"}""")); error("second receipt accepted") }
+  catch(e: AudioFailure) { check(e.code == "SESSION_CHANGED" || e.code == "REQUEST_CONFLICT") }
+  hot.invoke("conversation", MossWireProtocol.Event.SpeechStarted(true))
+  check(hot.get("standbyState") == "active") { "user speech wakes" }
+  println("PASS M1 hot: receipt sent once before hot standby; item.created/reply tails keep it; user speech wakes it")
+
+  // M1: a regular tool receipt while hot does not wake either.
+  val receipt = readyDriver()
+  receipt.invoke("conversation", MossWireProtocol.Event.InputTranscript("input-r", "status", true))
+  receipt.invoke("conversation", MossWireProtocol.Event.ToolCall("status-call", "taku_agent", """{"action":"status"}"""))
+  receipt.invoke("setStandby", "hot", null)
+  receipt.live(LiveAudioCommand.ToolResult("status-call", """{"state":"status"}""")); receipt.drain()
+  check(receipt.get("standbyState") == "hot_standby") { "tool receipt woke hot standby" }
+  println("PASS M1: GUI hot standby followed by an ordinary tool receipt stays in hot standby")
+
+  // M1 cold: receipt sent, hot at once, cold only after the provider confirms the receipt.
+  val cold = readyDriver()
+  cold.standbyCall("cold-call", "cold")
+  check(cold.get("standbyState") == "hot_standby" && cold.get("pendingColdCall") == "cold-call")
+  check(cold.sent().outputsFor("cold-call").size == 1)
+  val coldSocket = cold.get("socket") as WebSocket
+  cold.invoke("conversation", MossWireProtocol.Event.ItemCreated("cold-call"))
+  check(cold.get("standbyState") == "cold_standby") { "cold after confirmation: ${cold.get("standbyState")}" }
+  check(coldSocket.messages.map(::JSONObject).responseCreates().isEmpty())
+  println("PASS M1 cold: receipt confirmed before the connection closed; no spoken reply requested")
+
+  // M1 cold without confirmation: the deadline still completes it; user speech meanwhile cancels it.
+  val late = readyDriver()
+  late.standbyCall("late-call", "cold")
+  late.invoke("conversation", MossWireProtocol.Event.SpeechStarted(true))
+  check(late.get("standbyState") == "active" && late.get("pendingColdCall") == null) { "speech cancels pending cold" }
+  late.invoke("conversation", MossWireProtocol.Event.SpeechStarted(false))
+  val timed = readyDriver()
+  timed.standbyCall("timed-call", "cold")
+  timed.invoke("applyPendingCold")
+  check(timed.get("standbyState") == "cold_standby")
+  println("PASS M1 cold: user speech cancels a pending cold standby; the receipt deadline completes it otherwise")
+
+  // M1 cold unavailable: actual result reported, stays active.
+  ModelResources.ready = false
+  val novad = readyDriver()
+  novad.standbyCall("novad-call", "cold")
+  val out = novad.sent().outputsFor("novad-call").single()
+  check(novad.get("standbyState") == "active" && out.toString().contains("COLD_UNAVAILABLE")) { out.toString() }
+  ModelResources.ready = true
+  println("PASS M1: no VAD model => receipt failed/COLD_UNAVAILABLE, session stays active")
+
+  // M3: the replacement connection restores the conversation's video choice.
+  check(readyDriver().get("videoWanted") == "screen")
+  val none = readyDriver("none")
+  check(none.get("videoWanted") == "none" && none.get("videoSending") == false)
+  val camera = readyDriver("camera")
+  check(camera.get("videoWanted") == "camera" && camera.get("videoSending") == true)
+  check(readyDriver("screen").get("videoWanted") == "screen")
+  println("PASS M3: replacement driver keeps none/camera/screen; only a new conversation defaults to screen")
+
+  // Real payload regression kept from the review.
+  val driver = readyDriver()
+  driver.invoke("conversation", MossWireProtocol.Event.AudioStarted("actual-run", ""))
+  driver.invoke("conversation", MossWireProtocol.Event.AudioContext("actual-run", "", ""))
+  driver.invoke("handleAudio", ByteArray(960))
+  check((driver.get("output") as LiveOutputTurn).pendingBytes == 960)
+  println("PASS real-payload path: empty turn_id/chunk_id followed by PCM reaches enqueue (960 bytes)")
+
+  // m2: the documented pong is measured against the ping it echoes.
+  val pings = driver.get("pings") as MossPingClock
+  pings.sent(94_900L); pings.sent(99_950L)
+  SystemClock.now = 100_000L
+  driver.invoke("handleEvent", MossWireProtocol.parse("""{"action":"pong","data":{"client_timestamp":94900,"server_recv_timestamp":123456789}}"""))
+  check(driver.get("lastRttMs") == 5_100) { "rtt ${driver.get("lastRttMs")}" }
+  driver.set("lastRttMs", null)
+  driver.invoke("handleEvent", MossWireProtocol.parse("""{"action":"pong","data":{"server_recv_timestamp":123456789}}"""))
+  check(driver.get("lastRttMs") == null)
+  println("PASS m2: delayed pong measured as 5100 ms; a pong without client_timestamp is not a measurement")
+  println("PASS MossLiveDriverTest: standby receipts, video restore on reconnect, pong pairing, empty-id audio")
+}

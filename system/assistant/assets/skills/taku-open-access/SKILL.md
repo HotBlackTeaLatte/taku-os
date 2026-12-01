@@ -890,14 +890,20 @@ otherwise, or when that connection has no video stream). Read `result.liveTalk.v
 privacy, `NETWORK_THROTTLED` (`phase:"paused"`) means video paused for a slow network while audio
 continues, and a refused request reports `phase:"error"` with its error code as `reason`. Screen
 sharing dynamically resizes on orientation/resolution changes (such as full-screen landscape games).
-`live-text` sends typed text (1–16,000 chars) to an active, unmuted Live Talk session.
+`live-text` sends typed text (1–12,000 chars) to an active, unmuted Live Talk session and returns only
+after Taku Audio accepted it; otherwise it fails with the engine's code (`INVALID_PARAMS`,
+`SESSION_CHANGED`, `TIMEOUT`, or `LIVE_CONNECTING` in cold standby or while reconnecting: the engine
+starts waking, and you send the text again once `standbyState` is `active`). Call it off the main thread.
 `live-get` returns the same snapshot without changing anything, including `result.liveTalk.connection`
 (`phase`, `attempt`, `maxAttempts`, `rttMs`, `quality`, `uploadQueueBytes`), `error`, and `lastError`
 (retained across `closed`). Distinct failure codes include `PROVIDER_BILLING` (HTTP 402 / insufficient
 credits), `PROVIDER_AUTH_FAILED` (401/403), `PROVIDER_RATE_LIMITED` (429), `PROVIDER_NOT_CONFIGURED`,
 `PROVIDER_PROTOCOL_ERROR`, `CONNECT_TIMEOUT`, `NETWORK_FAILED`, `PERMISSION_DENIED`, `AEC_UNAVAILABLE`,
-`DEVICE_LOCKED`, and `BATTERY_LOW`. Transient post-connect network drops auto-reconnect up to 3 times
-(`connection.phase:"reconnecting"`); billing/auth/config/protocol failures never auto-retry. `standbyState` is `active`,
+`DEVICE_LOCKED`, and `BATTERY_LOW`. Transient post-connect network drops auto-reconnect up to 3 times per conversation
+(`connection.phase:"reconnecting"`, `attempt`/`maxAttempts`); a reconnect that drops again soon after
+uses the next attempt, after the third the session ends `disconnected`, and only `live-start` or a
+connection that stays up for 60 s restores the attempts. Reconnecting keeps the video source last chosen
+(`none` stays off). Billing/auth/config/protocol failures never auto-retry. `standbyState` is `active`,
 `hot_standby` (connected, video paused) or `cold_standby` (disconnected, listening on the phone;
 speaking reconnects and keeps the words that woke it); `live-standby` with `sessionId` and `mode`
 (`hot`, `cold` or `wake`) changes it. `lockScreenMode:true` means the phone is locked: every

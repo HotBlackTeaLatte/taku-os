@@ -139,7 +139,18 @@ internal class LiveTalk(
     var engineSequence = 0L
     var connected = false
     var everConnected = false
+    /** Automatic reconnects used by this conversation; only a user's reconnect or a stable connection restores them. */
     var reconnectAttempts = 0
+    /** An automatic reconnect of an established conversation is in progress. */
+    var reconnecting = false
+    /** When the current connection became ready (elapsed realtime), or 0 while not connected. */
+    var connectedAt = 0L
+    /** The video source the user (GUI, Agent or model) chose in this conversation; null keeps the engine default. */
+    var videoIntent: String? = null
+    /** Typed-text requests waiting for the engine's reply: IPC id to outcome (null on success, else the error code). */
+    val textReplies = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
+    /** Model standby requests by IPC id, so a refused request still answers its tool call. */
+    val standbyCalls = HashMap<String, String>()
     var reconnectJob: Job? = null
     var lastNotedVideo: String? = null
     var permit = Permit()
@@ -181,6 +192,7 @@ internal class LiveTalk(
       if (prior.handoff) return
       prior.reconnectJob?.cancel(); prior.reconnectJob = null
       prior.reconnectAttempts = 0
+      prior.reconnecting = false
       update(prior) { it.copy(lifecycle = "connecting", provider = null, error = null, setup = null, standby = "active",
         connection = LiveConnectionView(phase = "connecting")) }
       return
@@ -207,9 +219,10 @@ internal class LiveTalk(
     val s = session?.takeIf { it.view.sessionId == sessionId && it.view.lifecycle == "connecting" && !it.handoff && it.client == null } ?: return
     s.reconnectJob?.cancel(); s.reconnectJob = null
     val generation = s.view.generation + 1
-    val connPhase = if (s.reconnectAttempts > 0) "reconnecting" else "connecting"
-    update(s) { it.copy(generation = generation, error = if (s.reconnectAttempts > 0) it.error else null, setup = null,
-      connection = LiveConnectionView(phase = connPhase, attempt = s.reconnectAttempts, maxAttempts = if (s.reconnectAttempts > 0) MAX_AUTO_RECONNECT else 0)) }
+    val connPhase = if (s.reconnecting) "reconnecting" else "connecting"
+    update(s) { it.copy(generation = generation, error = if (s.reconnecting) it.error else null, setup = null,
+      connection = LiveConnectionView(phase = connPhase, attempt = if (s.reconnecting) s.reconnectAttempts else 0,
+        maxAttempts = if (s.reconnecting) MAX_AUTO_RECONNECT else 0)) }
     s.engineSequence = 0
     lateinit var client: AudioClient
     client = AudioClient(context, object : AudioClient.Listener {
@@ -222,8 +235,10 @@ internal class LiveTalk(
         if (s.client !== client) return
         val history = JSONArray(s.history.map { (role, text) -> JSONObject().put("role", role).put("text", text) })
         s.openMuted = s.view.muted
+        // A replacement connection restores the conversation's video choice before any capture starts.
         s.openId = send(s, "audio.session.open", JSONObject().put("purpose", "LIVE_TALK")
-          .put("requestKey", UUID.randomUUID().toString()).put("muted", s.view.muted).put("history", history))
+          .put("requestKey", UUID.randomUUID().toString()).put("muted", s.view.muted).put("history", history)
+          .apply { s.videoIntent?.let { put("video", it) } })
       }
 
       override fun event(event: String) {
@@ -246,7 +261,7 @@ internal class LiveTalk(
     }
     try {
       // Promote AudioEngineService from our foreground process before binding so Android grants WIU mic/camera access.
-      client.promoteForeground()
+      client.promoteForeground(camera = s.videoIntent == "camera")
       client.connect()
     } catch (_: Exception) {
       disconnect(s, "ENGINE_UNAVAILABLE")
@@ -304,6 +319,10 @@ internal class LiveTalk(
   private fun release(s: Session) {
     s.snapshots.values.forEach { it.complete(null) }
     s.snapshots.clear()
+    s.textReplies.values.forEach { it.complete("SESSION_CHANGED") }
+    s.textReplies.clear()
+    s.standbyCalls.clear()
+    s.connectedAt = 0L
     revokeInput(s)
     s.connected = false
     s.connecting?.cancel()
@@ -332,6 +351,10 @@ internal class LiveTalk(
   private fun disconnect(s: Session, code: String) {
     if (session !== s || !s.view.open) return
     s.reconnectJob?.cancel(); s.reconnectJob = null
+    // The retry budget belongs to the conversation: a handshake that drops again soon after does not
+    // restore it. Only a connection that stayed up for STABLE_CONNECTION_MS (or a user's reconnect) does.
+    val connectedAt = s.connectedAt
+    if (connectedAt > 0L && android.os.SystemClock.elapsedRealtime() - connectedAt >= STABLE_CONNECTION_MS) s.reconnectAttempts = 0
     release(s)
     s.handoff = false
     val text = s.handoffText
@@ -340,6 +363,7 @@ internal class LiveTalk(
     if (text != null) recoverHandoff(text)
     val provider = s.view.provider
     val retryable = code in AUTO_RETRY_ERRORS && s.everConnected && !s.view.muted && s.reconnectAttempts < MAX_AUTO_RECONNECT
+    s.reconnecting = retryable
     if (retryable) {
       val attempt = ++s.reconnectAttempts
       val backoffMs = 1_500L shl (attempt - 1)
@@ -414,6 +438,11 @@ internal class LiveTalk(
         }
         s.announcement?.ipcId -> if (!ok) s.announcement = null
         in s.snapshots.keys -> if (!ok) s.snapshots.remove(id)?.complete(null)
+        in s.textReplies.keys -> s.textReplies.remove(id)?.complete(if (ok) null else code)
+        in s.standbyCalls.keys -> s.standbyCalls.remove(id)?.let { call ->
+          // The engine answers an accepted request's tool call itself; a refused one is answered here.
+          if (!ok) toolReply(s, call, "failed", "Could not change standby ($code).", code)
+        }
         s.videoId -> {
           s.videoId = null
           // A refused video request leaves the voice session running; it only reports why.
@@ -468,11 +497,11 @@ internal class LiveTalk(
       val quality = value.optString("quality").ifBlank { "unknown" }
       val queued = value.optLong("uploadQueueBytes", 0L)
       update(s) {
-        val displayPhase = if (s.reconnectAttempts > 0 && phase != "connected") "reconnecting" else phase
+        val retrying = s.reconnecting && phase != "connected"
         it.copy(connection = LiveConnectionView(
-          phase = displayPhase,
-          attempt = if (phase == "connected") 0 else s.reconnectAttempts,
-          maxAttempts = if (phase == "connected") 0 else if (s.reconnectAttempts > 0) MAX_AUTO_RECONNECT else 0,
+          phase = if (retrying) "reconnecting" else phase,
+          attempt = if (retrying) s.reconnectAttempts else 0,
+          maxAttempts = if (retrying) MAX_AUTO_RECONNECT else 0,
           rttMs = rtt ?: it.connection.rttMs,
           quality = if (quality != "unknown") quality else it.connection.quality,
           uploadQueueBytes = queued,
@@ -505,7 +534,8 @@ internal class LiveTalk(
         s.connected = !muted
         if (!muted) {
           s.everConnected = true
-          s.reconnectAttempts = 0
+          s.reconnecting = false
+          s.connectedAt = android.os.SystemClock.elapsedRealtime()
           s.reconnectJob?.cancel(); s.reconnectJob = null
         }
         s.connecting?.cancel()
@@ -856,21 +886,38 @@ internal class LiveTalk(
     val engine = s.engineId ?: throw AssistantException("LIVE_CONNECTING", "Wait for Live Talk to connect")
     if (!s.connected || s.view.muted) throw AssistantException("LIVE_CONNECTING", "Resume Live Talk before sharing video")
     if (s.view.provider !in VIDEO_PROVIDERS) throw AssistantException("VIDEO_UNSUPPORTED", "The selected Live Talk provider does not support video")
+    s.videoIntent = source
     if (source != "none") s.client?.promoteForeground(camera = source == "camera")
     // Reflect switching immediately so GUI and Agent see feedback without waiting for MediaCodec/Camera setup.
     update(s) { it.copy(video = LiveVideoView(source, active = false, masked = false, reason = null, phase = if (source == "none") "off" else "switching")) }
     s.videoId = send(s, "audio.live.video", JSONObject().put("sessionId", engine).put("source", source))
   }
 
-  /** Sends typed text to the active Live Talk provider (e.g. from Taku Agent or automated verification). */
-  fun sendText(text: String) {
+  /**
+   * Sends typed text to the active Live Talk provider (e.g. from Taku Agent or automated verification)
+   * and returns once the Audio Engine accepted it; a refusal is thrown with the engine's code. In cold
+   * standby the engine starts waking and refuses with `LIVE_CONNECTING`; the caller sends again once
+   * `standbyState` is `active`.
+   */
+  suspend fun sendText(text: String) {
     val trimmed = text.trim()
-    if (trimmed.isEmpty() || trimmed.length > AssistantSession.MAX_TEXT)
-      throw AssistantException("INVALID_ARGUMENT", "text must contain 1..${AssistantSession.MAX_TEXT} characters")
-    val s = session ?: throw AssistantException("SESSION_CHANGED", "Live Talk is not open")
+    if (trimmed.isEmpty() || trimmed.length > MAX_LIVE_TEXT)
+      throw AssistantException("INVALID_ARGUMENT", "text must contain 1..$MAX_LIVE_TEXT characters")
+    val s = session?.takeIf { it.view.open } ?: throw AssistantException("SESSION_CHANGED", "Live Talk is not open")
     val engine = s.engineId ?: throw AssistantException("LIVE_CONNECTING", "Wait for Live Talk to connect")
     if (!s.connected || s.view.muted) throw AssistantException("LIVE_CONNECTING", "Resume Live Talk before sending text")
-    send(s, "audio.live.text", JSONObject().put("sessionId", engine).put("text", trimmed))
+    val waiter = kotlinx.coroutines.CompletableDeferred<String?>()
+    val id = send(s, "audio.live.text", JSONObject().put("sessionId", engine).put("text", trimmed))
+      ?: throw AssistantException("ENGINE_UNAVAILABLE", "Taku Audio is not reachable")
+    s.textReplies[id] = waiter
+    val outcome = kotlinx.coroutines.withTimeoutOrNull(TEXT_REPLY_TIMEOUT_MS) { waiter.await() }
+    s.textReplies.remove(id)
+    if (!waiter.isCompleted) throw AssistantException("TIMEOUT", "Taku Audio did not confirm the text; check liveTalk before sending it again")
+    if (outcome != null) throw AssistantException(outcome, when (outcome) {
+      "LIVE_CONNECTING" -> "Live Talk is waking up or reconnecting; send the text again once standbyState is active"
+      "SESSION_CHANGED" -> "Live Talk ended before the text was delivered"
+      else -> "Taku Audio refused the text ($outcome)"
+    })
   }
 
   /** Handles AI self-control `taku_agent(action="video")` through the same authoritative `setVideo` path. */
@@ -916,9 +963,11 @@ internal class LiveTalk(
       toolReply(s, callId, "notSent", "Specify standbyMode as hot, cold, or wake.")
       return
     }
+    // The engine answers this call itself, before the transition and with the state actually reached
+    // (or COLD_UNAVAILABLE), so the receipt can neither wake the standby it confirms nor arrive after
+    // cold standby closed the connection.
     try {
-      setStandby(standbyMode)
-      toolReply(s, callId, "applied", "Standby mode set to $standbyMode.")
+      setStandby(standbyMode, callId)
     } catch (e: AssistantException) {
       toolReply(s, callId, "failed", e.message ?: "Could not change standby mode.", e.code)
     }
@@ -1142,13 +1191,14 @@ internal class LiveTalk(
   /** Locked or screen off, as the system reports it; the delegation gate and announcements follow it. */
   private fun locked(): Boolean = !org.agentos.agent.home.ScreenState.usable(context)
 
-  /** `hot` or `cold` enters that standby now; `wake` returns to the conversation. */
-  fun setStandby(mode: String) {
+  /** `hot` or `cold` enters that standby now; `wake` returns to the conversation. [callId] is the model's tool call it answers. */
+  fun setStandby(mode: String, callId: String? = null) {
     require(mode in setOf("hot", "cold", "wake"))
     val s = session ?: return
     val engine = s.engineId ?: throw AssistantException("LIVE_CONNECTING", "Wait for Live Talk to connect")
     if (s.view.muted) throw AssistantException("MIC_MUTED", "Resume the microphone first")
-    send(s, "audio.live.standby", JSONObject().put("sessionId", engine).put("mode", mode))
+    val id = send(s, "audio.live.standby", JSONObject().put("sessionId", engine).put("mode", mode).apply { callId?.let { put("callId", it) } })
+    if (id != null && callId != null) s.standbyCalls[id] = callId
   }
 
   private fun toolReply(s: Session, callId: String, state: String, message: String, code: String? = null) {
@@ -1174,6 +1224,11 @@ internal class LiveTalk(
     const val LOCKED_NOTICE = "A background task has finished. Unlock your phone to see the details."
     private const val SNAPSHOT_TIMEOUT_MS = 2_500L
     private const val MAX_AUTO_RECONNECT = 3
+    /** A connection that stays up this long restores the conversation's automatic reconnect budget. */
+    private const val STABLE_CONNECTION_MS = 60_000L
+    /** Typed text Live Talk accepts; the Audio Engine's `audio.live.text` limit. */
+    const val MAX_LIVE_TEXT = 12_000
+    private const val TEXT_REPLY_TIMEOUT_MS = 5_000L
     private val AUTO_RETRY_ERRORS = setOf("NETWORK_FAILED", "PROVIDER_DISCONNECTED", "SESSION_EXPIRED", "CONNECT_TIMEOUT")
     private val CONNECTION_ERRORS = setOf("NETWORK_FAILED", "ENGINE_UNAVAILABLE", "QUEUE_BACKLOG", "CONNECT_TIMEOUT", "PROVIDER_DISCONNECTED", "SESSION_EXPIRED")
     private val RETRYABLE_REPLACEMENT = setOf("LIVE_TASK_STARTING", "GATEWAY_UNAVAILABLE", "RUNTIME_UNAVAILABLE")

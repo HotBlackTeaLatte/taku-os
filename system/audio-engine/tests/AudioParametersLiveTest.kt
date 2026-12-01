@@ -26,6 +26,17 @@ fun main() {
     for(mode in listOf("hot", "cold", "wake")) accepts("audio.live.standby", JSONObject().put("sessionId", id).put("mode", mode))
     rejects("unknown standby mode", "audio.live.standby", JSONObject().put("sessionId", id).put("mode", "sleep"))
     accepts("audio.session.open", JSONObject().put("purpose", "LIVE_TALK").put("profileId", "moss-live"))
+    // CON373-R1-M1: a model-requested standby carries the tool call it answers.
+    accepts("audio.live.standby", JSONObject().put("sessionId", id).put("mode", "hot").put("callId", "call-1"))
+    rejects("blank standby callId", "audio.live.standby", JSONObject().put("sessionId", id).put("mode", "cold").put("callId", ""))
+    rejects("long standby callId", "audio.live.standby", JSONObject().put("sessionId", id).put("mode", "cold").put("callId", "c".repeat(257)))
+    // CON373-R1-M3: a replacement connection restores the conversation's video choice.
+    for(source in listOf("none", "screen", "camera")) accepts("audio.session.open", JSONObject().put("purpose", "LIVE_TALK").put("video", source))
+    rejects("unknown initial video", "audio.session.open", JSONObject().put("purpose", "LIVE_TALK").put("video", "window"))
+    rejects("initial video outside Live Talk", "audio.session.open", JSONObject().put("purpose", "DICTATION").put("video", "screen"))
+    // CON373-R1-m1: live text is bounded at 12,000 characters everywhere.
+    accepts("audio.live.text", JSONObject().put("sessionId", id).put("text", "x".repeat(12_000)))
+    rejects("live text over 12,000", "audio.live.text", JSONObject().put("sessionId", id).put("text", "x".repeat(12_001)))
     rejects("unknown live profile", "audio.session.open", JSONObject().put("purpose", "LIVE_TALK").put("profileId", "moss-live-2"))
-    println("PASS AudioParametersLiveTest: video source, keyframe and silent-context validation; moss-live open")
+    println("PASS AudioParametersLiveTest: video source, keyframe and silent-context validation; standby receipts; initial video; live text bound; moss-live open")
 }

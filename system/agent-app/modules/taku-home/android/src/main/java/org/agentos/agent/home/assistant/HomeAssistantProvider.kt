@@ -36,14 +36,17 @@ class HomeAssistantProvider : ContentProvider() {
       val p = if (arg.isNullOrBlank()) JSONObject() else JSONObject(arg)
       val onUiThread = Looper.myLooper() == Looper.getMainLooper()
       val writesDraft = method == "assistant/draft" || method == "assistant/release"
-      val result = if (writesDraft || (method == "assistant/get" && !onUiThread)) {
-        if (onUiThread) throw AssistantException("BUSY", "Draft commands must be called off the UI thread")
+      // live-text waits for Taku Audio to accept the text, so the caller never sees a false success.
+      val awaitsEngine = method == "assistant/live-text"
+      val result = if (writesDraft || awaitsEngine || (method == "assistant/get" && !onUiThread)) {
+        if (onUiThread) throw AssistantException("BUSY", "Draft and live-text commands must be called off the UI thread")
         runBlocking {
           withContext(Dispatchers.Main.immediate) {
             val session = AssistantSession.get(ctx)
             when (method) {
               "assistant/draft" -> session.commitDraft(p.requiredString("text"))
               "assistant/release" -> session.releaseSubmission()
+              "assistant/live-text" -> session.sendLiveText(p.requiredString("sessionId"), p.requiredString("text"))
               else -> try { session.readDraftProjection() } catch (_: GatewayException) { }
             }
             session.toJson()
@@ -85,7 +88,6 @@ class HomeAssistantProvider : ContentProvider() {
           "assistant/live-stop" -> session.stopLiveTalk(p.optionalString("threadId"), p.optionalString("sessionId"))
           "assistant/live-toggle-mic" -> session.toggleLiveMic(p.optionalString("threadId"))
           "assistant/live-set-video" -> session.setLiveVideo(p.requiredString("sessionId"), p.requiredString("source"))
-          "assistant/live-text" -> session.sendLiveText(p.requiredString("sessionId"), p.requiredString("text"))
           "assistant/live-get" -> Unit
           "assistant/live-standby" -> session.setLiveStandby(p.requiredString("sessionId"), p.requiredString("mode"))
           "assistant/live-set-mic" -> session.setLiveMic(p.requiredString("sessionId"), p.opt("muted") as? Boolean

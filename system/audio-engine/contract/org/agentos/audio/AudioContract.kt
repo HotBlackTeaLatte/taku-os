@@ -7,7 +7,9 @@ data class AudioRequest @JvmOverloads constructor(val purpose: String = "DICTATI
     val profileId: String = if(purpose=="LIVE_TALK") AudioProfiles.LIVE_GROK else if(purpose=="LEGACY_REALTIME") "native-realtime" else if(purpose=="SPEAK") "kokoro" else if(purpose in listOf("MEDIA_TRANSLATE","CALL_TRANSLATE")) "fal-kotoba" else "zipformer", val voiceId: String = "", val speed: Float = 1f,
     val targetLanguage: String = "zh-CN", val targetPackage: String = "", val output: String = "CAPTIONS", val originalAudio: String = "KEEP",
     val outgoingProfileId: String = profileId, val outgoingVoiceId: String = "", val outgoingSpeed: Float = 1f,
-    val interruptible: Boolean = false, val muted: Boolean = false, val history: List<LiveHistoryTurn> = emptyList())
+    val interruptible: Boolean = false, val muted: Boolean = false, val history: List<LiveHistoryTurn> = emptyList(),
+    /** Live Talk only: the video source the user chose earlier in this conversation (`none`, `screen`, `camera`), or null for the default. */
+    val video: String? = null)
 data class AudioEvent(val sessionId: String, val sequence: Long, val phase: AudioPhase, val type: String,
     val text: String = "", val segment: Long = 0, val final: Boolean = false,
     val reason: String = "", val completion: String = "unknown", val restored: Boolean = false,
@@ -58,8 +60,12 @@ sealed interface LiveAudioCommand {
     data class RequestKeyframe(val reason: String) : LiveAudioCommand
     /** Context for the model that must not prompt a reply (background task progress). */
     data class ContextNote(val text: String) : LiveAudioCommand
-    /** `hot` or `cold` enters that standby now; `wake` returns to active. */
-    data class SetStandby(val mode: String) : LiveAudioCommand
+    /**
+     * `hot` or `cold` enters that standby now; `wake` returns to active. With [callId] the request
+     * answers that provider tool call: the driver sends the receipt itself, before the transition,
+     * and the receipt never counts as conversation activity.
+     */
+    data class SetStandby(val mode: String, val callId: String? = null) : LiveAudioCommand
 }
 data class LiveHistoryTurn(val role: String, val text: String)
 data class DictationBackend(

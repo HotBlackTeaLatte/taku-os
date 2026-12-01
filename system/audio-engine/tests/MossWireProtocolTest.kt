@@ -119,7 +119,25 @@ fun main() {
     check(event("error", JSONObject().put("error", JSONObject().put("type", "billing_error").put("code", "insufficient_credits").put("message", "No credits"))) ==
         MossWireProtocol.Event.Failure("insufficient_credits", "billing_error", "No credits"), "structured billing error")
     check(event("session.closing", JSONObject().put("code", "draining").put("reconnect", true)) == MossWireProtocol.Event.Closing("draining", true), "closing")
-    check(event("pong", JSONObject().put("timestamp", 12345L)) == MossWireProtocol.Event.Pong(12345L), "pong parses timestamp")
+    // CON373-R1-m2: the documented pong echoes the ping in data.client_timestamp.
+    check(event("pong", JSONObject().put("client_timestamp", 12345L).put("server_recv_timestamp", 1_764_000_000_000L)) ==
+        MossWireProtocol.Event.Pong(12345L), "pong parses documented client_timestamp")
+    check(event("pong", JSONObject().put("timestamp", 777L)) == MossWireProtocol.Event.Pong(777L), "legacy pong timestamp fallback")
+    check(event("pong") == MossWireProtocol.Event.Pong(0L), "pong without echo has no timestamp")
+    val clock = MossPingClock()
+    clock.sent(1_000L)
+    check(clock.received(1_000L, 1_042L) == 42, "normal pong measures its own ping")
+    // A pong delayed past the next ping keeps its real latency instead of pairing with the newer ping.
+    clock.sent(94_900L); clock.sent(99_950L)
+    check(clock.received(94_900L, 100_000L) == 5_100, "delayed pong measured against the ping it echoes")
+    check(clock.received(99_950L, 100_010L) == 60, "newer ping still measured")
+    check(clock.received(99_950L, 100_020L) == null, "duplicate pong ignored")
+    // Out of order: the answer to the newer ping retires the older one, so its late pong is ignored.
+    clock.sent(200_000L); clock.sent(205_000L)
+    check(clock.received(205_000L, 205_030L) == 30 && clock.received(200_000L, 205_040L) == null, "out-of-order pong ignored")
+    check(clock.received(0L, 300_000L) == null && clock.received(123L, 300_000L) == null, "missing or unknown echo is not a measurement")
+    clock.sent(400_000L); clock.reset()
+    check(clock.received(400_000L, 400_010L) == null, "a new connection forgets earlier pings")
     check(event("unknown.future.event") is MossWireProtocol.Event.Ignored, "unknown events ignored")
     rejects("invalid JSON") { MossWireProtocol.parse("{") }
 

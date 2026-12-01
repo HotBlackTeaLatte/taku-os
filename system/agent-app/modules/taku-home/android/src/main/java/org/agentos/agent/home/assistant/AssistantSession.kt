@@ -532,7 +532,8 @@ class AssistantSession private constructor(private val context: Context, private
     live.setVideo(source)
   }
 
-  fun sendLiveText(sessionId: String, text: String) {
+  /** Returns once Taku Audio accepted the text; a refusal (e.g. `LIVE_CONNECTING` while waking) is thrown. */
+  suspend fun sendLiveText(sessionId: String, text: String) {
     requireLiveSession(null, sessionId)?.takeIf { it.open } ?: throw AssistantException("SESSION_CHANGED", "Live Talk has changed")
     live.sendText(text)
   }
@@ -608,11 +609,13 @@ class AssistantSession private constructor(private val context: Context, private
   /**
    * A Live Talk session that has connected outside a handoff keeps running when its chat leaves
    * the screen or another conversation opens; the island's Live capsule hosts it until it is
-   * stopped. A session still connecting or handing off needs its chat and ends instead.
+   * stopped. That includes an established conversation that is reconnecting automatically. A
+   * session still making its first connection or handing off needs its chat and ends instead.
    */
   private fun liveDetached(): Boolean {
     val current = live.snapshot ?: return false
-    return current.open && current.generation > 0L && !live.handingOff && current.lifecycle in DETACHABLE
+    return current.open && current.generation > 0L && !live.handingOff &&
+      (current.lifecycle in DETACHABLE || current.lifecycle == "connecting" && current.connection.phase == "reconnecting")
   }
 
   private fun releaseLiveHost() { if (!liveDetached()) endLiveTalk() }
