@@ -151,6 +151,9 @@ class BuilderIsolation(unittest.TestCase):
     def test_snapshot_carries_build_config_and_patch_without_host_scripts(self):
         files = {
             'Android.bp': 'fixture product',
+            'image/app-kit-files.txt': (ROOT / 'image/app-kit-files.txt').read_text(),
+            'tooling/app-kit/menu-app/build.sh': 'fixture menu builder',
+            'tooling/app-kit/build-native.sh': 'fixture native helper',
             'image/build-config.json': (ROOT / 'image/build-config.json').read_text(),
             'image/apply-build-workarounds.py': (ROOT / 'image/apply-build-workarounds.py').read_text(),
             'image/runtime-assets.lock.json': '{"assets": []}',
@@ -184,6 +187,8 @@ class BuilderIsolation(unittest.TestCase):
         ])
         records = json.loads((snapshot / 'input-manifest.json').read_text())['files']
         paths = {record['path'] for record in records}
+        self.assertIn('tooling/app-kit/menu-app/build.sh', paths)
+        self.assertIn('tooling/app-kit/build-native.sh', paths)
         self.assertIn('image/build-config.json', paths)
         self.assertIn('image/apply-build-workarounds.py', paths)
         self.assertIn('scripts/audio-build-fixture.sh', paths)

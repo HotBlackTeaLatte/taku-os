@@ -77,9 +77,20 @@ class TakuCoreTest(unittest.TestCase):
         self.assertEqual(emulator.count('$(call inherit-product, ' + CORE + ')'), 1)
         self.assertNotIn('vendor/taku/image/taku.mk', emulator)
 
-    def test_pixel_matches_pre_extraction_except_notebook(self):
+    def test_pixel_matches_baseline_with_notebook_and_packaged_app_kit(self):
         pixel = expand((ROOT / 'image/taku.mk').read_text(), PROFILES)
-        for config in pixel:
+        kit = ROOT / 'tooling/app-kit'
+        runtime_files = {'build-native.sh', 'menu-app/build.sh', 'menu-app/AndroidManifest.xml'}
+        for folder in ('src', 'template'):
+            runtime_files.update(p.relative_to(kit).as_posix() for p in (kit / 'menu-app' / folder).rglob('*')
+                                 if p.is_file() and not p.name.startswith('.'))
+        copies = {f'vendor/taku/tooling/app-kit/{name}:system_ext/etc/taku/app-kit/{name}'
+                  for name in runtime_files}
+        for config, profile in zip(pixel, PROFILES):
+            entries = config['PRODUCT_COPY_FILES'].split()
+            expected = copies if profile[0] in ('userdebug', 'eng') else set()
+            self.assertCountEqual([entry for entry in entries if '/etc/taku/app-kit/' in entry], expected)
+            config['PRODUCT_COPY_FILES'] = ' '.join(entry for entry in entries if entry not in expected)
             debug_packages = config['PRODUCT_PACKAGES_DEBUG'].split()
             self.assertEqual(debug_packages.count('TakuNotebook'), 1)
             debug_packages.remove('TakuNotebook')

@@ -54,11 +54,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix=output.name + '.', dir=output.parent) as temp:
         root = Path(temp) / 'snapshot'
         root.mkdir()
+        app_kit_files = {'tooling/app-kit/' + name for name in (source / 'image/app-kit-files.txt').read_text().splitlines()}
         for name in git(source, 'ls-files', '-z').split('\0'):
             if not name:
                 continue
             if not (name == 'Android.bp' or name.split('/')[0] in ('system', 'image', 'adapters', 'core', 'spec', 'scripts')
-                    or name == 'tooling/app-kit/apk-shell/src/org/agentos/runtime/AppApiClient.java'):
+                    or name in app_kit_files or name == 'tooling/app-kit/apk-shell/src/org/agentos/runtime/AppApiClient.java'):
                 continue
             p = source / name
             if p.is_symlink() or not p.is_file():

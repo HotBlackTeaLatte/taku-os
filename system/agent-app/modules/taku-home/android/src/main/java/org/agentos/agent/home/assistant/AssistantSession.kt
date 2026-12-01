@@ -28,6 +28,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.agentos.agent.home.menuscan.MenuVoiceHandoff
+import org.agentos.agent.home.menuscan.MenuCapture
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -147,6 +149,7 @@ class AssistantSession private constructor(private val context: Context, private
 
   /** One recording's result may be delivered once; this machine keeps that ownership. */
   private val delivery = VoiceDeliveryMachine(MAX_TEXT)
+  private var heldMenu: MenuCapture.Review? = null
 
   private val streamLock = Any()
   private var stream: SessionStreamState? = null
@@ -180,6 +183,8 @@ class AssistantSession private constructor(private val context: Context, private
   private class Editor(var threadId: String) {
     var saved: HomeComposer.Draft? = null
     var edit: Edit? = null
+    var menuSubmission: HomeComposer.MenuSubmission? = null
+    var stagingMenu = false
     var writing = false
   }
   private var editor = Editor("")
@@ -294,7 +299,7 @@ class AssistantSession private constructor(private val context: Context, private
       cardExpanded = s.island != IslandMode.Hidden && shown == "expanded",
       working = s.working, needsUser = s.needsUser, entryOpen = s.entry != EntryMode.None,
       microphoneBusy = gesture.held || voice.state.value.listening || s.voiceContinuous,
-      liveTalk = live.snapshot?.open == true), threadId)
+      liveTalk = live.snapshot?.open == true, preparingSubmission = editor.stagingMenu), threadId)
     val result = JSONObject().put("handedOff", admission == IslandHandoff.Admission.HANDED_OFF).put("reason", admission.name)
     if (admission == IslandHandoff.Admission.ALREADY_SHOWN) return result
     follow(threadId)
@@ -364,9 +369,15 @@ class AssistantSession private constructor(private val context: Context, private
     if (live.snapshot?.open == true) throw AssistantException("VOICE_BUSY", "Live Talk is already active")
     if (voice.state.value.listening) throw AssistantException("VOICE_BUSY", "voice is already active")
     val changed = gesture.prepare(id, source, startedAt, android.os.SystemClock.uptimeMillis())
-    if (changed) publishGesture()
+    if (changed) {
+      heldMenu = if (source == "system") MenuCapture.currentReview() else null
+      publishGesture()
+    }
     return changed
   }
+
+  internal fun hasMenuForHold(id: String?): Boolean =
+    id != null && gesture.id == id && gesture.held && heldMenu != null
 
   /** UI handshake: a terminal event received during cold start prevents any later microphone open. */
   fun activateHold(id: String) {
@@ -715,7 +726,11 @@ class AssistantSession private constructor(private val context: Context, private
 
   private fun pendingRequest(saved: HomeComposer.Draft) = composer.savedRequest(saved.threadId) ?: saved.pending
 
-  private fun composerError(failure: Exception) = (failure as? GatewayException)?.code ?: "DRAFT_SAVE_FAILED"
+  private fun composerError(failure: Exception) = when (failure) {
+    is GatewayException -> failure.code
+    is AssistantException -> failure.code
+    else -> "DRAFT_SAVE_FAILED"
+  }
 
   /** Starter chips create an editable draft; they never submit a request. */
   fun choosePrompt(text: String) {
@@ -780,17 +795,28 @@ class AssistantSession private constructor(private val context: Context, private
   /** Ends this home conversation; the thread stays in the full chat history. */
   fun reset() {
     SystemInvocation.end()
+    reset(Editor(""))
+  }
+
+  private fun reset(next: Editor) {
     endLiveTalk()
-    threadCreation.invalidate()
-    editor = Editor("")
-    openingConversation = false
     liveLaunchJob?.cancel(); liveLaunchJob = null
     revokeVoice()
+    replaceEditor(next)
+    flow.value = AssistantState(online = flow.value.online)
+  }
+
+  private fun replaceEditor(next: Editor) {
+    threadCreation.invalidate()
+    editor = next
+    openingConversation = false
     val jobs = listOfNotNull(streamJob, pollJob)
     streamJob = null; pollJob = null
     scope.launch { jobs.forEach { it.cancelAndJoin() } }
-    synchronized(streamLock) { stream = null; baseline = emptySet() }
-    flow.value = AssistantState(online = flow.value.online)
+    synchronized(streamLock) {
+      stream = next.threadId.takeIf(String::isNotEmpty)?.let(::SessionStreamState)
+      baseline = emptySet()
+    }
   }
 
   // ---- Voice ---------------------------------------------------------------------------
@@ -828,6 +854,7 @@ class AssistantSession private constructor(private val context: Context, private
    * and its complete result is joined once to the draft as it is then. Never sends.
    */
   fun voiceToText() {
+    heldMenu = null
     gesture.end(false); publishGesture()
     val v = voice.state.value
     if (v.phase == VoicePhase.Idle || v.phase == VoicePhase.Preparing) {
@@ -858,6 +885,7 @@ class AssistantSession private constructor(private val context: Context, private
    * is presentation only, so it can never cancel a newer recording. Returns the revoked operation.
    */
   fun beginCancelledVoice(): Long? {
+    heldMenu = null
     gesture.end(true); publishGesture()
     val operation = delivery.revoke()
     if (handoffEditor != null && live.snapshot?.generation == 0L) endLiveTalk()
@@ -930,6 +958,7 @@ class AssistantSession private constructor(private val context: Context, private
 
   /** Any conversation boundary: an undelivered result may no longer touch the session. */
   private fun revokeVoice(cancelCapture: Boolean = true) {
+    heldMenu = null
     cancelPendingVoiceStart()
     gesture.end(true); publishGesture()
     delivery.newGeneration()
@@ -969,10 +998,25 @@ class AssistantSession private constructor(private val context: Context, private
         it.copy(retainedVoice = effect.result, island = if (it.island == IslandMode.Hidden) IslandMode.Expanded else it.island)
       }
       is VoiceEffect.Send -> {
-        // A rejected send (e.g. one already in flight) keeps the complete words instead of losing them.
-        try { send(effect.text, keepVoiceEntry = true) } catch (e: AssistantException) { recoverFailure(editor, e.code, effect.text) }
+        val menu = heldMenu
+        heldMenu = null
+        if (menu == null) {
+          try { send(effect.text, keepVoiceEntry = true) }
+          catch (e: AssistantException) { recoverFailure(editor, e.code, effect.text) }
+        } else {
+          val text = MenuVoiceHandoff.message(effect.text.trim(), menu.scan.toJson().toString())
+          val submission = HomeComposer.MenuSubmission(text, menu.photo, SystemInvocation.latest)
+          try { send(text, keepVoiceEntry = true, menu = submission) }
+          catch (e: AssistantException) {
+            // Refused before anything was staged: keep what was said for Edit, as a failed menu
+            // delivery does, and a menu refused only for being busy for Retry once the turn ends.
+            if (e.code == "BUSY" && editor.menuSubmission == null) editor.menuSubmission = submission
+            recoverFailure(editor, e.code, MenuVoiceHandoff.spokenText(text))
+          }
+        }
       }
       is VoiceEffect.Failed -> {
+        heldMenu = null
         // Errors stop recognition, but never silently navigate away from the listening page.
         flow.update { it.copy(error = voiceError(effect.code), voiceFailure = effect.code,
           island = if (it.voiceContinuous) IslandMode.Hidden else if (it.island == IslandMode.Hidden) IslandMode.Expanded else it.island) }
@@ -984,55 +1028,86 @@ class AssistantSession private constructor(private val context: Context, private
   // ---- Messages ------------------------------------------------------------------------
 
   /** Sends the current shared draft or hands off a new text request. */
-  fun send(text: String, keepVoiceEntry: Boolean = false) {
-    val message = text.trim()
-    if (text.length > MAX_TEXT || (message.isEmpty() && flow.value.draftAttachmentNames.isEmpty()))
+  fun send(text: String, keepVoiceEntry: Boolean = false) = send(text, keepVoiceEntry, null)
+
+  private fun send(text: String, keepVoiceEntry: Boolean, menu: HomeComposer.MenuSubmission?) {
+    val message = if (menu != null) MenuVoiceHandoff.spokenText(text) else text.trim()
+    if (text.length > MAX_TEXT)
+      throw AssistantException("INVALID_TEXT", if (menu != null) "The scanned menu is too long" else "Enter a message or select an attachment")
+    if (message.isEmpty() && flow.value.draftAttachmentNames.isEmpty())
       throw AssistantException("INVALID_TEXT", "Enter a message or select an attachment")
     val now = flow.value
-    if (now.sending) throw AssistantException("BUSY", "a message is already being sent")
-    if (openingConversation) throw AssistantException("BUSY", "the conversation is opening")
     val current = editor
+    if (now.sending || current.stagingMenu) throw AssistantException("BUSY", "a message is already being sent")
+    if (openingConversation) throw AssistantException("BUSY", "the conversation is opening")
     val waiting = composer.savedRequest(current.threadId) ?: current.saved?.pending
+    if (menu != null && (now.working || now.needsUser || live.snapshot?.open == true ||
+        waiting != null && menu.threadId != current.threadId))
+      throw AssistantException("BUSY", "Finish the current turn before submitting a menu")
     if (waiting != null) return checkDelivery(current, waiting)
-    val edit = current.edit?.takeIf { it.text == text }
+    if (menu == null) current.menuSubmission = null
+    current.stagingMenu = menu != null && menu.threadId != current.threadId
+    val edit = current.edit?.takeIf { menu == null && it.text == text }
     val generation = threadCreation.generation
     // Never steer into a turn the home already gave up on (it may still read active until the interrupt lands).
-    val steerTurn = now.turn?.takeIf { it.active && !now.abandoned }?.turnId
+    val steerTurn = if (menu == null) now.turn?.takeIf { it.active && !now.abandoned }?.turnId else null
     // Read before anything below can close the entry (the keyboard hiding does): closing it ends
-    // the invocation, and this message still belongs to the overlay it opened.
-    val invocationId = SystemInvocation.forSubmit
+    // the invocation, and this message still belongs to the overlay it opened. A menu names the
+    // invocation it was spoken in.
+    val invocationId = SystemInvocation.forSubmit(if (menu == null) SystemInvocation.latest else menu.invocationId)
     flow.update { it.copy(expansionRequest = if (keepVoiceEntry || it.voiceContinuous) it.expansionRequest else ++expansionSequence, sending = true, pending = message, error = null, failedText = null, abandoned = false, entry = if (it.entry == EntryMode.Voice && !keepVoiceEntry) EntryMode.None else it.entry,
       // The visible voice card keeps its notification identity through capture → reply.
       activityId = if (steerTurn == null && !(keepVoiceEntry && it.entry == EntryMode.Voice)) UUID.randomUUID().toString() else it.activityId,
       island = if (it.voiceContinuous) IslandMode.Hidden else if (it.island == IslandMode.Full) IslandMode.Full else IslandMode.Expanded,
-      task = if (steerTurn == null) null else it.task, turn = if (steerTurn == null) null else it.turn) }
+      task = if (menu == null && steerTurn == null) null else it.task,
+      turn = if (menu == null && steerTurn == null) null else it.turn) }
     scope.launch {
+      var target = current
       try {
         composerLock.withLock {
-          if (editor !== current || flow.value.abandoned) return@withLock
-          val id = ensureComposerThread(generation, current)
-          var saved = current.saved ?: composer.read(id).also { acceptDraft(current, it) }
+          if (editor !== current || !flow.value.sending || flow.value.abandoned) return@withLock
+          var saved = if (menu != null) {
+            current.menuSubmission = menu
+            val staged = menu.prepare(
+              create = { withContext(worker) { HomeComposer.createThread(gateway) } },
+              handoff = composer::handoff,
+              attach = composer::attachMenuPhoto,
+            )
+            if (editor !== current || !flow.value.sending) return@withLock
+            if (staged.threadId != current.threadId) {
+              requireIdleBeforeMenu(current.threadId)
+              if (editor !== current || !flow.value.sending) return@withLock
+              target = Editor(staged.threadId).apply { menuSubmission = menu }
+              replaceEditor(target)
+              flow.update { it.copy(threadId = staged.threadId, pending = message,
+                turn = null, task = null, taskId = null, appBuildTurnId = null) }
+            }
+            staged.also { acceptDraft(target, it) }
+          } else {
+            val id = ensureComposerThread(generation, current)
+            current.saved ?: composer.read(id).also { acceptDraft(current, it) }
+          }
           val previous = pendingRequest(saved)
           if (previous != null) {
             flow.update { it.copy(pending = null) }
-            reconcile(current, previous)
+            reconcile(target, previous)
             return@withLock
           }
           if (edit != null) saved = writeDraft(current, edit)
-          else if (saved.text != text) {
-            saved = composer.handoff(id, UUID.randomUUID().toString(), text)
+          else if (menu == null && saved.text != text) {
+            saved = composer.handoff(saved.threadId, UUID.randomUUID().toString(), text)
             current.edit?.baseText = saved.text
             acceptDraft(current, saved)
           }
-          if (editor !== current || flow.value.abandoned) return@withLock
+          if (editor !== target || flow.value.abandoned) return@withLock
           val request = HomeComposer.Request.new(saved, steerTurn, invocationId)
           composer.remember(request)
-          if (editor !== current || flow.value.abandoned) {
+          if (editor !== target || flow.value.abandoned) {
             composer.forget(request)
             return@withLock
           }
           if (steerTurn == null) synchronized(streamLock) { baseline = stream?.turns?.keys?.toSet() ?: emptySet() }
-          ensureStream(id)
+          ensureStream(request.threadId)
           val receipt = try {
             composer.submit(request)
           } catch (failure: Exception) {
@@ -1040,18 +1115,30 @@ class AssistantSession private constructor(private val context: Context, private
               composer.forget(request)
               throw failure
             }
-            reconcile(current, request)
+            reconcile(target, request)
             return@withLock
           }
-          if (receipt.terminal) finishDelivery(current, request, receipt)
-          else reconcile(current, request)
+          if (receipt.terminal) finishDelivery(target, request, receipt)
+          else reconcile(target, request)
         }
       } catch (failure: Exception) {
         if (failure is kotlinx.coroutines.CancellationException) throw failure
         Log.w(TAG, "composer submission failed: ${composerError(failure)}")
-        deliveryError(current, composerError(failure), message)
-      }
+        if (flow.value.sending) deliveryError(target, composerError(failure), message)
+      } finally { current.stagingMenu = false }
     }
+  }
+
+  private suspend fun requireIdleBeforeMenu(threadId: String) {
+    val status = if (threadId.isEmpty()) JSONObject() else withContext(worker) {
+      gateway.call("readSession", JSONObject().put("threadId", threadId).put("statusOnly", true))
+    }
+    val state = flow.value
+    val active = status.optJSONObject("native")?.optString("activeTurnId").orEmpty()
+    val task = status.optJSONObject("task")?.optString("state") ?: state.task
+    if (state.turn?.active == true || state.needsUser || active.isNotBlank() ||
+        task in setOf("queued", "running", "needs_user") || live.snapshot?.open == true || openingConversation)
+      throw AssistantException("BUSY", "Finish the current turn before submitting a menu")
   }
 
   private suspend fun reconcile(current: Editor, request: HomeComposer.Request) {
@@ -1105,11 +1192,24 @@ class AssistantSession private constructor(private val context: Context, private
       taskId = receipt.taskId ?: s.taskId, task = if (receipt.taskId != null && s.turn == null) "queued" else s.task) }
     ensureStream(request.threadId)
     ensurePolling(request.threadId)
+    if (current.menuSubmission?.threadId == request.threadId) {
+      current.menuSubmission = null
+      openConversation()
+    }
   }
 
   private fun deliveryError(current: Editor, code: String, text: String?) {
     if (editor === current && !flow.value.abandoned) {
-      flow.update { it.copy(sending = false, pending = null, error = code, failedText = text ?: it.failedText) }
+      if (current.menuSubmission?.canRetryAfter(code) == false) {
+        // The photo is gone, so the menu cannot be sent again, but what was said stays for Edit.
+        current.menuSubmission = null
+        flow.update { it.copy(sending = false, pending = null, error = code,
+          failedText = text?.let(MenuVoiceHandoff::spokenText) ?: it.failedText) }
+        recoverFailure(current, code, text?.let(MenuVoiceHandoff::spokenText))
+        return
+      }
+      flow.update { it.copy(sending = false, pending = null, error = code,
+        failedText = text?.let(MenuVoiceHandoff::spokenText) ?: it.failedText) }
     }
   }
 
@@ -1145,6 +1245,7 @@ class AssistantSession private constructor(private val context: Context, private
     val current = editor
     val request = composer.savedRequest(current.threadId) ?: current.saved?.pending
     if (request != null) return checkDelivery(current, request)
+    current.menuSubmission?.let { return send(it.text, keepVoiceEntry = true, menu = it) }
     val text = flow.value.retryText ?: throw AssistantException("NOTHING_TO_RETRY", "there is no failed request or draft to send")
     send(text)
   }
@@ -1191,7 +1292,13 @@ class AssistantSession private constructor(private val context: Context, private
   }
 
   /** Stops the current work: interrupt a started turn, or cancel a queued task. */
-  fun stop() = requestStop(flow.value, reportErrors = true)
+  fun stop() {
+    if (editor.stagingMenu) {
+      flow.update { it.copy(sending = false, pending = null) }
+      return
+    }
+    requestStop(flow.value, reportErrors = true)
+  }
 
   private fun requestStop(s: AssistantState, reportErrors: Boolean) {
     val threadId = s.threadId ?: throw AssistantException("NOT_WORKING", "Taku is not working on anything")
@@ -1241,6 +1348,12 @@ class AssistantSession private constructor(private val context: Context, private
     val s = flow.value
     if (s.online || !s.working) return
     Log.w(TAG, "offline for ${OFFLINE_GRACE_MS / 1000}s while working; stopping and restoring the request")
+    val menu = editor.menuSubmission
+    if (menu != null && editor.stagingMenu) {
+      flow.update { it.copy(sending = false, pending = null,
+        error = "NETWORK_UNAVAILABLE", failedText = MenuVoiceHandoff.spokenText(menu.text)) }
+      return
+    }
     runCatching { requestStop(s, reportErrors = false) } // nothing started yet is fine: the receipt path cancels it
     flow.update { it.copy(sending = false, pending = null, abandoned = true) }
     recoverFailure(editor, "NETWORK_UNAVAILABLE", s.pending ?: s.turn?.userText)
@@ -1305,9 +1418,7 @@ class AssistantSession private constructor(private val context: Context, private
   /** Makes [id] this session's thread; turns already in it count as this session's. */
   private fun follow(id: String) {
     if (flow.value.threadId == id) return
-    reset()
-    synchronized(streamLock) { stream = SessionStreamState(id); baseline = emptySet() }
-    editor = Editor(id)
+    reset(Editor(id))
     flow.update { it.copy(threadId = id) }
   }
 

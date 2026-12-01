@@ -4,6 +4,8 @@ Versioned, user-facing records. Source-project versions are distinct from ROM re
 
 ## Unreleased
 
+- Restore a failed spoken menu request into the shared input draft, so Edit contains the transcription after a busy rejection or expired photo. Existing user drafts remain intact; a busy menu can still be retried with its photo after the current turn ends.
+
 - Preserve explicitly independent display power groups on Android 17. Desktop timeout grouping no longer puts background workspaces back into the main screen group (BUG-0034).
 
 - When a background app needs you to log in or enter a code, Taku keeps that screen open and shows it as a card in the conversation, so you can open it and finish there instead of only being told to go to the app.

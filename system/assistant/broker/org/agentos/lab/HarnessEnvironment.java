@@ -27,7 +27,7 @@ final class HarnessEnvironment {
                 .put("globalSelinux",TaskBroker.command("/system/bin/getenforce").trim())
                 .put("backgroundDisplayTool",new File("/system_ext/bin/phone-display").canExecute())
                 .put("nativeCompilerPrepared",new File("/data/local/agentos/light-app-lab/toolchain/ecj.jar").isFile()
-                        &&new File("/data/local/agentos/light-app-lab/build-native.sh").isFile())
+                        &&new File("/system_ext/etc/taku/app-kit/build-native.sh").isFile())
                 .put("lightAppKitPrepared",new File("/data/local/agentos/light-app-lab/free-app-kit/runtime/esbuild").canExecute())
                 .put("productionIsolationVerified",false);
         JSONObject current=HarnessTime.current(Instant.now(),deviceTimeZone(),request.optLong("createdAt",0))

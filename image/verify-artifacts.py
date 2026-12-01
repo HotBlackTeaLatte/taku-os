@@ -132,17 +132,24 @@ with zipfile.ZipFile(packages[0]) as archive:
         if run_input.get('agentUi')!=ui_gate['input_identity'](ui_gate['load_lock'](repository)):
             raise SystemExit('New Home APK run-input differs from frozen input lock')
     expected_root=repository/'system/assistant'
+    skill_root = 'assets/skills/taku-app-development/'
+    assistant_assets = ['assets/native/protocol.json', skill_root + 'SKILL.md',
+                        skill_root + 'references/native.md', 'res/raw/taku_harness.json']
+    # Historical input snapshots predate the ROM menu kit.
+    kit_manifest = repository / 'image/app-kit-files.txt'
+    if kit_manifest.is_file():
+        assistant_assets.append(skill_root + 'references/menu-scan.md')
+        for name in kit_manifest.read_text().splitlines():
+            entry = 'SYSTEM_EXT/etc/taku/app-kit/' + name
+            if entry not in names or archive.read(entry) != (repository / 'tooling/app-kit' / name).read_bytes():
+                raise SystemExit('Missing or stale Menu App image file: ' + entry)
     asset_hashes={}
     apk_name=next(n for n in names if n.endswith('/TakuAssistant.apk'))
     try:
         with zipfile.ZipFile(io.BytesIO(archive.read(apk_name))) as apk:
-            for source,entry in [
-                ('assets/native/protocol.json','assets/native/protocol.json'),
-                ('assets/skills/taku-app-development/SKILL.md','assets/skills/taku-app-development/SKILL.md'),
-                ('assets/skills/taku-app-development/references/native.md','assets/skills/taku-app-development/references/native.md'),
-                ('res/raw/taku_harness.json','res/raw/taku_harness.json')]:
+            for entry in assistant_assets:
                 actual=apk.read(entry)
-                if actual!=(expected_root/source).read_bytes():raise SystemExit('Agent asset differs from immutable source: '+entry)
+                if actual!=(expected_root/entry).read_bytes():raise SystemExit('Agent asset differs from immutable source: '+entry)
                 asset_hashes[entry]=hashlib.sha256(actual).hexdigest()
         broker_name=next(n for n in names if n.endswith('/agentos-task-broker.jar'))
         with zipfile.ZipFile(io.BytesIO(archive.read(broker_name))) as broker:

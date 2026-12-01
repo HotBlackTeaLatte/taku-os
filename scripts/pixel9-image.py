@@ -108,6 +108,8 @@ def snapshot():
         p=ROOT/item['path']
         if not p.is_file() or digest(p)!=item['sha256']:raise SystemExit('Runtime asset missing/hash mismatch: '+item['path'])
     listed=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard','-z'],cwd=ROOT).decode().split('\0')
+    app_kit = (ROOT / 'image/app-kit-files.txt').read_text().splitlines()
+    additional_files = SNAPSHOT_ADDITIONAL_FILES.union('tooling/app-kit/' + name for name in app_kit)
     files=[]
     for name in listed:
         p=pathlib.PurePosixPath(name)
@@ -115,7 +117,7 @@ def snapshot():
         # Proprietary extras are opt-in through their reviewed internal profile.
         # A broad fresh snapshot must not silently turn another build internal.
         if name in GOOGLE_APPS_ADDITIONS:continue
-        if name=='Android.bp' or name in SNAPSHOT_ADDITIONAL_FILES or p.parts[0] in ('system','adapters','core','spec','image'):
+        if name=='Android.bp' or name in additional_files or p.parts[0] in ('system','adapters','core','spec','image'):
             if (ROOT/name).is_file() and not (ROOT/name).is_symlink():files.append(name)
     files+=list(audio['sourceInputs'])
     files+= [x['path'] for x in asset_lock['assets']]

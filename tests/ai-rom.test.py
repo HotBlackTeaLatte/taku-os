@@ -447,6 +447,7 @@ class SnapshotContract(unittest.TestCase):
             p.write_text(text)
             return p
         write('.gitignore', '*.apk\nout/\n')
+        write('image/app-kit-files.txt', '')
         write('image/runtime-assets.lock.json', '{"assets":[]}')
         write('system/assistant/markdown-dependencies.json', '{"assets":[]}')
         write('system/audio-engine/rom-input-lock.json', '{"sourceInputs":{},"assets":[]}')

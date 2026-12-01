@@ -134,6 +134,8 @@ regexes = [
     '''^8521cd388a48f7a906fa78363333ff5cf0e02677b03d6e099c045ff6da836ce3$''',
     '''^9f6953acfa229929a9c91c9b482d7f7c2a44cbe2dd22e5de9efa7fe87c58a1e8$''',
     '''^db0e52a00e7f4bfa6050b9cf07296ac350a5e6056e2d46714e2bc013b0dec365$''',
+    # TakuCallerAccess.kt SHA-256 in the TakuAgent 0.5.10 code 22 source-input lock (PR #58).
+    '''^eba38db551d1b5d8a288d355d1eb204eadaeca90fe2367f3879e404de337c29d$''',
     '''^fba064635a5f33116a3262e6a569ab255c388ffa2fc8f4b445bf722b4dbf309a$''',
 ]
 
