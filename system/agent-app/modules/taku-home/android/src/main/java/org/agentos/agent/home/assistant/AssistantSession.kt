@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -26,6 +27,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.agentos.agent.home.ScreenState
 import org.json.JSONArray
 import org.json.JSONObject
 import org.agentos.agent.home.menuscan.MenuVoiceHandoff
@@ -77,10 +79,19 @@ data class AssistantState(
   val abandoned: Boolean = false,
   /** A successful dictation too long to join the draft, kept whole for reading and copying. */
   val retainedVoice: RetainedVoiceResult? = null,
+  val requestGeneration: Long = 0,
+  val optionsItemId: String? = null,
+  val optionsDismissed: Boolean = false,
+  val optionShare: OptionShare? = null,
+  val pollPreparation: Boolean = false,
+  val pollSource: PollPreparationSource? = null,
+  internal val pollRetryOperation: String? = null,
   /** A turn the full chat left running; its result opens the card once (BUG-0027). */
   val handoff: Handoff? = null,
   /** A handed-off result is waiting for SystemUI to draw its card (locked, shade, landscape). */
   val revealPending: Boolean = false,
+  /** The voice surface is following a submitted request and no longer owns a recording. */
+  internal val voiceEntrySubmitted: Boolean = false,
 ) {
   val working: Boolean get() = !abandoned && (sending || pending != null || turn?.active == true || task == "queued" || task == "running")
   val buildingApp: Boolean get() = appBuildTurnId != null && turn?.turnId == appBuildTurnId &&
@@ -94,6 +105,13 @@ data class AssistantState(
         task in setOf("completed", "failed", "cancelled"))) throw AssistantException("NOT_WORKING", "turn is not running")
     return copy(appBuildTurnId = if (active) turnId else null)
   }
+  val options: ReplyOptions? get() = turn?.options
+  val share: OptionShare? get() = optionShare?.takeIf { it.belongsTo(this) }
+  val optionsVisible: Boolean get() = entry == EntryMode.None && options != null && !working && !needsUser && !abandoned && error == null
+    && !optionsDismissed && island in setOf(IslandMode.Expanded, IslandMode.Full)
+  internal fun optionsFor(replyId: String): ReplyOptions = options?.takeIf {
+    it.replyId == replyId && !working && !needsUser && !abandoned && error == null
+  } ?: throw AssistantException("REQUEST_EXPIRED", "These options no longer belong to the current reply")
   val needsUser: Boolean get() = task == "needs_user"
   /**
    * A new voice hold asks something new, so a finished turn on the card is not its answer and must
@@ -102,7 +120,7 @@ data class AssistantState(
    */
   val holdSupersedesTurn: Boolean get() = turn != null && !turn.active && !working && !needsUser
   /** Closing temporary input must not dismiss its pending result, reply or error. */
-  val overlayVisible: Boolean get() = entry != EntryMode.None
+  val overlayVisible: Boolean get() = entry != EntryMode.None || optionsVisible || share != null
 
   /** What "Try again" sends: the draft (restored or edited), else the failed request. */
   val retryText: String? get() = draft.ifBlank { failedText }?.takeIf { it.isNotBlank() }
@@ -131,6 +149,11 @@ class AssistantSession private constructor(private val context: Context, private
   private val worker = Dispatchers.IO.limitedParallelism(1)
   private val flow = MutableStateFlow(AssistantState())
   val state: StateFlow<AssistantState> = flow.asStateFlow()
+  private val usableScreen = MutableStateFlow(ScreenState.usable(context))
+  internal val screenUsable = usableScreen.asStateFlow()
+  private data class CandidateOverlay(val owner: Any, val identity: String)
+  private val candidateOverlay = MutableStateFlow<CandidateOverlay?>(null)
+  internal val candidateOverlayIdentity = candidateOverlay.map { it?.identity }.distinctUntilChanged()
 
   /**
    * Cross-app overlay windows ([AssistantOverlayActivity]) presenting this session. While one does,
@@ -198,11 +221,25 @@ class AssistantSession private constructor(private val context: Context, private
 
   init {
     watchVoice(); watchNetwork(); watchHandoff()
+    // A very fast completed reply may arrive before its send receipt. Present only once
+    // both the canonical candidate and the settled delivery are visible in the same state.
     androidx.core.content.ContextCompat.registerReceiver(context, object : android.content.BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent) {
+        usableScreen.value = intent.action != Intent.ACTION_SCREEN_OFF && ScreenState.usable(context)
         if (intent.action == Intent.ACTION_SCREEN_OFF) interruptVoiceForScreenOff()
       }
-    }, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    }, android.content.IntentFilter().apply {
+      addAction(Intent.ACTION_SCREEN_OFF)
+      addAction(Intent.ACTION_SCREEN_ON)
+      addAction(Intent.ACTION_USER_PRESENT)
+    }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    scope.launch {
+      combine(state.map { it.candidatePresentationIdentity }, screenUsable) { identity, usable ->
+        identity.takeIf { usable }
+      }.distinctUntilChanged().collect { identity ->
+        if (identity != null) presentOptions(identity)
+      }
+    }
     // Activity start precedes the previous activity's stop. This preserves capture during
     // Home → chat, while leaving the visible chat still releases the microphone. React's
     // shared host onPause/AppState signal is too early for this cross-activity handoff.
@@ -371,7 +408,7 @@ class AssistantSession private constructor(private val context: Context, private
     val changed = gesture.prepare(id, source, startedAt, android.os.SystemClock.uptimeMillis())
     if (changed) {
       heldMenu = if (source == "system") MenuCapture.currentReview() else null
-      publishGesture()
+      flow.update { it.copy(holdZone = gesture.zone, voiceEntrySubmitted = false) }
     }
     return changed
   }
@@ -614,7 +651,7 @@ class AssistantSession private constructor(private val context: Context, private
     revokeVoice()
     flow.update { s ->
       val keep = s.working || s.turn != null || s.error != null || s.revealPending
-      s.copy(entry = EntryMode.None, island = if (keep) s.island else IslandMode.Hidden)
+      s.copy(entry = EntryMode.None, voiceEntrySubmitted = false, island = if (keep) s.island else IslandMode.Hidden)
     }
   }
 
@@ -793,17 +830,15 @@ class AssistantSession private constructor(private val context: Context, private
   }
 
   /** Ends this home conversation; the thread stays in the full chat history. */
-  fun reset() {
-    SystemInvocation.end()
-    reset(Editor(""))
-  }
+  fun reset() = reset(Editor(""))
 
   private fun reset(next: Editor) {
+    SystemInvocation.end()
     endLiveTalk()
     liveLaunchJob?.cancel(); liveLaunchJob = null
     revokeVoice()
     replaceEditor(next)
-    flow.value = AssistantState(online = flow.value.online)
+    flow.value = AssistantState(online = flow.value.online, requestGeneration = flow.value.requestGeneration + 1)
   }
 
   private fun replaceEditor(next: Editor) {
@@ -911,6 +946,7 @@ class AssistantSession private constructor(private val context: Context, private
     flow.update {
       it.copy(
         entry = if (target == VoiceTarget.Hold) EntryMode.Voice else EntryMode.Text,
+        voiceEntrySubmitted = false,
         activityId = it.activityId ?: UUID.randomUUID().toString(),
         island = if (it.island == IslandMode.Hidden || it.island == IslandMode.Collapsed) IslandMode.Expanded else it.island,
         hintExpanded = false, voiceFailure = null, error = null, retainedVoice = null,
@@ -1006,7 +1042,7 @@ class AssistantSession private constructor(private val context: Context, private
         } else {
           val text = MenuVoiceHandoff.message(effect.text.trim(), menu.scan.toJson().toString())
           val submission = HomeComposer.MenuSubmission(text, menu.photo, SystemInvocation.latest)
-          try { send(text, keepVoiceEntry = true, menu = submission) }
+          try { sendRequest(text, keepVoiceEntry = true, menu = submission) }
           catch (e: AssistantException) {
             // Refused before anything was staged: keep what was said for Edit, as a failed menu
             // delivery does, and a menu refused only for being busy for Retry once the turn ends.
@@ -1025,12 +1061,196 @@ class AssistantSession private constructor(private val context: Context, private
     }
   }
 
+  fun selectOption(replyId: String, itemId: String) {
+    if (flow.value.share?.busy == true) throw AssistantException("BUSY", "The poll action is in progress.")
+    val options = flow.value.optionsFor(replyId)
+    if (options.items.none { it.id == itemId }) throw AssistantException("INVALID_ARGUMENT", "Unknown option")
+    flow.update { if (it.options?.sourceIdentity != options.sourceIdentity) it else it.copy(optionsItemId = itemId) }
+  }
+
+  fun dismissOptions(replyId: String) {
+    if (flow.value.share?.busy == true) throw AssistantException("BUSY", "The poll action is in progress.")
+    val options = flow.value.optionsFor(replyId)
+    flow.update { if (it.options?.sourceIdentity != options.sourceIdentity) it else it.copy(optionsDismissed = true, optionShare = null, island = IslandMode.Collapsed, entry = EntryMode.None) }
+  }
+
+  fun showOptions(replyId: String) {
+    val before = flow.value
+    if (before.share?.busy == true) throw AssistantException("BUSY", "The poll action is in progress.")
+    val options = before.optionsFor(replyId)
+    flow.update {
+      if (it.options?.sourceIdentity != options.sourceIdentity) it
+      else it.copy(optionsDismissed = false, island = if (it.share == null) IslandMode.Expanded else IslandMode.Full)
+    }
+    // A visible result may still be awaiting a successful overlay launch.
+    before.candidatePresentationIdentity?.let(::presentOptions)
+  }
+
+  fun openOptionShare(replyId: String) {
+    val id = UUID.randomUUID().toString()
+    flow.update { current ->
+      val options = current.optionsFor(replyId)
+      if (!current.optionsVisible) throw AssistantException("REQUEST_EXPIRED", "Open the current options first.")
+      if (current.share != null) current
+      else {
+        val share = OptionShare(id = id, generation = current.requestGeneration, threadId = current.threadId, options = options)
+        share.validatePollOptions()
+        current.copy(optionShare = share, island = IslandMode.Full)
+      }
+    }
+  }
+
+  private fun shareFor(replyId: String): OptionShare = flow.value.share?.takeIf { it.options.replyId == replyId }
+    ?: throw AssistantException("REQUEST_EXPIRED", "This share no longer belongs to the current request.")
+
+  fun cancelOptionShare(replyId: String) {
+    if (shareFor(replyId).busy) throw AssistantException("BUSY", "The poll action is in progress.")
+    flow.update { it.copy(optionShare = null, optionsDismissed = false, island = IslandMode.Expanded) }
+  }
+
+  /** Selection is reversible and grants no send authorization. */
+  fun pickOptionPollRecipient(replyId: String) {
+    val share = shareFor(replyId)
+    if (share.busy) throw AssistantException("INVALID_STATE", "The poll editor is not open.")
+    val pickerId = UUID.randomUUID().toString()
+    flow.update { it.copy(optionShare = share.copy(busy = true, pollPickerId = pickerId, error = null)) }
+    try {
+      context.startActivity(Intent(context, AssistantOverlayActivity::class.java).putExtra("mode", "poll-recipient").putExtra("pickerId", pickerId)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+      completePollRecipient(pickerId, null, "WhatsApp could not open. The poll has not been sent.")
+    }
+  }
+
+  internal fun completePollRecipient(pickerId: String, recipient: PollRecipient?, error: String? = null) {
+    val share = flow.value.share ?: return
+    val selected = share.completeRecipient(pickerId, recipient, error) ?: return
+    flow.update { current ->
+      if (current.share?.pollPickerId != pickerId) current else current.copy(
+        optionShare = selected,
+        island = IslandMode.Full)
+    }
+    flow.value.takeIf { it.options?.sourceIdentity == share.options.sourceIdentity }
+      ?.candidatePresentationIdentity?.let(::presentOptions)
+  }
+
+  fun setOptionPoll(replyId: String, question: String) {
+    val share = shareFor(replyId)
+    if (share.busy) throw AssistantException("INVALID_STATE", "The poll editor is busy.")
+    if (!validPollQuestionInput(question)) {
+      flow.update { it.copy(optionShare = share.copy(error = "Enter a poll question of 1–120 characters.")) }
+      throw AssistantException("INVALID_POLL_QUESTION", "Enter a poll question of 1–120 characters.")
+    }
+    flow.update { it.copy(optionShare = share.copy(pollQuestion = question, error = null)) }
+  }
+
+  fun prepareOptionPoll(replyId: String) {
+    val share = shareFor(replyId)
+    if (share.busy) throw AssistantException("INVALID_STATE", "The poll editor is not open.")
+    share.validatePoll()
+    val source = try {
+      flow.value.pollPreparationSource(share)
+    } catch (e: AssistantException) {
+      flow.update { it.failCandidateShare(share.id, e.message ?: "The poll could not be prepared.") }
+      throw e
+    }
+    val request = pollSendRequest(source, false)
+    flow.update { it.copy(optionShare = share.copy(busy = true, error = null)) }
+    scope.launch(worker) {
+      try {
+        val registered = gateway.call("diningPoll", JSONObject().put("action", "register").put("args", PollSendRestoration.binding(source)))
+        if (registered.optString("intentId") != share.id || registered.optString("status") != "registered" ||
+          registered.opt("sent") != false || registered.optString("wireQuestion") != share.wireQuestion ||
+          !PollSendRestoration.matches(source, registered))
+          throw AssistantException("POLL_SEND_UNVERIFIED", "The request could not be verified. Sending has not started.")
+        withContext(Dispatchers.Main.immediate) {
+          val latest = flow.value
+          if (latest.share?.id != share.id) return@withContext
+          latest.pollPreparationSource(share)
+          // A separate execution conversation cannot steer or rewrite the source reply.
+          reset()
+          flow.update { it.copy(pollPreparation = true, pollSource = source, island = IslandMode.Expanded) }
+          sendRequest(request, pollSendIntentId = source.sendIntentId)
+        }
+      } catch (failure: Exception) {
+        if (failure is kotlinx.coroutines.CancellationException) throw failure
+        val message = (failure as? AssistantException)?.message
+          ?: when ((failure as? GatewayException)?.code) {
+            "POLL_INVALID_NAME", "POLL_OPTIONS_INVALID" -> "A native poll needs 2–12 different restaurant options."
+            "POLL_INVALID_QUESTION" -> "Enter a poll question of 1–120 characters."
+            "POLL_INVALID_GROUPNAME" -> "The selected group could not be read. Choose it again. The poll has not been sent."
+            else -> "Could not start sending the poll. Try again shortly."
+          }
+        flow.update {
+          if (it.pollSource == source) it.copy(error = "POLL_STATUS_UNAVAILABLE")
+          else it.failCandidateShare(share.id, message)
+        }
+      }
+    }
+  }
+
+  fun retryPollSend(inspectOnly: Boolean) {
+    val owner = flow.value.pollSendContinuation()
+    val operation = UUID.randomUUID().toString()
+    flow.update {
+      if (it.pollSendContinuation() != owner)
+        throw AssistantException("POLL_REQUEST_EXPIRED", "This poll no longer belongs to the current request.")
+      it.copy(sending = true, pollRetryOperation = operation, error = null)
+    }
+    scope.launch {
+      var submitting = false
+      try {
+        val request = withContext(worker) {
+          val journal = gateway.call("diningPoll", JSONObject().put("action", "status").put("args", JSONObject().put("intentId", owner.intentId)))
+          val envelope = JSONObject().put("ok", true).put("result", journal)
+          val execution = gateway.call("readSession", JSONObject().put("threadId", owner.executionThreadId).put("statusOnly", true))
+          owner.request(envelope, execution, inspectOnly)
+        }
+        val current = flow.value
+        if (current.pollRetryOperation != operation || !owner.owns(current)) return@launch
+        flow.update { it.finishPollRetry(operation) }
+        submitting = true
+        sendRequest(request, pollSendIntentId = owner.intentId)
+      } catch (failure: Exception) {
+        if (failure is kotlinx.coroutines.CancellationException) throw failure
+        flow.update {
+          if (!owner.owns(it) || (!submitting && it.pollRetryOperation != operation)) it
+          else it.copy(error = (failure as? AssistantException)?.code ?: "POLL_STATUS_UNAVAILABLE")
+        }
+      } finally {
+        flow.update { it.finishPollRetry(operation) }
+      }
+    }
+  }
+
+  internal fun acknowledgeCandidateOverlay(owner: Any, identity: String) {
+    if (flow.value.candidatePresentationIdentity == identity) candidateOverlay.value = CandidateOverlay(owner, identity)
+  }
+
+  internal fun releaseCandidateOverlay(owner: Any, identity: String) {
+    candidateOverlay.compareAndSet(CandidateOverlay(owner, identity), null)
+  }
+
+  private fun presentOptions(identity: String) {
+    val state = flow.value
+    if (state.candidatePresentationIdentity != identity || candidateOverlay.value?.identity == identity || !ScreenState.usable(context)) return
+    runCatching {
+      context.startActivity(Intent(context, AssistantOverlayActivity::class.java)
+        .putExtra("mode", "options").putExtra("threadId", state.threadId).putExtra("replyId", state.options?.replyId)
+        .putExtra("requestGeneration", state.requestGeneration).putExtra("candidateIdentity", identity)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }.onFailure { Log.w(TAG, "options presentation unavailable: ${it.javaClass.simpleName}") }
+  }
+
   // ---- Messages ------------------------------------------------------------------------
 
   /** Sends the current shared draft or hands off a new text request. */
-  fun send(text: String, keepVoiceEntry: Boolean = false) = send(text, keepVoiceEntry, null)
+  fun send(text: String, keepVoiceEntry: Boolean = false) = sendRequest(text, keepVoiceEntry)
 
-  private fun send(text: String, keepVoiceEntry: Boolean, menu: HomeComposer.MenuSubmission?) {
+  private fun sendRequest(
+    text: String, keepVoiceEntry: Boolean = false, pollSendIntentId: String? = null,
+    menu: HomeComposer.MenuSubmission? = null,
+  ) {
     val message = if (menu != null) MenuVoiceHandoff.spokenText(text) else text.trim()
     if (text.length > MAX_TEXT)
       throw AssistantException("INVALID_TEXT", if (menu != null) "The scanned menu is too long" else "Enter a message or select an attachment")
@@ -1038,6 +1258,9 @@ class AssistantSession private constructor(private val context: Context, private
       throw AssistantException("INVALID_TEXT", "Enter a message or select an attachment")
     val now = flow.value
     val current = editor
+    val poll = now.pollSource?.takeIf { it.sendIntentId == pollSendIntentId }
+    if (pollSendIntentId != null && (poll == null || now.working || now.needsUser || now.hasUnrelatedPollDraft()))
+      throw AssistantException("POLL_REQUEST_EXPIRED", "The poll request can no longer be submitted.")
     if (now.sending || current.stagingMenu) throw AssistantException("BUSY", "a message is already being sent")
     if (openingConversation) throw AssistantException("BUSY", "the conversation is opening")
     val waiting = composer.savedRequest(current.threadId) ?: current.saved?.pending
@@ -1051,11 +1274,14 @@ class AssistantSession private constructor(private val context: Context, private
     val generation = threadCreation.generation
     // Never steer into a turn the home already gave up on (it may still read active until the interrupt lands).
     val steerTurn = if (menu == null) now.turn?.takeIf { it.active && !now.abandoned }?.turnId else null
-    // Read before anything below can close the entry (the keyboard hiding does): closing it ends
-    // the invocation, and this message still belongs to the overlay it opened. A menu names the
-    // invocation it was spoken in.
-    val invocationId = SystemInvocation.forSubmit(if (menu == null) SystemInvocation.latest else menu.invocationId)
-    flow.update { it.copy(expansionRequest = if (keepVoiceEntry || it.voiceContinuous) it.expansionRequest else ++expansionSequence, sending = true, pending = message, error = null, failedText = null, abandoned = false, entry = if (it.entry == EntryMode.Voice && !keepVoiceEntry) EntryMode.None else it.entry,
+    // Read before closing the entry can end the invocation. A menu names the invocation it was
+    // spoken in, and the separate poll execution conversation cannot claim an invocation image.
+    val invocationId = if (poll != null) null
+      else SystemInvocation.forSubmit(if (menu == null) SystemInvocation.latest else menu.invocationId)
+    flow.update { it.copy(requestGeneration = it.requestGeneration + 1, optionsDismissed = false, optionShare = null,
+      pollPreparation = pollSendIntentId != null, pollSource = it.pollSource.takeIf { pollSendIntentId != null },
+      voiceEntrySubmitted = keepVoiceEntry && it.entry == EntryMode.Voice,
+      expansionRequest = if (keepVoiceEntry || it.voiceContinuous) it.expansionRequest else ++expansionSequence, sending = true, pending = message, error = null, failedText = null, abandoned = false, entry = if (it.entry == EntryMode.Voice && !keepVoiceEntry) EntryMode.None else it.entry,
       // The visible voice card keeps its notification identity through capture → reply.
       activityId = if (steerTurn == null && !(keepVoiceEntry && it.entry == EntryMode.Voice)) UUID.randomUUID().toString() else it.activityId,
       island = if (it.voiceContinuous) IslandMode.Hidden else if (it.island == IslandMode.Full) IslandMode.Full else IslandMode.Expanded,
@@ -1085,7 +1311,12 @@ class AssistantSession private constructor(private val context: Context, private
             staged.also { acceptDraft(target, it) }
           } else {
             val id = ensureComposerThread(generation, current)
-            current.saved ?: composer.read(id).also { acceptDraft(current, it) }
+            if (poll != null) {
+              // Freeze the source/execution reference durably before any poll submission.
+              withContext(worker) { PollSendResumeStore.save(context, id, poll) }
+              if (editor !== current || flow.value.abandoned) return@withLock
+              composer.read(id).also { acceptDraft(current, it) }
+            } else current.saved ?: composer.read(id).also { acceptDraft(current, it) }
           }
           val previous = pendingRequest(saved)
           if (previous != null) {
@@ -1093,14 +1324,19 @@ class AssistantSession private constructor(private val context: Context, private
             reconcile(target, previous)
             return@withLock
           }
-          if (edit != null) saved = writeDraft(current, edit)
+          if (poll != null) {
+            if (current.edit != null || saved.attachments.isNotEmpty() || !isPollDraft(saved.text, poll))
+              throw AssistantException("DRAFT_PRESENT", "The conversation has another unsent draft.")
+            if (saved.text != text) saved = composer.write(saved, text).also { acceptDraft(current, it) }
+          } else if (edit != null) saved = writeDraft(current, edit)
           else if (menu == null && saved.text != text) {
             saved = composer.handoff(saved.threadId, UUID.randomUUID().toString(), text)
             current.edit?.baseText = saved.text
             acceptDraft(current, saved)
           }
           if (editor !== target || flow.value.abandoned) return@withLock
-          val request = HomeComposer.Request.new(saved, steerTurn, invocationId)
+          val request = HomeComposer.Request.new(saved, steerTurn,
+            pollSendIntentId = pollSendIntentId, invocationId = invocationId)
           composer.remember(request)
           if (editor !== target || flow.value.abandoned) {
             composer.forget(request)
@@ -1115,16 +1351,16 @@ class AssistantSession private constructor(private val context: Context, private
               composer.forget(request)
               throw failure
             }
-            reconcile(target, request)
+            reconcile(target, request, allowPollSubmit = poll != null)
             return@withLock
           }
           if (receipt.terminal) finishDelivery(target, request, receipt)
-          else reconcile(target, request)
+          else reconcile(target, request, allowPollSubmit = poll != null)
         }
       } catch (failure: Exception) {
         if (failure is kotlinx.coroutines.CancellationException) throw failure
         Log.w(TAG, "composer submission failed: ${composerError(failure)}")
-        if (flow.value.sending) deliveryError(target, composerError(failure), message)
+        if (flow.value.sending) deliveryError(target, composerError(failure), message.takeIf { poll == null })
       } finally { current.stagingMenu = false }
     }
   }
@@ -1141,8 +1377,14 @@ class AssistantSession private constructor(private val context: Context, private
       throw AssistantException("BUSY", "Finish the current turn before submitting a menu")
   }
 
-  private suspend fun reconcile(current: Editor, request: HomeComposer.Request) {
+  private suspend fun reconcile(current: Editor, request: HomeComposer.Request, allowPollSubmit: Boolean = false) {
     var receipt = composer.receipt(request)
+    if (receipt.state == "missing" && request.pollSendIntentId != null &&
+      (!allowPollSubmit || flow.value.abandoned || flow.value.pollSource?.sendIntentId != request.pollSendIntentId)) {
+      composer.forget(request)
+      deliveryError(current, "POLL_REQUEST_EXPIRED", null)
+      return
+    }
     if (receipt.state == "missing") {
       // The gateway never reserved this request. Its ID makes submitting it again idempotent,
       // so settle it now instead of asking about the same unsent request on every later send.
@@ -1242,10 +1484,14 @@ class AssistantSession private constructor(private val context: Context, private
   }
 
   fun retry() {
+    if (flow.value.pollPreparation) {
+      retryPollSend(inspectOnly = false)
+      return
+    }
     val current = editor
     val request = composer.savedRequest(current.threadId) ?: current.saved?.pending
     if (request != null) return checkDelivery(current, request)
-    current.menuSubmission?.let { return send(it.text, keepVoiceEntry = true, menu = it) }
+    current.menuSubmission?.let { return sendRequest(it.text, keepVoiceEntry = true, menu = it) }
     val text = flow.value.retryText ?: throw AssistantException("NOTHING_TO_RETRY", "there is no failed request or draft to send")
     send(text)
   }
@@ -1355,7 +1601,7 @@ class AssistantSession private constructor(private val context: Context, private
       return
     }
     runCatching { requestStop(s, reportErrors = false) } // nothing started yet is fine: the receipt path cancels it
-    flow.update { it.copy(sending = false, pending = null, abandoned = true) }
+    flow.update { it.copy(sending = false, pollRetryOperation = null, pending = null, abandoned = true) }
     recoverFailure(editor, "NETWORK_UNAVAILABLE", s.pending ?: s.turn?.userText)
   }
 
@@ -1413,6 +1659,31 @@ class AssistantSession private constructor(private val context: Context, private
     ensureStream(id)
     ensurePolling(id)
     refreshDraft()
+    restorePollPreparation(id)
+  }
+
+  private fun restorePollPreparation(threadId: String) {
+    val before = flow.value
+    if (before.pollPreparation || before.threadId != threadId) return
+    scope.launch(worker) {
+      val record = PollSendResumeStore.read(context, threadId) ?: return@launch
+      val restored = try {
+        val intent = gateway.call("diningPoll", JSONObject().put("action", "status")
+          .put("args", JSONObject().put("intentId", record.getString("intentId"))))
+        val canonicalReply = gateway.call("mainReply", PollSendRestoration.replyQuery(record).put("action", "read"))
+        val execution = gateway.call("readSession", JSONObject().put("threadId", threadId).put("statusOnly", true))
+        PollSendRestoration.restore(record, JSONObject().put("ok", true).put("result", intent), canonicalReply, execution) to execution
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (failure: Exception) {
+        Log.w(TAG, "Poll preparation could not be verified: ${failure.javaClass.simpleName}")
+        return@launch
+      }
+      flow.update { current ->
+        if (!PollSendRestoration.owns(before, current, restored.second)) current
+        else current.copy(pollPreparation = true, pollSource = restored.first)
+      }
+    }
   }
 
   /** Makes [id] this session's thread; turns already in it count as this session's. */
@@ -1430,12 +1701,13 @@ class AssistantSession private constructor(private val context: Context, private
 
   private suspend fun ensureComposerThread(generation: Long, current: Editor): String {
     return threadCreation.resolve(generation, current = { flow.value.threadId }, create = {
-      val source = composer.read("").also { acceptDraft(current, it) }
+      val source = if (flow.value.pollPreparation) null else composer.read("").also { acceptDraft(current, it) }
       val id = withContext(worker) { HomeComposer.createThread(gateway) }
       if (editor !== current) throw kotlinx.coroutines.CancellationException("Assistant session changed")
-      val moved = composer.move(source, id)
       current.threadId = id
-      acceptDraft(current, moved)
+      if (source != null) {
+        acceptDraft(current, composer.move(source, id))
+      }
       id
     }, bind = { id ->
       synchronized(streamLock) { stream = SessionStreamState(id); baseline = emptySet() }
@@ -1495,14 +1767,7 @@ class AssistantSession private constructor(private val context: Context, private
 
   private fun publish(turn: TurnView?) {
     val before = flow.value
-    flow.update { s ->
-      val settled = turn != null && !turn.active
-      s.copy(
-        turn = turn ?: s.turn,
-        pending = if (turn?.userText != null || settled) null else s.pending,
-        task = if (settled && (s.task == "queued" || s.task == "running")) "completed" else s.task,
-      )
-    }
+    flow.update { it.withPublishedTurn(turn) }
     if (turn?.failed == true && before.error != "TURN_FAILED" && !before.abandoned && !before.sending)
       recoverFailure(editor, "TURN_FAILED", turn.userText ?: before.pending)
   }
@@ -1546,6 +1811,7 @@ class AssistantSession private constructor(private val context: Context, private
 
   fun toJson(): JSONObject {
     val s = flow.value
+    val candidateShown = candidateOwnsResultPresentation(s, candidateOverlay.value?.identity)
     val liveSnapshot = live.snapshot
     val v = voice.state.value
     val session = v.session
@@ -1577,10 +1843,14 @@ class AssistantSession private constructor(private val context: Context, private
       .put("retainedResult", s.retainedVoice?.toJson() ?: JSONObject.NULL)
     return JSONObject()
       .put("entry", s.entry.name.lowercase())
-      .put("island", org.agentos.agent.home.island.SystemIslandBridge.presentation(context))
+      .put("island", if (candidateShown) s.island.name.lowercase() else org.agentos.agent.home.island.SystemIslandBridge.presentation(context))
       .put("expansionRequest", s.expansionRequest)
-      .put("islandRequest", s.island.name.lowercase()).put("islandHost", "systemui")
+      .put("islandRequest", s.island.name.lowercase()).put("islandHost", if (candidateShown) "agent-options" else "systemui")
       .put("listeningHeaderHost", if (context.packageManager.resolveContentProvider("com.android.systemui.island", 0) == null) "unavailable" else "systemui-native")
+      .put("options", s.options?.json()?.put("selectedItemId", s.optionsItemId ?: JSONObject.NULL)
+        ?.put("visible", s.optionsVisible)?.put("dismissed", s.optionsDismissed) ?: JSONObject.NULL)
+      .put("share", s.share?.json() ?: JSONObject.NULL)
+      .put("pollPreparation", s.pollPreparation).put("pollSource", s.pollSource?.json() ?: JSONObject.NULL)
       .put("sending", s.sending).put("abandoned", s.abandoned)
       .put("hintExpanded", s.hintExpanded).put("voiceContinuous", s.voiceContinuous).put("voicePaused", s.voicePaused).put("holdZone", s.holdZone.name.lowercase())
       .put("gesture", JSONObject().put("id", gesture.id).put("source", gesture.source)

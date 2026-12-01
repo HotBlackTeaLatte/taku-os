@@ -377,7 +377,7 @@ class MirrorActivity : Activity() {
     }
 
     private fun setEditingRequirement(value: Boolean, focusInput: Boolean = value) {
-        if (value && connection != Connection.CONNECTED) return
+        if (value && (connection != Connection.CONNECTED || WorkspaceUi.reviewPending(currentScreen))) return
         val view = requirement ?: return
         editingRequirement = value
         view.visibility = if (value) View.VISIBLE else View.GONE
@@ -448,10 +448,7 @@ class MirrorActivity : Activity() {
         note.visibility = if (value.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun returnNeeded(): Boolean {
-        val screen = currentScreen ?: return false
-        return screen.optString("controlOwner") == "user" || screen.optString("controlOwner") == "paused" || screen.optBoolean("resumeRequired")
-    }
+    private fun returnNeeded(): Boolean = WorkspaceUi.returnNeeded(currentScreen)
 
     private fun resumeReceipt(record: JSONObject) {
         val status = record.optString("status")
@@ -870,6 +867,9 @@ class MirrorActivity : Activity() {
         val connected = connection == Connection.CONNECTED
         val released = connection == Connection.LEASE_GONE
         val pending = resumeRequest?.busy() == true
+        val review = WorkspaceUi.reviewPending(currentScreen)
+        edit.setActionEnabled(connected && !changing && !review)
+        if (review && editingRequirement) setEditingRequirement(false)
         edit.visibility = if (connected && lease != null) View.VISIBLE else View.GONE
         minimize.visibility = if (connected && lease != null) View.VISIBLE else View.GONE
         exitPreview.visibility = if (!connected || lease == null) View.VISIBLE else View.GONE
@@ -884,8 +884,13 @@ class MirrorActivity : Activity() {
             visibility = if (released) View.GONE else View.VISIBLE
             setText(controlLabel())
             ChatDesign.text(this, ChatDesign.Role.BODY)
-            buttonIcon(this, if (resumeUnknown) R.drawable.ic_taku_refresh else if (returnNeeded()) R.drawable.ic_taku_play else R.drawable.ic_taku_hand)
-            setActionEnabled(!changing && (canCheckResume() || connected && !pending))
+            val icon = when {
+                canCheckResume() -> R.drawable.ic_taku_refresh
+                returnNeeded() -> R.drawable.ic_taku_play
+                else -> R.drawable.ic_taku_hand
+            }
+            buttonIcon(this, icon)
+            setActionEnabled(!changing && (canCheckResume() || connected && (review || !pending)))
         }
         stop?.apply {
             visibility = if (released) View.GONE else View.VISIBLE
@@ -899,7 +904,8 @@ class MirrorActivity : Activity() {
         alpha = if (enabled) 1f else 0.45f
     }
 
-    private fun canCheckResume() = resumeUnknown && connection != Connection.LEASE_GONE
+    private fun canCheckResume() = resumeUnknown && connection != Connection.LEASE_GONE &&
+        !WorkspaceUi.reviewPending(currentScreen)
 
     private fun freshOwner(): Boolean {
         val checkedAt = ownerCheckedAt
@@ -913,6 +919,7 @@ class MirrorActivity : Activity() {
     }
 
     private fun controlLabel() = when {
+        WorkspaceUi.reviewPending(currentScreen) -> R.string.workspace_interaction_take_over
         resumeUnknown -> R.string.workspace_interaction_check_status
         returnNeeded() -> if (resumeFailed) R.string.workspace_interaction_retry_continue else R.string.workspace_interaction_return_continue
         else -> R.string.workspace_interaction_take_over

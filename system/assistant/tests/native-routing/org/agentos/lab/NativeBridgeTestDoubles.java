@@ -12,6 +12,10 @@ import org.json.JSONObject;
 
 /** Host-only endpoints. NativeBridge and its confirmation validation are production sources. */
 final class PhoneNativeTools {
+    @FunctionalInterface interface Dispatch { JSONObject run() throws Exception; }
+    static Dispatch bindForDispatch(JSONObject call) { return () -> execute(call); }
+    static void bookingTurnStarted(String thread, String turn) {}
+    static void clearBookingTurns() {}
     static final AtomicInteger executions=new AtomicInteger();
     static volatile CountDownLatch entered=new CountDownLatch(1),interrupted=new CountDownLatch(1);
     static JSONArray definitions() { return new JSONArray(); }
@@ -70,6 +74,7 @@ final class AppPermissionPolicy {
 }
 final class MatterBridge { static JSONObject control(JSONObject input) { throw new AssertionError("Matter service is outside this routing test"); } }
 final class AudioBridge { static JSONObject control(JSONObject input) { throw new AssertionError("Audio commands are outside this routing test"); } }
+final class DiningPollInput { static JSONObject control(JSONObject input) { throw new AssertionError("Dining input is covered by DiningBrokerTest"); } }
 final class SystemAi {
     static final SystemAiSettings.Store SETTINGS = null;
     static JSONObject config() throws Exception { return new JSONObject().put("revision",1); }
@@ -183,6 +188,12 @@ final class MagpieSettings {
 /** These tests route phone tools; unrelated credential endpoints must not execute. */
 final class ByokProviders {
     JSONObject control(JSONObject input) {throw new AssertionError("BYOK is outside this routing test");}
+}
+
+final class TakuProxyRelay {
+    static JSONObject control(JSONObject input) {
+        throw new AssertionError("Taku Account is outside this routing test");
+    }
 }
 
 final class TurnProcesses {

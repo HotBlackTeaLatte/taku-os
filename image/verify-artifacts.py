@@ -108,8 +108,13 @@ with zipfile.ZipFile(packages[0]) as archive:
     signing_evidence['vbmetaFlags']=vbmeta_flags
     for suffix in ['/TakuAssistant.apk','/agentos-task-broker.jar','/agentos-virtual-display.jar','/agentos-resolver-bridge.jar','/phone-display','/taku-device','/device-probe.sh','/taku-runtime-start','/codex/codex.tar.gz','/bin/magpie','/bin/magpie-runtime','/etc/init/taku-magpie.rc','/etc/magpie-LICENSE']:
         if not any(n.endswith(suffix) for n in names):raise SystemExit('Missing Taku integration: '+suffix)
-    for entry in ['SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk','SYSTEM_EXT/etc/default-permissions/taku-notebook.xml']:
-        if entry not in names:raise SystemExit('Missing Taku integration: '+entry)
+    for entry in (
+        'SYSTEM_EXT/etc/default-permissions/taku-assistant.xml',
+        'SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk',
+        'SYSTEM_EXT/etc/default-permissions/taku-notebook.xml',
+    ):
+        if entry not in names:
+            raise SystemExit('Missing Taku integration: '+entry)
     # Gesture navigation (one bottom handle) is the default mode; TakuGestureOverlay moves the
     # assistant from the corner swipe to the handle's double tap (image/taku-core.mk).
     if 'com.android.internal.systemui.navbar.gestural' not in product_props.get('ro.boot.vendor.overlay.theme','').split(';'):
