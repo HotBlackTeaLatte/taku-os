@@ -529,9 +529,11 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         // confirmation of a tool receipt keep the quiet timer fresh but never wake it.
         when(event) {
             is MossWireProtocol.Event.SpeechStarted -> if(event.active) markActivity() else touchActivity()
-            is MossWireProtocol.Event.InputTranscript, is MossWireProtocol.Event.AudioStarted,
-            is MossWireProtocol.Event.ToolCall, is MossWireProtocol.Event.ToolCalls -> markActivity()
-            is MossWireProtocol.Event.Ignored, is MossWireProtocol.Event.ItemCreated -> Unit
+            is MossWireProtocol.Event.InputTranscript, is MossWireProtocol.Event.AudioStarted -> markActivity()
+            // A tool call counts only once it passes deduplication (toolCall); response.done repeats
+            // calls already seen and must not wake standby.
+            is MossWireProtocol.Event.Ignored, is MossWireProtocol.Event.ItemCreated,
+            is MossWireProtocol.Event.ToolCall, is MossWireProtocol.Event.ToolCalls -> Unit
             else -> touchActivity()
         }
         when(event) {
@@ -649,6 +651,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             throw AudioFailure("PROVIDER_PROTOCOL_ERROR", "Live provider returned an unsupported tool")
         if(!seenCalls.add(event.callId)) return
         if(seenCalls.size > 256) seenCalls.remove(seenCalls.first())
+        markActivity()
         val args = try { JSONObject(event.arguments.ifBlank { "{}" }) } catch(_: Exception) {
             throw AudioFailure("PROVIDER_PROTOCOL_ERROR", "Live provider returned invalid tool arguments")
         }
@@ -763,10 +766,18 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 wake("manual", null)
                 receipt("applied", "Live Talk is active.", control = false)
             }
-            "hot" -> if(connected && standbyState == LiveStandbyPolicy.ACTIVE) {
-                receipt("applied", "Hot standby: video is paused and the user is still heard. Say nothing more.")
-                enterHot("manual")
-            } else receipt("unchanged", "Live Talk is already in standby ($standbyState).")
+            "hot" -> {
+                // A newer hot request withdraws a cold standby still waiting for its receipt confirmation.
+                val withdrewCold = pendingColdCall != null
+                pendingColdCall = null
+                if(connected && standbyState == LiveStandbyPolicy.ACTIVE) {
+                    receipt("applied", "Hot standby: video is paused and the user is still heard. Say nothing more.")
+                    enterHot("manual")
+                } else if(withdrewCold && standbyState == LiveStandbyPolicy.HOT) {
+                    receipt("applied", "Hot standby: video is paused and the user is still heard. Say nothing more.")
+                    emit(LiveAudioEvent.Standby(LiveStandbyPolicy.HOT, "manual"))
+                } else receipt("unchanged", "Live Talk is already in standby ($standbyState).")
+            }
             "cold" -> if(connected && standbyState != LiveStandbyPolicy.COLD) {
                 if(!coldAvailable()) {
                     receipt("failed", "Cold standby is unavailable on this phone; Live Talk stays connected.", "COLD_UNAVAILABLE")

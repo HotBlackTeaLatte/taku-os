@@ -32,11 +32,19 @@ fun main() {
     rejects("long standby callId", "audio.live.standby", JSONObject().put("sessionId", id).put("mode", "cold").put("callId", "c".repeat(257)))
     // CON373-R1-M3: a replacement connection restores the conversation's video choice.
     for(source in listOf("none", "screen", "camera")) accepts("audio.session.open", JSONObject().put("purpose", "LIVE_TALK").put("video", source))
+    // R2-m2: the typed client carries the video choice; a null choice leaves the engine default.
+    for(source in listOf("none", "screen", "camera")) {
+        val params = audioOpenParams(AudioRequest(purpose = "LIVE_TALK", profileId = "moss-live", video = source))
+        if(params.optString("video") != source) throw AssertionError("typed open drops video=$source")
+        accepts("audio.session.open", params)
+    }
+    if(audioOpenParams(AudioRequest(purpose = "LIVE_TALK", profileId = "moss-live")).has("video")) throw AssertionError("default open sends video")
+    if(audioOpenParams(AudioRequest(purpose = "DICTATION", video = "screen")).has("video")) throw AssertionError("video outside Live Talk")
     rejects("unknown initial video", "audio.session.open", JSONObject().put("purpose", "LIVE_TALK").put("video", "window"))
     rejects("initial video outside Live Talk", "audio.session.open", JSONObject().put("purpose", "DICTATION").put("video", "screen"))
     // CON373-R1-m1: live text is bounded at 12,000 characters everywhere.
     accepts("audio.live.text", JSONObject().put("sessionId", id).put("text", "x".repeat(12_000)))
     rejects("live text over 12,000", "audio.live.text", JSONObject().put("sessionId", id).put("text", "x".repeat(12_001)))
     rejects("unknown live profile", "audio.session.open", JSONObject().put("purpose", "LIVE_TALK").put("profileId", "moss-live-2"))
-    println("PASS AudioParametersLiveTest: video source, keyframe and silent-context validation; standby receipts; initial video; live text bound; moss-live open")
+    println("PASS AudioParametersLiveTest: video source, keyframe and silent-context validation; standby receipts; initial video (typed client too); live text bound; moss-live open")
 }

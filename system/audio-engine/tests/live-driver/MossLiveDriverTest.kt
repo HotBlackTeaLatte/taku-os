@@ -58,6 +58,11 @@ fun main() {
   check(hot.sent().responseCreates().size == creates) { "control receipt asked for a spoken reply" }
   try { hot.live(LiveAudioCommand.ToolResult("hot-call", """{"state":"applied"}""")); error("second receipt accepted") }
   catch(e: AudioFailure) { check(e.code == "SESSION_CHANGED" || e.code == "REQUEST_CONFLICT") }
+  // R2-M1: response.done repeats the standby call; a repeated call is not new activity.
+  hot.invoke("conversation", MossWireProtocol.Event.ToolCalls(listOf(MossWireProtocol.Event.ToolCall("hot-call", "taku_agent",
+    """{"action":"standby","standbyMode":"hot"}"""))))
+  hot.drain()
+  check(hot.get("standbyState") == "hot_standby" && hot.get("videoSending") == false) { "repeated response.done call woke hot standby" }
   hot.invoke("conversation", MossWireProtocol.Event.SpeechStarted(true))
   check(hot.get("standbyState") == "active") { "user speech wakes" }
   println("PASS M1 hot: receipt sent once before hot standby; item.created/reply tails keep it; user speech wakes it")
@@ -81,6 +86,36 @@ fun main() {
   check(cold.get("standbyState") == "cold_standby") { "cold after confirmation: ${cold.get("standbyState")}" }
   check(coldSocket.messages.map(::JSONObject).responseCreates().isEmpty())
   println("PASS M1 cold: receipt confirmed before the connection closed; no spoken reply requested")
+
+  // R2-M1: a repeated call in response.done does not cancel a pending cold standby; a genuinely new call does wake.
+  val repeat = readyDriver()
+  repeat.standbyCall("repeat-call", "cold")
+  repeat.invoke("conversation", MossWireProtocol.Event.ToolCalls(listOf(MossWireProtocol.Event.ToolCall("repeat-call", "taku_agent",
+    """{"action":"standby","standbyMode":"cold"}"""))))
+  check(repeat.get("standbyState") == "hot_standby" && repeat.get("pendingColdCall") == "repeat-call") { "repeat cancelled pending cold" }
+  repeat.invoke("conversation", MossWireProtocol.Event.ItemCreated("repeat-call"))
+  check(repeat.get("standbyState") == "cold_standby")
+  val fresh = readyDriver()
+  fresh.invoke("setStandby", "hot", null)
+  fresh.invoke("conversation", MossWireProtocol.Event.InputTranscript("input-f", "what time is it", true))
+  check(fresh.get("standbyState") == "active")
+  fresh.invoke("setStandby", "hot", null)
+  fresh.invoke("conversation", MossWireProtocol.Event.ToolCalls(listOf(MossWireProtocol.Event.ToolCall("new-call", "taku_agent", """{"action":"status"}"""))))
+  check(fresh.get("standbyState") == "active") { "a new tool call should wake" }
+  println("PASS R2-M1: repeated response.done calls keep hot/pending cold; a new call still wakes")
+
+  // R2-m1: a newer hot request withdraws a cold standby still waiting for its receipt confirmation.
+  for(viaTool in listOf(false, true)) {
+    val withdraw = readyDriver()
+    withdraw.standbyCall("old-cold", "cold")
+    if(viaTool) withdraw.standbyCall("new-hot", "hot") else withdraw.invoke("setStandby", "hot", null)
+    check(withdraw.get("pendingColdCall") == null) { "hot did not withdraw pending cold" }
+    if(viaTool) check(withdraw.sent().outputsFor("new-hot").single().toString().contains("applied"))
+    withdraw.invoke("conversation", MossWireProtocol.Event.ItemCreated("old-cold"))
+    withdraw.invoke("applyPendingCold")
+    check(withdraw.get("standbyState") == "hot_standby") { "old cold receipt overrode newer hot: ${withdraw.get("standbyState")}" }
+  }
+  println("PASS R2-m1: a newer hot request (GUI or model) withdraws the pending cold; late ACK/deadline stay hot")
 
   // M1 cold without confirmation: the deadline still completes it; user speech meanwhile cancels it.
   val late = readyDriver()

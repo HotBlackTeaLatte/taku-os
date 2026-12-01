@@ -64,15 +64,7 @@ class AudioClient(context: Context, private val listener: Listener) : AutoClosea
         (service ?: throw IllegalStateException("Audio engine is not connected")).send(message)
         return id
     }
-    fun open(request: AudioRequest): String = open(JSONObject().put("purpose",request.purpose).put("language",request.language).put("profileId",request.profileId).put("voiceId",request.voiceId).put("speed",request.speed).apply {
-        if(request.interruptible)put("interruptible",true)
-        if(request.purpose=="LIVE_TALK") {
-            put("muted",request.muted)
-            if(request.history.isNotEmpty())put("history",org.json.JSONArray().apply{request.history.forEach{put(JSONObject().put("role",it.role).put("text",it.text))}})
-        }
-        if(request.purpose in listOf("MEDIA_TRANSLATE","CALL_TRANSLATE"))put("targetLanguage",request.targetLanguage).put("targetPackage",request.targetPackage).put("output",request.output).put("originalAudio",request.originalAudio)
-        if(request.purpose=="CALL_TRANSLATE")put("outgoingProfileId",request.outgoingProfileId).put("outgoingVoiceId",request.outgoingVoiceId).put("outgoingSpeed",request.outgoingSpeed)
-    })
+    fun open(request: AudioRequest): String = open(audioOpenParams(request))
     fun open(params: JSONObject): String = call("audio.session.open",JSONObject(params.toString()).apply{if(!has("requestKey"))put("requestKey",java.util.UUID.randomUUID().toString())})
     fun append(id: String,index: Long,text: String): String = call("audio.session.append",JSONObject().put("sessionId",id).put("index",index).put("text",text))
     fun finish(id: String) { call("audio.session.finish",JSONObject().put("sessionId",id)) }
