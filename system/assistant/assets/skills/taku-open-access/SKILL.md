@@ -869,6 +869,12 @@ Check recording permission with `cmd appops get org.agentos.audio RECORD_AUDIO` 
 The chat waveform button starts Live Talk with one tap. The Live Talk panel
 displays the provider disclosure during the session.
 
+Use these `assistant/live-*` operations for Agent access. Direct Audio Engine starts,
+stops and binds (including `ACTION_PROMOTE_LIVE`) require the signature permission
+`org.agentos.audio.USE_AUDIO`; the signed TakuAgent requests it and performs the
+foreground start. Shell/root audio protocol calls keep the existing protected CLI
+bridge. A raw `am start-foreground-service` is not a replacement for `live-start`.
+
 `live-start` accepts the visible chat's `threadId`. Pass `""` for a new chat. A repeated
 start on the same active or connecting session returns its current state. To reconnect,
 repeat `live-start` while the same chat is visible. Reconnect uses the current

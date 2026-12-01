@@ -39,8 +39,10 @@
   <receiver android:name=".AudioBridgeReceiver" android:exported="true" android:permission="android.permission.DUMP"/>
   <activity android:name=".LiveProjectionActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="org.agentos.audio.projection"/>
   <activity android:name=".LiveCameraBridgeActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="org.agentos.audio.camera"/>
-  <!-- Camera and media projection types are added at runtime only while that capture runs. -->
-  <service android:name=".AudioEngineService" android:foregroundServiceType="mediaPlayback|microphone|camera|mediaProjection" android:exported="true"/>
+  <!-- Gate starts (including PROMOTE_LIVE), stops and binds before service dispatch.
+       Shell/root use the DUMP-protected AudioBridgeReceiver and peer-UID checked socket.
+       The foreground TakuAgent still starts this service directly for while-in-use access. -->
+  <service android:name=".AudioEngineService" android:foregroundServiceType="mediaPlayback|microphone|camera|mediaProjection" android:exported="true" android:permission="org.agentos.audio.USE_AUDIO"/>
   <service android:name=".TranslationOverlayService" android:foregroundServiceType="specialUse" android:exported="true" android:permission="org.agentos.audio.USE_AUDIO">
    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="persistent translation floating window entry"/>
   </service>

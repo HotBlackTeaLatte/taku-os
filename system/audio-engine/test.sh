@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+python3 system/audio-engine/tests/EntryPointSecurityTest.py
 source scripts/android-env.sh
 source scripts/kotlin-env.sh
 mkdir -p system/audio-engine/out/tests

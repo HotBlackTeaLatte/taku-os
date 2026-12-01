@@ -280,6 +280,13 @@ of accepting injected transcripts. Manual text entry remains available. Older
 native assistant inputs retain their separate platform-recognizer behavior.
 Audio features require the separate package and their corresponding resources.
 
+TakuAgent and the native assistant must share the engine's signing certificate and
+request `org.agentos.audio.USE_AUDIO` for direct service binding/Live foreground
+promotion. Update TakuAgent together with the engine when installing this permission
+change. Android rejects an unauthorized direct start/stop/bind with `SecurityException`;
+App Permission Center consent does not grant this signature permission. Shell/root
+continue through the existing DUMP-protected bootstrap and peer-UID-checked audio CLI.
+
 
 ROM audio delivery can be inspected without starting recording:
 
