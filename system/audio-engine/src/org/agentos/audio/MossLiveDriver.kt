@@ -538,6 +538,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         }
         when(event) {
             is MossWireProtocol.Event.SpeechStarted -> {
+                Log.i("AudioLive", "provider=moss-live speech active=${event.active}")
                 if(event.active && (input?.final != false)) newInput()
                 audio.setSpeech(event.active)
             }
@@ -546,9 +547,15 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 val turn = input?.takeUnless { it.final } ?: newInput()
                 turn.text.setLength(0)
                 appendText(turn.text, event.text)
-                if(event.final) finalizeInput() else emit(LiveAudioEvent.Input(turn.id, event.text, false))
+                if(event.final) {
+                    Log.i("AudioLive", "provider=moss-live inputFinal len=${event.text.length}")
+                    finalizeInput()
+                } else emit(LiveAudioEvent.Input(turn.id, event.text, false))
             }
-            is MossWireProtocol.Event.AudioStarted -> turn(event.runId, event.turnId)
+            is MossWireProtocol.Event.AudioStarted -> {
+                Log.i("AudioLive", "provider=moss-live audioStart hasTurn=${event.turnId.isNotBlank()}")
+                turn(event.runId, event.turnId)
+            }
             is MossWireProtocol.Event.AudioContext -> {
                 // Real MOSS-Live servers may omit turn_id and/or chunk_id (empty string); tolerate
                 // missing ids instead of killing the session, and skip chunk-level ack when chunk_id is blank.
@@ -568,23 +575,35 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 appendText(turn.text, event.text)
                 emit(LiveAudioEvent.Output(turn.id, turn.text.toString(), event.final))
                 if(event.final) {
+                    Log.i("AudioLive", "provider=moss-live outputFinal len=${event.text.length}")
                     turn.final = true
                     // Playback may already have finished; record the reply the user heard.
                     if(turn.played) remember("model", turn.text.toString())
                 }
             }
-            is MossWireProtocol.Event.AudioDone -> findTurn(event.runId, event.turnId)?.complete = true
-            is MossWireProtocol.Event.AudioStop -> stopTurn(event.runId, event.turnId)
+            is MossWireProtocol.Event.AudioDone -> {
+                Log.i("AudioLive", "provider=moss-live audioDone hasTurn=${event.turnId.isNotBlank()}")
+                findTurn(event.runId, event.turnId)?.complete = true
+            }
+            is MossWireProtocol.Event.AudioStop -> {
+                Log.i("AudioLive", "provider=moss-live audioStop hasTurn=${event.turnId.isNotBlank()}")
+                stopTurn(event.runId, event.turnId)
+            }
             is MossWireProtocol.Event.Interrupted -> {
+                Log.i("AudioLive", "provider=moss-live interrupted hasRun=${event.runId.isNotBlank()}")
                 if(event.runId.isNotBlank()) stopTurn(event.runId, event.turnId)
                 else output?.let { stopTurn(it.runId, it.turnId) }
             }
-            is MossWireProtocol.Event.ResponseEnded -> findTurn(event.runId, event.turnId)?.let { turn ->
-                turn.complete = true
-                if(turn.inputId == input?.id && input?.final == true) input = null
-                if(output === turn) output = null
-                // A reply that produced no audio has nothing left to acknowledge.
-                if(turn.startFrame < 0 && turn.pendingBytes == 0) turns.remove(key(turn.runId, turn.turnId))
+            is MossWireProtocol.Event.ResponseEnded -> {
+                val turn = findTurn(event.runId, event.turnId)
+                Log.i("AudioLive", "provider=moss-live responseEnded status=${event.status.ifBlank { "none" }} hadAudio=${turn != null && turn.startFrame >= 0}")
+                turn?.let {
+                    it.complete = true
+                    if(it.inputId == input?.id && input?.final == true) input = null
+                    if(output === it) output = null
+                    // A reply that produced no audio has nothing left to acknowledge.
+                    if(it.startFrame < 0 && it.pendingBytes == 0) turns.remove(key(it.runId, it.turnId))
+                }
             }
             is MossWireProtocol.Event.ToolCall -> toolCall(event)
             is MossWireProtocol.Event.ToolCalls -> event.calls.forEach(::toolCall)
@@ -665,6 +684,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         // confirmed input does, even after its reply ended. Without one the call is answered at once.
         val ownerId = MossWireProtocol.toolOwner(input?.id, input?.final == true, lastFinalInput?.id)
         val turn = listOfNotNull(input, lastFinalInput).firstOrNull { it.id == ownerId }
+        Log.i("AudioLive", "provider=moss-live toolCall action=$action hasOwner=${turn != null}")
         if(turn == null) {
             calls[event.callId] = ToolCall(event.callId, "", action, text, "{}", delivered = true, sent = true)
             send(MossWireProtocol.toolOutput(event.callId, JSONObject().put("state", "notSent").put("message", "No confirmed user input belongs to this call.")))
@@ -811,6 +831,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             if(!deviceLocked()) videoCodec?.let { startVideo(videoWanted, it) }
         }
         emit(LiveAudioEvent.Standby(LiveStandbyPolicy.ACTIVE, reason))
+        Log.i("AudioLive", "provider=moss-live standby=active reason=$reason")
     }
 
     /** Hot standby: the provider stays connected and hears the user at once; video stops to save power. */
