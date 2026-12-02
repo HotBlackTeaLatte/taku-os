@@ -6,7 +6,7 @@ import {getPanel} from '../panels/client';
 import {callAgent, closeAgent, consumePanelLaunch, isPanelLaunchConsumed, launchPanelTarget, launchThreadId, newRequestId, onOpenThread, selectConversation, setHandoffCandidate, subscribeSession, watchConversationVisible, AgentGatewayError, type PanelTarget} from '../native/agent';
 import {handoffCandidate, sendInFlight} from '../model/islandHandoff';
 import {onComposerAttachment, pickComposerAttachment, type ComposerPickerKind} from '../native/composerPicker';
-import {continuedSessionRoot, editSpokenText, hasMenuContext, projectSession, projectThreads, projectWorkspaces, record, spokenText, string, type Json, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
+import {continuedSessionRoot, projectSession, projectThreads, projectWorkspaces, record, string, type Json, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
 import {isAcceptedReceipt, isNotSentReceipt, pendingKey, preserveAndReleaseUnconfirmed, unconfirmedArchivePrefix, type PendingSubmission} from './submission';
 import {ComposerDraft, isDraftRevisionConflict, parseComposerSnapshot, type ComposerSnapshot, type ComposerSubmission} from './composerDraft';
 import {readCurrent, restoreConversation} from './readLifecycle';
@@ -190,7 +190,7 @@ export function useAgentController() {
 
   const showDraft = useCallback((text: string) => {
     draftRef.current = text;
-    setDraft(spokenText(text));
+    setDraft(text);
   }, []);
 
   const saveDraft = useCallback(async (id: string, value: string) => {
@@ -216,15 +216,15 @@ export function useAgentController() {
   const draftSelection = generation.current;
   const updateDraft = useCallback((value: string) => {
     if (!draftReady.current || actionRunning.current || generation.current !== draftSelection || selectedRef.current !== selected) return false;
-    void saveDraft(selected, editSpokenText(draftRef.current, value)).catch(() => {});
+    void saveDraft(selected, value).catch(() => {});
     return true;
   }, [draftSelection, saveDraft, selected]);
 
   const applyDictation = useCallback(async (value: string, expected: {threadId: string; revision: string; text: string}) => {
     if (!draftReady.current || actionRunning.current || generation.current !== draftSelection ||
-        selectedRef.current !== expected.threadId || spokenText(draftRef.current) !== expected.text) return false;
-    const original = draftRef.current, slot = composer(expected.threadId);
-    const applied = await slot.applyDictation(editSpokenText(original, value), {...expected, text: original});
+        selectedRef.current !== expected.threadId || draftRef.current !== expected.text) return false;
+    const slot = composer(expected.threadId);
+    const applied = await slot.applyDictation(value, expected);
     if (mounted.current && generation.current === draftSelection) {
       setDraftSnapshot(slot.snapshot);
       showDraft(slot.text);
@@ -301,6 +301,8 @@ export function useAgentController() {
           try {
             const pending = JSON.parse(pendingValue) as ComposerSubmission;
             if (pending.threadId === id && typeof pending.text === 'string' && typeof pending.requestId === 'string') {
+              const gatewayPending = slot.snapshot?.pending;
+              if (gatewayPending?.requestId === pending.requestId) pending.text = gatewayPending.text;
               setPendingSubmission(pending);
               updateOptimistic(requests => requests.some(request => request.requestId === pending.requestId) ? requests
                 : [...requests, {...beginOptimisticSubmission(asChatSubmission(pending), null), startedAt: pending.startedAt || Date.now(),
@@ -957,13 +959,15 @@ export function useAgentController() {
    */
   const startMainAfresh = useCallback((carry = '', taskId?: string) => {
     void run(async () => {
-      const restoreMenu = hasMenuContext(carry);
-      if (restoreMenu) {
-        const source = selectedRef.current, session = sessionRef.current;
-        if (!taskId || session?.id !== source || session.taskFailure?.taskId !== taskId)
-          throw new AgentGatewayError('Task changed', 'TASK_FAILURE_CHANGED');
-        const fresh = composer('');
-        await fresh.restore();
+      const source = selectedRef.current, session = sessionRef.current;
+      if (taskId !== undefined && (session?.id !== source || session.taskFailure?.taskId !== taskId))
+        throw new AgentGatewayError('Task changed', 'TASK_FAILURE_CHANGED');
+      const restoreAttachments = session?.taskFailure?.hasAttachments && taskId !== undefined;
+      const fresh = composer('');
+      await fresh.restore();
+      const freshEmpty = !fresh.text.trim() && !fresh.snapshot?.attachments.length && !fresh.snapshot?.plugins.length;
+      const freshRevision = fresh.snapshot?.revision;
+      if (restoreAttachments && freshEmpty) {
         await fresh.mutate(async ({revision}) => parseComposerSnapshot(
           await callAgent('composer/restoreTask', {threadId: source, expectedRevision: revision, taskId, afresh: true}), ''));
       }
@@ -973,7 +977,8 @@ export function useAgentController() {
       launchFailure.current = null;
       pendingOpen.current = '';
       await select('');
-      if (!restoreMenu && carry.trim() && !draftRef.current.trim() && selectedRef.current === '') await saveDraft('', carry);
+      if (!restoreAttachments && carry.trim() && freshEmpty && selectedRef.current === '' &&
+          fresh.snapshot?.revision === freshRevision && !fresh.text.trim()) await saveDraft('', carry);
     });
   }, [assignPanelTarget, composer, persistPrimaryThread, run, saveDraft, select]);
 

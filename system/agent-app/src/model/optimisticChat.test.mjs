@@ -14,14 +14,13 @@ const begin = (view = session(), extra = {}) => beginOptimisticSubmission({threa
 const visible = (view, request) => chatPresentation(view.blocks, [request]);
 
 test('queued menu handoff shows only the utterance and reconciles with its native user message', () => {
-  const utterance = 'Build a menu app for me';
-  const fullPrompt = `${utterance.toUpperCase()}\n\n[taku.menu-context/1]\nPrivate menu context`;
-  const queued = session([], {task: {id: '123', state: 'queued', published: true}, request: {prompt: fullPrompt}});
+  const utterance = 'BUILD A MENU APP FOR ME';
+  const queued = session([], {task: {id: '123', state: 'queued', published: true}, request: {prompt: utterance}});
   const request = recoverQueuedSubmission(queued, [], 100);
   assert.equal(visible(queued, request).find(block => block.role === 'user').text, utterance);
-  assert.equal(visible(queued, begin(queued, {text: fullPrompt}))[0].text, utterance);
+  assert.equal(visible(queued, begin(queued, {text: utterance}))[0].text, utterance);
 
-  const running = session([turn([user('u', fullPrompt)])], {
+  const running = session([turn([user('u', utterance)])], {
     task: {id: '123', state: 'running', published: true}, runtime: {turnId: 'turn'},
   });
   const reconciled = reconcileOptimisticSubmission(request, running, 200);

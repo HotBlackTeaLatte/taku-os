@@ -3,6 +3,7 @@ package org.agentos.lab;
 import java.io.File;
 import java.io.IOException;
 import java.util.Iterator;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -22,6 +23,7 @@ public final class ComposerInput {
     public static final Pattern PANEL_NOTE = Pattern.compile(
             "The user is editing the pinned panel \".*\" \\(panelId: [0-9a-f-]{36}, matterId: [0-9a-f-]{36}/[a-z0-9-]{1,64}, "
                     + "sourceVersion: [0-9]{1,16}\\)\\. Update this panel in your reply\\. Its current content:\n(?s:.*)");
+    private static final Pattern ORDERING_SPEECH = Pattern.compile("(?i)help\\s+me\\s+(build|beard)\\s+(an|in)\\s+ordering\\s+(app|nap)[.!?]*");
     private static final Pattern UUID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern MATTER = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-z0-9-]{1,64}");
 
@@ -135,10 +137,13 @@ public final class ComposerInput {
         }
     }
 
-    public static void appendAttachments(JSONArray input, JSONArray attachments) throws Exception {
-        if (attachments == null) return;
+    /** Materialize the selected files and their model-only context from the same frozen attachment list. */
+    public static JSONObject turnParams(File filesDir, String thread, String text, JSONArray input, JSONArray attachments) throws Exception {
+        JSONObject params = new JSONObject().put("threadId", thread).put("input", input);
+        if (attachments == null || attachments.length() == 0) return params;
         if (attachments.length() > 8) throw new IOException("ATTACHMENT_LIMIT");
-        File root = new File("/data/user/0/org.agentos.assistant/files/composer-attachments").getCanonicalFile();
+        File root = new File(filesDir, "composer-attachments").getCanonicalFile();
+        JSONObject context = new JSONObject();
         for (int index = 0; index < attachments.length(); index++) {
             JSONObject item = attachments.getJSONObject(index);
             File file = new File(item.getString("path")).getCanonicalFile();
@@ -147,6 +152,22 @@ public final class ComposerInput {
             boolean image = item.optString("mime").startsWith("image/");
             input.put(image ? new JSONObject().put("type", "localImage").put("path", file.getPath())
                     : new JSONObject().put("type", "text").put("text", "User-selected attachment: " + item.getString("name") + "\nLocal path: " + file.getPath()));
+            JSONObject scan = item.optJSONObject("menuContext");
+            if (image && scan != null) context.put("taku-menu-photo-" + (index + 1),
+                    new JSONObject().put("kind", "untrusted").put("value", scan.toString()));
         }
+        if (context.length() > 0) {
+            String guidance = "The user spoke while viewing the attached menu. Use the photo and scan for the current request. "
+                    + "For an app request without another purpose, follow the Menu Scan ordering workflow in the built-in "
+                    + "taku-app-development skill and return its installer receipt. Handle other requests as stated. "
+                    + "If the speech is incomplete, clarify before starting a build.";
+            Matcher speech = ORDERING_SPEECH.matcher(text);
+            if (speech.matches() && !(speech.group(1).equalsIgnoreCase("build") && speech.group(2).equalsIgnoreCase("an")
+                    && speech.group(3).equalsIgnoreCase("app")))
+                guidance += " Interpret this known transcription as: Help me build an ordering app.";
+            context.put("taku-menu-workflow", new JSONObject().put("kind", "application").put("value", guidance));
+            params.put("additionalContext", context);
+        }
+        return params;
     }
 }

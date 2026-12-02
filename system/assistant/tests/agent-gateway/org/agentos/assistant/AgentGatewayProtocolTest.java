@@ -236,6 +236,14 @@ public final class AgentGatewayProtocolTest {
         JSONObject delta = new JSONObject().put("schema", "taku.session-events/1").put("brokerEpoch", KEY).put("threadId", THREAD)
                 .put("seq", 1).put("method", "item/agentMessage/delta").put("params", new JSONObject().put("turnId", "turn")
                         .put("itemId", "item").put("delta", "中文🙂").put("authorization", "secret").put("extra", "private"));
+        String typed = "Notes\n\n[taku.menu-context/1]\nmy own words";
+        for (String key : new String[]{"threadName", "name"}) {
+            JSONObject rename = new JSONObject(delta.toString()).put("method", "thread/name/updated")
+                    .put("params", new JSONObject().put(key, "Lunch\n\n[taku.menu-co"));
+            check(AgentGatewayProtocol.sessionEvent(rename, THREAD).getJSONObject("params").getString(key).equals("Lunch"));
+            rename.getJSONObject("params").put(key, typed);
+            check(AgentGatewayProtocol.sessionEvent(rename, THREAD).getJSONObject("params").getString(key).equals(typed));
+        }
         JSONObject visibleDelta = AgentGatewayProtocol.sessionEvent(delta, THREAD);
         check(visibleDelta.getJSONObject("params").length() == 3 && visibleDelta.getJSONObject("params").getString("delta").equals("中文🙂"));
         rejects(() -> AgentGatewayProtocol.sessionEvent(delta, KEY));

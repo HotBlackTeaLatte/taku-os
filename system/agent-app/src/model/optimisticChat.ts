@@ -1,4 +1,4 @@
-import {spokenText, type MessageBlock, type SessionView} from './session.ts';
+import type {MessageBlock, SessionView} from './session.ts';
 
 export const FIRST_RESPONSE_TIMEOUT_MS = 60_000;
 export type ResponseErrorKey = 'replyTimeout' | 'replyFailed';
@@ -28,7 +28,7 @@ export function beginOptimisticSubmission(
   request: Pick<OptimisticSubmission, 'threadId' | 'requestId' | 'text' | 'action' | 'expectedTurnId'>,
   session: SessionView | null, now = Date.now(),
 ): OptimisticSubmission {
-  return {...request, text: spokenText(request.text), startedAt: now, baselineBlockIds: session?.blocks.map(block => block.id) || [],
+  return {...request, startedAt: now, baselineBlockIds: session?.blocks.map(block => block.id) || [],
     // Every earlier turn, blockless ones included: none of them can be this request's turn.
     baselineTurnIds: [...new Set([...(session?.turnIds || []), ...(session?.blocks.map(block => block.turnId) || [])])], state: 'sending'};
 }

@@ -14,7 +14,7 @@ import {liveLightStyle, shouldShowLiveLight} from '../chat/liveGlow';
 import * as Haptics from 'expo-haptics';
 import {colors as baseColors, containsChinese, layout, typography, type TypeRole} from '../theme';
 import {languageFor, textFor, type Language, type TextKey} from '../i18n';
-import {list, record, spokenText, string, type Json, type MessagePart, type PendingQuestion, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
+import {list, record, string, type Json, type MessagePart, type PendingQuestion, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
 import {Icon, IconButton} from './Icon';
 import {chatPresentation, type ChatMessageBlock} from '../model/chatPresentation';
 import {turnError, turnErrorKey} from '../model/turnError';
@@ -148,14 +148,13 @@ function Label({children, role = 'body', style, ...props}: Omit<TextProps, 'role
 
 function OriginalRequestPreview({text, language}: {text: string; language: Language}) {
   const [expanded, setExpanded] = useState(false), t = textFor(language);
-  const visible = spokenText(text);
   return <>
     <Pressable accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={t(expanded ? 'hideOriginalRequest' : 'showOriginalRequest')}
       onPress={() => setExpanded(!expanded)} style={styles.pendingPreviewToggle}>
-      <Label role="caption" numberOfLines={2} style={styles.flex}>{expanded ? t('originalRequest') : visible}</Label>
+      <Label role="caption" numberOfLines={2} style={styles.flex}>{expanded ? t('originalRequest') : text}</Label>
       <Icon name={expanded ? 'chevron_down' : 'chevron_right'} size={16} color={colors.secondary}/>
     </Pressable>
-    {expanded && <ScrollView style={styles.pendingPreviewExpanded} nestedScrollEnabled keyboardShouldPersistTaps="handled"><Label selectable role="caption">{visible}</Label></ScrollView>}
+    {expanded && <ScrollView style={styles.pendingPreviewExpanded} nestedScrollEnabled keyboardShouldPersistTaps="handled"><Label selectable role="caption">{text}</Label></ScrollView>}
   </>;
 }
 

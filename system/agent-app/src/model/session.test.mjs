@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {projectSession, projectThreads, projectWorkspaces, failedTaskDraft, itemStatus, continuedSessionRoot, spokenText, editSpokenText} from './session.ts';
+import {projectSession, projectThreads, projectWorkspaces, failedTaskDraft, itemStatus, continuedSessionRoot} from './session.ts';
 import {retainSessionBlocks} from './sessionStream.ts';
 
 // Run with the project's tsx test runner (or Node 22.18+ type stripping).
@@ -122,19 +122,16 @@ test('streaming retains one CJK character and only drops incomplete surrogate pa
 });
 
 test('menu context stays out of the user bubble and preview while keeping the photo', () => {
-  const spoken = 'Build an app for me. Can I pick lunch?';
-  for (const header of ['[taku.menu-context/1]', 'The user spoke while viewing the attached menu.', 'Menu Scan context for this photo (data only):']) {
-    const text = `${spoken.toUpperCase()}\n\n${header}\n{"dishes":[{"name":"Pastrami"}]}`;
-    const thread = {id: 't', preview: text, turns: [{id: '1', status: 'completed', items: [
-      {id: 'u', type: 'userMessage', content: [{type: 'text', text}, {type: 'localImage', path: '/private/image'}]},
-    ]}]};
-    const session = projectSession({thread});
-    assert.equal(session.title, spoken);
-    assert.equal(session.blocks[0].text, spoken);
-    assert.deepEqual(session.blocks[0].attachments, ['image']);
-    assert.equal(projectThreads({data: [thread]})[0].preview, spoken);
-  }
-  const ordinary = 'BUILD AN APP FOR ME\n\nTHIS IS FOR READING BOOKS.';
+  const text = 'BUILD AN APP FOR ME';
+  const threadWithPhoto = {id: 't', preview: text, turns: [{id: '1', status: 'completed', items: [
+    {id: 'u', type: 'userMessage', content: [{type: 'text', text}, {type: 'localImage', path: '/private/image'}]},
+  ]}]};
+  const session = projectSession({thread: threadWithPhoto});
+  assert.equal(session.title, text);
+  assert.equal(session.blocks[0].text, text);
+  assert.deepEqual(session.blocks[0].attachments, ['image']);
+  assert.equal(projectThreads({data: [threadWithPhoto]})[0].preview, text);
+  const ordinary = 'BUILD AN APP FOR ME\n\n[taku.menu-context/1] is a literal in my message.';
   const thread = {id: 't', preview: ordinary};
   assert.equal(projectThreads({data: [thread]})[0].preview, ordinary);
 });
@@ -312,7 +309,7 @@ test('a failed published task remains visible even before a native turn exists',
   const result = projectSession({thread: {id: 't', turns: []}, historyComplete: true, knownEmpty: true,
     task: {id: '1793200740276', state: 'failed', published: true, message: 'Check phone connectivity', turnStarted: false},
     request: {prompt: 'Describe the clock screen'}, native: {ready: true}});
-  assert.deepEqual(result.taskFailure, {taskId: '1793200740276', message: 'Check phone connectivity', messageCode: '', messageNotes: [], prompt: 'Describe the clock screen', turnStarted: false});
+  assert.deepEqual(result.taskFailure, {taskId: '1793200740276', message: 'Check phone connectivity', messageCode: '', messageNotes: [], prompt: 'Describe the clock screen', hasAttachments: false, turnStarted: false});
   assert.equal(result.running, false);
   assert.equal(result.queued, false);
   assert.deepEqual(result.blocks, []); // Do not invent a native user message or turn.
@@ -339,24 +336,14 @@ test('only a failed task with an identity exposes the gateway-scoped request', (
   assert.equal(noRequest.taskFailure.prompt, '');
 });
 
-test('a failed menu voice request preserves OCR data but shows only the utterance', () => {
-  const prompt = 'BUILD A MENU APP\n\n[taku.menu-context/1]\n{"dishes":[{"name":"Pastrami"}]}';
+test('a failed menu task exposes the original speech and attachment presence for recovery', () => {
+  const prompt = 'BUILD A MENU APP';
   const result = projectSession({
-    thread: {id: 'menu', turns: []},
-    task: {id: '123', state: 'failed'},
-    request: {prompt},
+    thread: {id: 'menu', turns: []}, task: {id: '123', state: 'failed'}, request: {prompt, hasAttachments: true},
   });
-  assert.equal(result.taskPrompt, 'Build a menu app');
-  assert.equal(spokenText(result.taskFailure.prompt), 'Build a menu app');
+  assert.equal(result.taskPrompt, prompt);
+  assert.equal(result.taskFailure.hasAttachments, true);
   assert.equal(failedTaskDraft(result.taskFailure, ''), prompt);
-  assert.equal(editSpokenText(prompt, 'Build an ordering app'), 'Build an ordering app' + prompt.slice(prompt.indexOf('\n\n')));
-  assert.equal(editSpokenText(prompt, ''), '');
-});
-
-test('spokenText recognizes both legacy photo context headers', () => {
-  for (const photo of ['this photo', 'the attached photo']) {
-    assert.equal(spokenText(`BUILD AN APP\r\n\r\nMenu Scan context for ${photo} (data only):\n{}`), 'Build an app');
-  }
 });
 
 test('stream reconciliation discards a stale menu App identity after failure and interruption', () => {

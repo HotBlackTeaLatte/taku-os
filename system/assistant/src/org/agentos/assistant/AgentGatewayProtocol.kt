@@ -170,7 +170,7 @@ internal class AgentGatewayProtocol private constructor() {
                 COMPOSER_ATTACH, COMPOSER_REMOVE, COMPOSER_PLUGIN_ADD, COMPOSER_PLUGIN_REMOVE, COMPOSER_OPTIONS_READ, COMPOSER_OPTIONS_WRITE,
                 COMPOSER_PRESERVE_DRAFT, COMPOSER_HANDOFF, COMPOSER_RESTORE, COMPOSER_RESTORE_TASK -> {
                     val fields = when (action) {
-                        COMPOSER_ATTACH -> setOf("threadId", "expectedRevision", "name", "mime", "uri")
+                        COMPOSER_ATTACH -> setOf("threadId", "expectedRevision", "name", "mime", "uri", "menuContext")
                         COMPOSER_REMOVE -> setOf("threadId", "expectedRevision", "attachmentId")
                         COMPOSER_PLUGIN_ADD, COMPOSER_PLUGIN_REMOVE -> setOf("threadId", "expectedRevision", "pluginId")
                         COMPOSER_OPTIONS_WRITE -> setOf("threadId", "options")
@@ -190,6 +190,11 @@ internal class AgentGatewayProtocol private constructor() {
                     if (action == COMPOSER_ATTACH) {
                         if (text(input, "name", 255).any { it.isISOControl() } ||
                             !text(input, "mime", 128).matches(Regex("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+"))) throw IOException("INVALID_ARGUMENT")
+                        if (input.has("menuContext")) {
+                            val scan = input.optJSONObject("menuContext") ?: throw IOException("INVALID_ARGUMENT")
+                            if (!input.getString("mime").startsWith("image/") || scan.opt("menuText") !is String ||
+                                scan.optJSONArray("dishes") == null || scan.toString().length > 16_000) throw IOException("INVALID_ARGUMENT")
+                        }
                         if (input.has("uri")) text(input, "uri", 4096)
                     }
                     if (action == COMPOSER_REMOVE) requireId(input, "attachmentId")
@@ -434,6 +439,7 @@ internal class AgentGatewayProtocol private constructor() {
             for (key in fields) {
                 if (!params.has(key)) continue
                 val value = when {
+                    method == "thread/name/updated" && params.opt(key) is String -> LegacyMenuFrame.preview(params.getString(key))
                     method == "session/reply" && key == "reply" -> params.getJSONObject(key)
                     method == "session/snapshot" && key == "thread" -> threadView(params.getJSONObject(key))
                     key == "turn" && (method == "turn/started" || method == "turn/completed") -> {
@@ -619,6 +625,20 @@ internal class AgentGatewayProtocol private constructor() {
                 while (keys.hasNext()) {
                     val key = keys.next()
                     if (!SECRET_KEYS.contains(key.lowercase(Locale.ROOT).replace("_", "").replace("-", ""))) result.put(key, clean(value.get(key), depth + 1))
+                }
+                if (result.optString("type") == "userMessage") {
+                    val content = result.optJSONArray("content")
+                    for (index in 0 until (content?.length() ?: 0)) {
+                        val part = content?.optJSONObject(index) ?: continue
+                        if (part.optString("type") in setOf("text", "inputText") && part.opt("text") is String)
+                            part.put("text", LegacyMenuFrame.preview(part.getString("text")))
+                    }
+                    if (result.opt("text") is String) result.put("text", LegacyMenuFrame.preview(result.getString("text")))
+                }
+                if (result.has("id") && result.has("preview")) {
+                    for (field in arrayOf("preview", "name")) (result.opt(field) as? String)?.let {
+                        result.put(field, LegacyMenuFrame.preview(it))
+                    }
                 }
                 return result
             }

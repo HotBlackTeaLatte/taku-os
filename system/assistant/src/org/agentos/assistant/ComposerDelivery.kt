@@ -85,7 +85,7 @@ internal object ComposerDelivery {
             val services = runtime.services
             val receipt = when (request.getString("action")) {
                 "continue" -> runtime.panels.continueComposer(request)
-                "steer" -> steer(services, request)
+                "steer" -> steer(context, services, request)
                 else -> services.submit(request)
             }
             finish(context, prefs, request, receipt)
@@ -116,21 +116,27 @@ internal object ComposerDelivery {
         try { ComposerAttachments.sweep(context) } catch (_: Exception) { }
     }
 
-    private fun steer(services: PanelNativeServices, request: JSONObject): JSONObject {
+    private fun steer(context: Context, services: PanelNativeServices, request: JSONObject): JSONObject {
         val thread = request.getString("threadId")
         val turn = request.getString("expectedTurnId")
         val text = request.getString("text")
-        val input = ComposerInput.text(text)
-        val options = request.getJSONObject("options")
-        ComposerInput.appendPlugins(input, options.optJSONArray("plugins"))
-        ComposerInput.appendAttachments(input, options.getJSONArray("attachments"))
+        fun turnParams(): JSONObject {
+            val options = request.getJSONObject("options")
+            val input = ComposerInput.text(text)
+            ComposerInput.appendPlugins(input, options.optJSONArray("plugins"))
+            return ComposerInput.turnParams(context.filesDir, thread, text, input, options.getJSONArray("attachments"))
+                .put("expectedTurnId", turn)
+        }
+        lateinit var params: JSONObject
         return services.submissions.steer(request.getString("requestId"), thread, turn, text, {
             if (turn != NativeClient.state(thread).optString("activeTurnId")) throw IOException("TURN_CHANGED")
-            services.appendScreenshot(request, input)
+            params = turnParams()
+            services.appendScreenshot(request, params.getJSONArray("input"))
         }, {
-            NativeClient.rpcSync("turn/steer", JSONObject().put("threadId", thread).put("expectedTurnId", turn).put("input", input))
+            NativeClient.rpcSync("turn/steer", params)
         }, object : AgentGatewaySubmissions.Fallback {
             override fun check() {
+                turnParams()
                 services.checkScreenshot(request)
                 repeat(20) { attempt ->
                     try { services.checkSubmit(thread); return }

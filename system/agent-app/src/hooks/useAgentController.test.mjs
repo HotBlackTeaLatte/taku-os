@@ -410,6 +410,22 @@ test('an unresolved legacy draft stays out of the composer until its receipt con
   assert.deepEqual(runtime.calls, []);
 });
 
+for (const matches of [true, false]) {
+  test(`unconfirmed delivery uses gateway text only for the same request (matches=${matches})`, async t => {
+    reset(t);
+    const pending = {threadId: 'thread-a', action: 'sendMessage', requestId: 'old-id', draftRevision: 'r1',
+      text: 'Ask\n\n[taku.menu-context/1]\nlegacy OCR', attachmentIds: ['photo'], baselineTurnIds: ['prior-turn']};
+    runtime.storage.set(pendingKey('thread-a'), JSON.stringify(pending));
+    runtime.drafts.set('thread-a', {threadId: 'thread-a', revision: 'r1', text: '', attachments: [],
+      pendingReceipts: [{...pending, revision: 'r1', text: 'Ask', requestId: matches ? 'old-id' : 'other-id'}]});
+    runtime.receipts.set('old-id', {threadId: 'thread-a', requestId: 'old-id', state: 'deliveryUnknown'});
+    const host = mount(); await flush(host);
+    const expected = matches ? 'Ask' : pending.text;
+    assert.deepEqual(host.result.pendingSubmission, {...pending, text: expected});
+    assert.equal(host.result.optimisticSubmissions.find(item => item.requestId === 'old-id').text, expected);
+  });
+}
+
 test('an accepted legacy receipt preserves a different follow-up draft', async t => {
   reset(t);
   const pending = {threadId: 'thread-a', requestId: 'legacy-send', text: 'Already delivered', action: 'sendMessage'};
@@ -576,17 +592,55 @@ test('a draft already waiting in the new conversation is kept', async t => {
   assert.equal(runtime.drafts.get('').text, 'Already here');
 });
 
+for (const [kind, content] of Object.entries({
+  text: {text: 'Already here'},
+  photo: {attachments: [{id: 'other-photo', name: 'Other.jpg', mime: 'image/jpeg', size: 12}]},
+  plugin: {plugins: [{id: 'weather', name: 'Weather'}]},
+})) {
+  test(`Continue afresh leaves a failed attachment task for an existing ${kind} draft`, async t => {
+    plainChat(t);
+    runtime.storage.set(primaryKey, 'thread-a');
+    const draft = {threadId: '', revision: 'saved', text: '', attachments: [], plugins: [], ...content};
+    runtime.drafts.set('', draft);
+    const gateway = runtime.callAgent;
+    let restores = 0;
+    runtime.callAgent = async (action, params = {}) => {
+      if (action === 'composer/restoreTask') { restores++; throw new Error('DRAFT_NOT_EMPTY'); }
+      const result = await gateway(action, params);
+      if (action === 'readSession') return {...result, request: {prompt: 'Try again', hasAttachments: true}, task: {id: '123', state: 'failed'}};
+      return result;
+    };
+    const host = mount(); await flush(host);
+    host.result.onStartMainAfresh('Try again', '123'); await flush(host);
+    assert.equal(restores, 0);
+    assert.deepEqual([host.result.primaryThreadId, host.result.draftSessionId, host.result.error], ['', '', '']);
+    assert.equal(host.result.draft, draft.text);
+    assert.deepEqual(runtime.drafts.get(''), draft);
+    assert.equal(runtime.storage.get(primaryKey), 'none');
+  });
+}
+
+test('a text-only failed request keeps a plugin-only draft in the new conversation', async t => {
+  plainChat(t);
+  runtime.storage.set(primaryKey, 'thread-a');
+  const plugin = {id: 'weather', name: 'Weather'};
+  runtime.drafts.set('', {threadId: '', revision: 'plugin-only', text: '', attachments: [], plugins: [plugin]});
+  const host = mount(); await flush(host);
+  host.result.onStartMainAfresh('Carry this text'); await flush(host);
+  assert.deepEqual([host.result.draftSessionId, host.result.draft], ['', '']);
+  assert.deepEqual(runtime.drafts.get('').plugins, [plugin]);
+});
+
 test('Continue afresh keeps a failed menu photo and its hidden OCR through editing and sending', async t => {
   plainChat(t);
   runtime.storage.set(primaryKey, 'thread-a');
-  const suffix = '\n\n[taku.menu-context/1]\n{"dishes":[{"name":"Pastrami"}]}';
-  const prompt = 'BUILD A MENU APP' + suffix;
+  const prompt = 'BUILD A MENU APP';
   const photo = {id: 'menu-photo', name: 'menu.jpg', mime: 'image/jpeg', size: 42};
   const gateway = runtime.callAgent;
   runtime.receipt = async ({threadId, requestId}) => ({threadId, requestId, state: 'queued'});
   runtime.callAgent = async (action, params = {}) => {
     if (action === 'readSession' && params.threadId === 'thread-a') {
-      return {...await gateway(action, params), request: {prompt}, task: {id: '123', state: 'failed'}};
+      return {...await gateway(action, params), request: {prompt, hasAttachments: true}, task: {id: '123', state: 'failed'}};
     }
     if (action === 'composer/restoreTask') {
       assert.deepEqual(params, {threadId: 'thread-a', expectedRevision: '', taskId: '123', afresh: true});
@@ -599,13 +653,13 @@ test('Continue afresh keeps a failed menu photo and its hidden OCR through editi
   const host = mount(); await flush(host);
   host.result.onStartMainAfresh(host.result.session.taskFailure.prompt, '123'); await flush(host);
   assert.equal(host.result.draftSessionId, '');
-  assert.equal(host.result.draft, 'Build a menu app');
+  assert.equal(host.result.draft, prompt);
   assert.deepEqual(host.result.attachments, [photo]);
   host.result.onDraftChange('Build an ordering app'); await flush(host);
   assert.equal(host.result.draft, 'Build an ordering app');
   host.result.onSend(); await flush(host);
   assert.equal(runtime.calls.at(-1).threadId, 'thread-new');
-  assert.equal(runtime.calls.at(-1).text, 'Build an ordering app' + suffix);
+  assert.equal(runtime.calls.at(-1).text, 'Build an ordering app');
   assert.deepEqual(runtime.calls.at(-1).attachmentIds, [photo.id]);
 });
 

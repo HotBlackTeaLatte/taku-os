@@ -51,6 +51,7 @@ internal object TaskDetails {
     private fun readState(directory: File, taskId: String): JSONObject {
         val state = readRecord(File(directory, "state.json"), taskId)
         if ((state.opt("state") as? String).isNullOrBlank()) throw IOException("TASK_UNAVAILABLE")
+        if (state.has("prompt")) state.put("prompt", LegacyMenuFrame.userText(state.optString("prompt")))
         return state
     }
 

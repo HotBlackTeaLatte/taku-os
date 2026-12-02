@@ -115,6 +115,7 @@ internal object ComposerAttachments {
             if (size == 0L) throw IOException("ATTACHMENT_UNAVAILABLE")
             val item = JSONObject().put("path", file.path).put("name", input.getString("name"))
                 .put("mime", input.getString("mime")).put("size", size)
+            input.optJSONObject("menuContext")?.let { item.put("menuContext", it) }
             val prefs = context.getSharedPreferences("agent-settings", Context.MODE_PRIVATE)
             val updated = ComposerState.addAttachment(prefs, input.getString("threadId"), input.getString("expectedRevision"), item)
             saved = true

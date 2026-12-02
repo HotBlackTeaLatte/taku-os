@@ -446,13 +446,17 @@ class AgentGatewayProvider : ContentProvider() {
             val state = File(task, "state.json")
             val request = File(task, "request.json")
             val runtime = File(task, "runtime-info.json")
-            if (!request.isFile || threadId != readObject(request).optString("conversationId")) return result
-            if (state.isFile) result.put("task", AgentGatewayProtocol.clean(readObject(state)
-                .put("published", File(task, "ready").isFile).put("cancelRequested", File(task, "cancel").isFile).put("turnStarted", false), 0))
-            if (request.isFile) {
-                val raw = readObject(request)
-                if (threadId == raw.optString("conversationId")) result.put("request", JSONObject().put("prompt", raw.optString("prompt")))
+            if (!request.isFile) return result
+            val raw = readObject(request)
+            if (threadId != raw.optString("conversationId")) return result
+            if (state.isFile) {
+                val status = readObject(state)
+                if (status.has("prompt")) status.put("prompt", LegacyMenuFrame.userText(status.optString("prompt")))
+                result.put("task", AgentGatewayProtocol.clean(status.put("published", File(task, "ready").isFile)
+                    .put("cancelRequested", File(task, "cancel").isFile).put("turnStarted", false), 0))
             }
+            result.put("request", JSONObject().put("prompt", LegacyMenuFrame.userText(raw.optString("prompt")))
+                .put("hasAttachments", (raw.optJSONArray("attachments")?.length() ?: 0) > 0))
             if (runtime.isFile) {
                 val raw = readObject(runtime)
                 val visible = JSONObject()

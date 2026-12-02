@@ -17,7 +17,10 @@ internal data class MenuTextLine(val text: String, val bounds: RectF)
 
 internal data class MenuScan(val rows: List<MenuLine>, val contextText: String, val textLines: List<MenuTextLine>) {
   fun toJson(): JSONObject = JSONObject().put("menuText", contextText.take(3_500)).put("dishes", JSONArray().apply {
-    rows.take(40).forEach { put(JSONObject().put("name", it.title.take(96)).put("printedPrice", it.price)) }
+    rows.take(40).forEach { row ->
+      put(JSONObject().put("name", row.title.take(96)).put("printedPrice", row.price)
+        .put("bounds", JSONArray(listOf(row.bounds.left, row.bounds.top, row.bounds.right, row.bounds.bottom))))
+    }
   })
 }
 

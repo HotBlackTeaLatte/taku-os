@@ -10,6 +10,9 @@ rm -rf "$task_out/classes"
 mkdir -p "$task_out/classes"
 compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/src/org/agentos/assistant/AgentGatewayProtocol.kt \
+ system/assistant/src/org/agentos/assistant/LegacyMenuFrame.kt \
+ system/assistant/src/org/agentos/assistant/ComposerDelivery.kt \
+ system/assistant/src/org/agentos/assistant/PanelNativeServices.kt \
  system/assistant/src/org/agentos/assistant/ComposerState.kt \
  system/assistant/src/org/agentos/assistant/InvocationGrant.kt \
  system/assistant/src/org/agentos/assistant/ComposerPreferences.kt \
@@ -50,3 +53,14 @@ mkdir -p "$connection_classes"
  system/assistant/tests/composer-connection-host/android/os/*.java \
  system/assistant/tests/composer-connection-host/org/agentos/assistant/*.java
 "$JDK/bin/java" -cp "$connection_classes:$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerConnectionTest
+
+# Menu delivery needs a files directory in addition to the shared broker transport.
+delivery_classes="$task_out/delivery-classes"
+rm -rf "$delivery_classes"
+mkdir -p "$delivery_classes"
+"$JDK/bin/javac" --release 17 -cp "$connection_classes:$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" -d "$delivery_classes" \
+ system/assistant/tests/matter-runtime/android/content/Context.java \
+ system/assistant/tests/matter-runtime/android/app/KeyguardManager.java \
+ system/assistant/tests/matter-runtime/android/os/UserManager.java \
+ system/assistant/tests/composer-delivery/org/agentos/assistant/ComposerDeliveryTest.java
+"$JDK/bin/java" -cp "$delivery_classes:$connection_classes:$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerDeliveryTest
