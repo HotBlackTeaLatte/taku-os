@@ -1,6 +1,6 @@
 {
   "schema": "taku.product-branding/2",
   "productName": "TakuOS",
-  "productVersion": "1.4.3",
-  "updaterVersionCode": 11
+  "productVersion": "1.4.4",
+  "updaterVersionCode": 12
 }
