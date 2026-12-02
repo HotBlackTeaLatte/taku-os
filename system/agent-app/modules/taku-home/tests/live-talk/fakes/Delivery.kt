@@ -22,9 +22,14 @@ internal class LiveTalkDelivery {
   var onPendingRequest: (String, String?) -> JSONObject? = { _, _ -> null }
   suspend fun reconcileArchived(thread: String, session: String): LiveRequest? = null
   suspend fun reconcile(request: LiveRequest) = LiveReceipt("notSent")
-  suspend fun task(method: String, request: LiveRequest, taskId: String, allowed: () -> Boolean = { true }): JSONObject = onTask(method, request, taskId)
-  suspend fun createThread() = "thread"
+  suspend fun task(method: String, request: LiveRequest, taskId: String, allowed: () -> Boolean = { true }): JSONObject {
+    if (!allowed()) throw GatewayException("INPUT_REVOKED", "request revoked before dispatch")
+    return onTask(method, request, taskId)
+  }
+  private var threadCount = 0
+  suspend fun createThread() = "thread-${++threadCount}"
   suspend fun submit(request: LiveRequest, allowed: () -> Boolean, screenshot: ParcelFileDescriptor?): LiveReceipt {
+    if (!allowed()) return LiveReceipt("notSent", code = "INPUT_REVOKED")
     submitted.add(request)
     return onSubmit(request)
   }
@@ -35,6 +40,7 @@ internal class LiveTalkDelivery {
   }
   suspend fun pendingRequest(thread: String, turn: String?): JSONObject? = onPendingRequest(thread, turn)
   suspend fun answer(thread: String, key: String, response: JSONObject, allowed: () -> Boolean) {
+    if (!allowed()) throw GatewayException("INPUT_REVOKED", "request revoked before dispatch")
     answered.add(key to response)
   }
 }

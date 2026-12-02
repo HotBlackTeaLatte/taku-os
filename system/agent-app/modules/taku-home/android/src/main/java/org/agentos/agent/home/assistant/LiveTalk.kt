@@ -814,9 +814,12 @@ internal class LiveTalk(
   }
 
   private suspend fun submit(s: Session, command: Command, inputs: List<LiveInput>) {
-    // An independent request while the session's task still runs gets its own conversation, so
-    // the running turn neither blocks it (THREAD_BUSY) nor is replaced by it.
-    val parallel = command.action == "submit" && s.task?.terminal == false
+    // An independent request while any tracked task (the latest or one in the background) still runs
+    // in the session's conversation gets its own conversation, so that running turn neither blocks it
+    // (THREAD_BUSY) nor is replaced by it. Only the latest task's state is not enough: it may have
+    // finished in its own conversation while an older one still runs in the session's.
+    val parallel = command.action == "submit" && s.view.threadId != null &&
+      (listOfNotNull(s.task) + s.background).any { !it.terminal && it.request.threadId == s.view.threadId }
     val id = if (parallel) delivery.createThread() else s.view.threadId ?: delivery.createThread()
     if (!current(s, command)) return
     if (!parallel && s.view.threadId == null) update(s) { it.copy(threadId = id) }
