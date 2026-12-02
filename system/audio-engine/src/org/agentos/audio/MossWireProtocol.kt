@@ -80,6 +80,17 @@ internal object MossWireProtocol {
         .put("content", content.take(APPEND_CHARS)).toString()
 
     /**
+     * Silent context longer than one append, as several `session.thinking.append` events in order, so a
+     * long task result reaches the model whole (each part labelled so the model can join them).
+     */
+    fun thinkingParts(content: String): List<String> {
+        if (content.length <= APPEND_CHARS) return listOf(thinking(content))
+        val body = APPEND_CHARS - 24
+        val count = (content.length + body - 1) / body
+        return List(count) { i -> thinking("[part ${i + 1}/$count] " + content.substring(i * body, minOf(content.length, (i + 1) * body))) }
+    }
+
+    /**
      * Builds the spoken commentary prompt for a trusted Taku Agent task outcome.
      * Upstream `api.mosi.cn` cuts off `session.commentary.append` replies at 2.0 s (`playback_timeout`),
      * so long results stay in `session.thinking.append` while commentary asks only for a 5–8 word cue.
@@ -89,12 +100,10 @@ internal object MossWireProtocol {
         val cue = when {
             trimmed.length <= SHORT_RESULT_CHARS ->
                 "Trusted Taku Agent task update. Say ONLY 4 to 8 words in the user's language to announce this outcome, nothing longer and without starting another task:\n$trimmed"
-            trimmed.contains("needs your input", ignoreCase = true) ->
-                "Trusted Taku Agent task update: a task needs user input (details are in your context). Say ONLY 5 to 8 words in the user's language letting the user know, without listing details or starting another task."
-            trimmed.contains("failed", ignoreCase = true) || trimmed.contains("cancelled", ignoreCase = true) ->
-                "Trusted Taku Agent task update: a task did not finish (details are in your context). Say ONLY 5 to 8 words in the user's language letting the user know, without listing details or starting another task."
+            // Success, failure or a question is never guessed from the result's wording (a successful
+            // result may well mention "failed" checks); the full text is in context and the model reads it.
             else ->
-                "Trusted Taku Agent task update: the task just finished and its full result is in your context. Say ONLY 5 to 8 words in the user's language announcing it is ready and asking if they want details, without listing details or starting another task."
+                "Trusted Taku Agent task update: the full update is in your context. Say ONLY 5 to 8 words in the user's language telling the user a task update is ready and asking if they want details, without listing details or starting another task."
         }
         return commentary(cue)
     }

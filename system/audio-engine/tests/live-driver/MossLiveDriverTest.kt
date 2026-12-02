@@ -187,5 +187,17 @@ fun main() {
     commentary.getString("content").contains("Xiaohongshu is now open.")) { "commentary=$commentary" }
   println("PASS taskResult: completion persists full result to thinking, wakes hot_standby, and prompts concise spoken outcome")
 
+  // R9-M2/M3: a task result goes out as complete silent context plus a neutral short cue.
+  for(body in listOf("Found three quiet cafes. None has failed its safety inspection.",
+      "Verified research detail. ".repeat(80) + " FINAL_CONCLUSION_42")) {
+    val resultDriver = readyDriver()
+    resultDriver.live(LiveAudioCommand.Result("result-${body.length}", "a", body)); resultDriver.drain()
+    val thinking = resultDriver.sent().filter { it.optString("action") == "session.thinking.append" }.map { it.getString("content") }
+    val cue = resultDriver.sent().last { it.optString("action") == "session.commentary.append" }.getString("content")
+    check(thinking.all { it.length <= MossWireProtocol.APPEND_CHARS })
+    check(thinking.joinToString("").contains(body.takeLast(40))) { "thinking lost the end of a ${body.length}-char result" }
+    check(!cue.contains("did not finish") && !cue.contains(body)) { "cue guessed failure or carried the long body: $cue" }
+  }
+  println("PASS R9-M2/M3: task results keep their full text in context and get a neutral cue, regardless of wording")
   println("PASS MossLiveDriverTest: standby receipts, video restore on reconnect, pong pairing, empty-id audio, task completion commentary")
 }

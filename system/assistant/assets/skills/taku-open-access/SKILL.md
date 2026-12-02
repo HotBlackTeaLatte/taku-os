@@ -981,7 +981,7 @@ background steps stay silent context. A finished result the user has not heard y
 arrived while they were speaking) stays tracked when they delegate something new, and a refused or
 failed `steer`, `correct`, `cancel` or `confirm` leaves its task reported. By voice, the model can `submit` a task, `steer` a running
 task (sent to its exact running turn; a task still queued without a turn takes the read-only
-correction path instead), `cancel` only on an explicit cancellation, ask for `status` (refreshes active tasks via read-only `live/task-read` and returns observed states, live progress, and full task outcomes directly to the model), and `confirm` only two kinds of
+correction path instead), `cancel` only on an explicit cancellation, ask for `status` (refreshes active tasks via read-only `live/task-read` and returns observed states, live progress and task outcomes directly to the model: a single task's whole stored result, up to 2,400 characters, or 600 characters each when several tasks are summarized; a result counts as reported only once the reply reaches the model), and `confirm` only two kinds of
 answer: picking one of a `phone/askUser` question's options, and an explicit spoken cancellation
 of a `phone/confirmAction`. Confirming a high-risk action, `phone/action/requestApproval`,
 free-text questions and secret answers are always answered on screen. Read the

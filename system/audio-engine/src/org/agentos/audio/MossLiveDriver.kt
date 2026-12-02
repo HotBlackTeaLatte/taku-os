@@ -726,7 +726,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 val audio = io
                 val readyToAnnounce = audio != null && !audio.speaking && output == null && audio.outputs.isEmpty()
                 val sent = readyToAnnounce &&
-                    send(MossWireProtocol.thinking("Trusted Taku Agent task result (authoritative data for follow-up questions):\n${command.text}")) &&
+                    MossWireProtocol.thinkingParts("Trusted Taku Agent task result (authoritative data for follow-up questions):\n${command.text}")
+                        .all { send(it) } &&
                     send(MossWireProtocol.taskResultCommentary(command.text))
                 if(sent) input = null
                 Log.i("AudioLive", "provider=moss-live taskResult sent=$sent speaking=${audio?.speaking == true} hasOutput=${output != null} outputs=${audio?.outputs?.size ?: -1}")

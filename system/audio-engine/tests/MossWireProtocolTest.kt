@@ -65,8 +65,21 @@ fun main() {
     val longBody = "详细报告内容".repeat(20)
     val longNotice = json(MossWireProtocol.taskResultCommentary(longBody)).getString("content")
     check(!longNotice.contains(longBody) && longNotice.contains("5 to 8 words"), "long task result kept out of 2s commentary prompt")
-    check(json(MossWireProtocol.taskResultCommentary("The Agent needs your input: " + "x".repeat(50))).getString("content").contains("needs user input"), "needs_user cue")
-    check(json(MossWireProtocol.taskResultCommentary("The Agent task failed. See the original chat for details.")).getString("content").contains("did not finish"), "failed cue")
+    // CON-373 R9-M2: success or failure is never guessed from the result's wording.
+    for(body in listOf("所有检查都完成了，没有失败的检查，也没有取消的会议。" + "x".repeat(40),
+        "The Agent task failed. See the original chat for details.", "The Agent needs your input: " + "x".repeat(50))) {
+        val cue = json(MossWireProtocol.taskResultCommentary(body)).getString("content")
+        check(!cue.contains("did not finish") && !cue.contains(body) && cue.contains("update is ready"), "neutral long-result cue: $body")
+    }
+    // CON-373 R9-M3: a long result reaches the model whole, in labelled parts within the append limit.
+    val tail = "FINAL_CONCLUSION_42"
+    for(length in listOf(1_999, 2_000, 2_100, 2_400 + 80, 12_000)) {
+        val text = "r".repeat(length - tail.length) + tail
+        val parts = MossWireProtocol.thinkingParts(text).map { json(it) }
+        check(parts.all { it.getString("action") == "session.thinking.append" && it.getString("content").length <= MossWireProtocol.APPEND_CHARS }, "parts bounded at $length")
+        val joined = parts.joinToString("") { it.getString("content").replace(Regex("^\\[part \\d+/\\d+] "), "") }
+        check(joined == text, "thinking parts keep the whole $length-char result including its tail")
+    }
 
     // tagged-v1 binary frames.
     val pcm = byteArrayOf(1, 2, 3, 4, 5, 6)

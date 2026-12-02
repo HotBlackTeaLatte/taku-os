@@ -141,6 +141,8 @@ internal class LiveTalk(
     val outcomeKey: String get() = if (state == "needs_user") "needs_user:${pendingKey ?: progress.orEmpty()}" else state
     /** A result the user has not been told about yet. */
     val unreported: Boolean get() = result != null && announcedKey != outcomeKey
+    /** Outcome delivered in a `status` tool reply the engine has not confirmed yet; not announced meanwhile. */
+    var statusOfferKey: String? = null
   }
   /** [private] false is the lock-screen notice that a task finished, without its content. */
   private data class Announcement(val offerId: String, val ipcId: String, val task: Task, val outcome: String, val private: Boolean = true)
@@ -167,6 +169,8 @@ internal class LiveTalk(
     val textReplies = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
     /** Model standby requests by IPC id, so a refused request still answers its tool call. */
     val standbyCalls = HashMap<String, String>()
+    /** `status` tool replies by IPC id, with the outcomes they deliver; deduplicated only once the engine accepts the reply. */
+    val statusReplies = HashMap<String, List<Pair<Task, String>>>()
     var reconnectJob: Job? = null
     var lastNotedVideo: String? = null
     var permit = Permit()
@@ -339,6 +343,7 @@ internal class LiveTalk(
     s.textReplies.values.forEach { it.complete("SESSION_CHANGED") }
     s.textReplies.clear()
     s.standbyCalls.clear()
+    clearStatusReplies(s)
     s.connectedAt = 0L
     revokeInput(s)
     s.connected = false
@@ -456,6 +461,15 @@ internal class LiveTalk(
         s.announcement?.ipcId -> if (!ok) { s.announcement = null; ensureWork(s) }
         in s.snapshots.keys -> if (!ok) s.snapshots.remove(id)?.complete(null)
         in s.textReplies.keys -> s.textReplies.remove(id)?.complete(if (ok) null else code)
+        in s.statusReplies.keys -> s.statusReplies.remove(id)?.let { delivered ->
+          // Only an accepted reply reached the model: then its outcomes count as reported. A refused one
+          // (the provider call ended, e.g. after a reconnect) leaves them to be announced as usual.
+          for ((task, key) in delivered) {
+            if (task.statusOfferKey == key) task.statusOfferKey = null
+            if (ok && task.outcomeKey == key) task.announcedKey = key
+          }
+          if (!ok) { maybeAnnounce(s); ensureWork(s) }
+        }
         in s.standbyCalls.keys -> s.standbyCalls.remove(id)?.let { call ->
           // The engine answers an accepted request's tool call itself; a refused one is answered here.
           if (!ok) toolReply(s, call, "failed", "Could not change standby ($code).", code)
@@ -1165,22 +1179,24 @@ internal class LiveTalk(
     val tasks = if (requested != null) listOf(requested) else (s.background + listOfNotNull(s.task))
     val refreshable = tasks.filter { !it.terminal && it.receipt?.accepted == true && it.receipt?.taskId != null }
     if (refreshable.isEmpty()) {
-      val summary = statusSummary(s, requested)
-      for (task in tasks) if (task.terminal && !task.result.isNullOrBlank()) task.announcedKey = task.outcomeKey
-      toolReply(s, callId, "status", summary)
+      statusReply(s, callId, tasks, statusSummary(s, requested))
       return
     }
+    // The reply answers this provider call on this connection only; a mute, reconnect or close in the
+    // meantime ends the call, so nothing is sent or marked reported for it.
+    val permit = s.permit
+    val generation = s.view.generation
     scope.launch {
       kotlinx.coroutines.withTimeoutOrNull(STATUS_REFRESH_TIMEOUT_MS) {
         for (task in refreshable) {
-          if (session !== s || !s.view.open || !s.connected || locked()) break
+          if (session !== s || !s.view.open || !s.connected || !permit.valid || locked()) break
           val id = task.receipt?.taskId ?: continue
           val status = runCatching { delivery.task("live/task-read", task.request, id) }.getOrNull() ?: continue
           if (session !== s || !s.view.open || locked()) break
           applyTaskRead(task, status, background = task !== s.task)
         }
       }
-      if (session !== s || !s.view.open || !s.connected) return@launch
+      if (session !== s || !s.view.open || !s.connected || !permit.valid || s.view.generation != generation) return@launch
       if (locked()) {
         if (!s.view.lockScreenMode) update(s) { it.copy(lockScreenMode = true) }
         toolReply(s, callId, "status", lockedStatus(s))
@@ -1188,11 +1204,25 @@ internal class LiveTalk(
       }
       s.task?.let { showTask(s, it, it.state) }
       publishTasks(s)
-      val summary = statusSummary(s, requested)
-      // Any terminal result delivered directly in this tool reply does not need a duplicate commentary announcement.
-      for (task in tasks) if (task.terminal && !task.result.isNullOrBlank()) task.announcedKey = task.outcomeKey
-      toolReply(s, callId, "status", summary)
+      statusReply(s, callId, tasks, statusSummary(s, requested))
     }
+  }
+
+  /**
+   * Sends a `status` reply. Finished results it carries are held from announcements until the engine
+   * accepts the reply, and count as reported only then; a refused reply leaves them unreported.
+   */
+  private fun statusReply(s: Session, callId: String, tasks: List<Task>, summary: String) {
+    val delivered = tasks.filter { it.terminal && !it.result.isNullOrBlank() && it.unreported }.map { it to it.outcomeKey }
+    val id = toolReply(s, callId, "status", summary) ?: return
+    if (delivered.isEmpty()) return
+    for ((task, key) in delivered) task.statusOfferKey = key
+    s.statusReplies[id] = delivered
+  }
+
+  private fun clearStatusReplies(s: Session) {
+    for ((task, key) in s.statusReplies.values.flatten()) if (task.statusOfferKey == key) task.statusOfferKey = null
+    s.statusReplies.clear()
   }
 
   private fun applyTaskRead(task: Task, status: JSONObject, background: Boolean) {
@@ -1223,7 +1253,9 @@ internal class LiveTalk(
   private fun statusSummary(s: Session, requested: Task? = null): String {
     val tasks = if (requested != null) listOf(requested) else (s.background + listOfNotNull(s.task))
     if (tasks.isEmpty()) return "No task has been delegated in this Live Talk session."
-    val perTaskLimit = if (tasks.size == 1) 1_500 else 600
+    // A single task's status carries its whole stored result (at most 2,400 characters); a summary of
+    // several tasks stays short, and the model asks for one taskId to get that task's full result.
+    val perTaskLimit = if (tasks.size == 1) 2_400 else 600
     return tasks.joinToString("; ", "Tasks: ") { task ->
       val id = task.receipt?.taskId ?: "unconfirmed"
       val state = task.state.replace('_', ' ')
@@ -1318,7 +1350,7 @@ internal class LiveTalk(
     // standby. An unlocked Live Talk conversation (including vibrate mode and hot standby) always
     // speaks completion reports for tasks the user delegated.
     if (s.view.standby == "cold_standby" && locked && quietMode()) return
-    fun due(task: Task) = task.unreported && (!locked || task.lockedNoticeKey != task.outcomeKey)
+    fun due(task: Task) = task.unreported && task.statusOfferKey != task.outcomeKey && (!locked || task.lockedNoticeKey != task.outcomeKey)
     // A background task is announced when it finishes or asks the user something; its ordinary steps stay silent context.
     val task = s.task?.takeIf { due(it) }
       ?: s.background.firstOrNull { (it.terminal || it.state == "needs_user") && due(it) } ?: return
@@ -1350,11 +1382,11 @@ internal class LiveTalk(
     if (id != null && callId != null) s.standbyCalls[id] = callId
   }
 
-  private fun toolReply(s: Session, callId: String, state: String, message: String, code: String? = null) {
-    val engine = s.engineId ?: return
-    if (!s.connected || s.view.muted) return
+  private fun toolReply(s: Session, callId: String, state: String, message: String, code: String? = null): String? {
+    val engine = s.engineId ?: return null
+    if (!s.connected || s.view.muted) return null
     val result = JSONObject().put("state", state).put("message", message).apply { code?.let { put("code", it) } }
-    send(s, "audio.live.tool", JSONObject().put("sessionId", engine).put("callId", callId).put("result", result.toString()))
+    return send(s, "audio.live.tool", JSONObject().put("sessionId", engine).put("callId", callId).put("result", result.toString()))
   }
 
   private fun explicitCancel(text: String): Boolean = LiveVoiceAnswer.explicitCancel(text)

@@ -17,7 +17,7 @@ internal class LiveTalkDelivery {
   val steered = mutableListOf<Triple<String, String, String>>()
   val answered = mutableListOf<Pair<String, JSONObject>>()
   var onSubmit: (LiveRequest) -> LiveReceipt = { LiveReceipt("notSent") }
-  var onTask: (String, LiveRequest, String) -> JSONObject = { _, _, _ -> JSONObject() }
+  var onTask: suspend (String, LiveRequest, String) -> JSONObject = { _, _, _ -> JSONObject() }
   var onSteer: suspend (String, String, String) -> JSONObject = { _, _, _ -> JSONObject().put("state", "accepted") }
   var onPendingRequest: (String, String?) -> JSONObject? = { _, _ -> null }
   suspend fun reconcileArchived(thread: String, session: String): LiveRequest? = null
