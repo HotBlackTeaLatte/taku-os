@@ -12,8 +12,9 @@ mkdir -p system/audio-engine/out/tests
 "$JDK/bin/java" -cp system/audio-engine/out/tests/runtime.jar org.agentos.audio.DictationPolicyTestKt
 "$JDK/bin/java" -cp system/audio-engine/out/tests/runtime.jar org.agentos.audio.FalDictationRealtimeTestKt
 # Recording limits and eviction policy are host-testable without a microphone.
-"$KOTLINC" system/audio-engine/src/org/agentos/audio/RecordingPolicy.kt system/audio-engine/src/org/agentos/audio/RecordingSession.kt system/audio-engine/tests/RecordingPolicyTest.kt -include-runtime -jvm-target 17 -d system/audio-engine/out/tests/recording-policy.jar
+"$KOTLINC" system/audio-engine/src/org/agentos/audio/RecordingPolicy.kt system/audio-engine/src/org/agentos/audio/RecordingSession.kt system/audio-engine/tests/RecordingPolicyTest.kt system/audio-engine/tests/RecordingRunControllerTest.kt -include-runtime -jvm-target 17 -d system/audio-engine/out/tests/recording-policy.jar
 "$JDK/bin/java" -cp system/audio-engine/out/tests/recording-policy.jar org.agentos.audio.RecordingPolicyTestKt
+"$JDK/bin/java" -cp system/audio-engine/out/tests/recording-policy.jar org.agentos.audio.RecordingRunControllerTestKt
 # MOSS-Live wire format uses org.json; host runs pin the same JSON jar as the assistant host tests.
 python3 - system/audio-engine/out/tests <<'PY'
 import hashlib,pathlib,sys,urllib.request

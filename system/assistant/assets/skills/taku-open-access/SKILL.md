@@ -1455,3 +1455,5 @@ Recording remains off on restart; calls, other active engine sessions, low
 battery and battery saver temporarily pause capture. Never copy transcripts
 into long-term Memory automatically. Do not attempt to work around the
 device's lock or user confirmation; local playback is in Taku Audio.
+
+Recording status includes `lastStopReason` for unexpected stops. Temporary configuration broker unavailability pauses capture without granting new consent; explicit policy disable stops it. VAD segments are sealed after 30 seconds of silence or the configured wall-clock interval, whichever comes first. A stopped service posts a non-content reason notification when notifications are available.

@@ -25,9 +25,9 @@ class RecordingActivity : Activity() {
             if (!RecordingArchive.unlocked(this@RecordingActivity)) { finish(); return }
             status.text = RecordingCapture.status().let {
                 when {
-                    !it.optBoolean("enabled") -> "Recording off"
+                    !it.optBoolean("enabled") -> if (it.isNull("lastStopReason")) "Recording off" else "Recording stopped: " + it.getString("lastStopReason")
                     it.optBoolean("recording") -> "Microphone recording"
-                    else -> "Paused: " + it.optString("reason", "pending")
+                    else -> "Paused: " + (if (it.isNull("reason")) "pending" else it.getString("reason"))
                 }
             }
             main.postDelayed(this, 500)

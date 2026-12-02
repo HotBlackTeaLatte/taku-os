@@ -563,3 +563,5 @@ general control grant. recording/start opens the on-device consent screen,
 rather than starting capture invisibly. History and mutations other than Stop
 and Pause require an interactive, unlocked device. The locked status exposes
 only capture/pause state and non-private configuration, never archive contents.
+
+Recording status includes `lastStopReason` for unexpected stops. Temporary configuration broker unavailability pauses capture without granting new consent; explicit policy disable stops it. VAD segments are sealed after 30 seconds of silence or the configured wall-clock interval, whichever comes first. A stopped service posts a non-content reason notification when notifications are available.

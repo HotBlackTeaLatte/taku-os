@@ -50,6 +50,16 @@ class EntryPointSecurityTest(unittest.TestCase):
         self.assertEqual(service.get(ANDROID + 'foregroundServiceType'), 'microphone')
         self.assertEqual(self.component('activity', '.RecordingActivity').get(ANDROID + 'exported'), 'false')
 
+    def test_recording_foreground_promotion_precedes_cancelled_consent_guard(self):
+        source = (ROOT / 'system/audio-engine/src/org/agentos/audio/RecordingCapture.kt').read_text()
+        start = source.split('override fun onStartCommand', 1)[1].split('private fun action(', 1)[0]
+        # No action is the startForegroundService path, unlike the notification's ordinary service actions.
+        fgs = start.split('if (started) return START_NOT_STICKY', 1)[1]
+        promotion = fgs.index('startForeground(ID, notification()')
+        self.assertLess(promotion, fgs.index('if (!RecordingCapture.isCurrent(token)'))
+        self.assertLess(promotion, fgs.index('stopSelf()'))
+        self.assertLess(fgs.index('if (!RecordingCapture.isCurrent(token)'), fgs.index('RecordingCapture.run('))
+
     def test_capture_bridges_are_not_an_unprotected_promotion_entry(self):
         for name in ('.LiveCameraBridgeActivity', '.LiveProjectionActivity'):
             with self.subTest(name=name):

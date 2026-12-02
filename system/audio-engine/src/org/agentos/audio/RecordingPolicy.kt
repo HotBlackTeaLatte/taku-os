@@ -68,6 +68,11 @@ internal object RecordingPolicy {
         return remove
     }
 
+    /** VAD may remove every subsequent frame; a completed conversation must still become visible. */
+    fun shouldSeal(samples: Long, silentMs: Long, wallMs: Long, settings: RecordingConfig): Boolean =
+        samples > 0 && (segmentComplete(samples, settings) ||
+            settings.vad && (silentMs >= 30_000 || wallMs >= settings.segmentSeconds * 1000L))
+
     fun segmentComplete(samples: Long, settings: RecordingConfig): Boolean =
         samples >= settings.segmentSeconds.toLong() * RATE
 }

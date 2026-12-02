@@ -10,6 +10,11 @@ data class AudioRequest @JvmOverloads constructor(val purpose: String = "DICTATI
     val interruptible: Boolean = false, val muted: Boolean = false, val history: List<LiveHistoryTurn> = emptyList(),
     /** Live Talk only: the video source the user chose earlier in this conversation (`none`, `screen`, `camera`), or null for the default. */
     val video: String? = null)
+/** Only sessions that actually use the microphone exclude opt-in recording. */
+fun AudioRequest.usesMicrophone(): Boolean =
+    purpose in setOf("DICTATION", "LIVE_TALK", "CALL_TRANSLATE", "LEGACY_REALTIME") ||
+        purpose == "SPEAK" && interruptible
+
 data class AudioEvent(val sessionId: String, val sequence: Long, val phase: AudioPhase, val type: String,
     val text: String = "", val segment: Long = 0, val final: Boolean = false,
     val reason: String = "", val completion: String = "unknown", val restored: Boolean = false,

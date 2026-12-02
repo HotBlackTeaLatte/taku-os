@@ -193,6 +193,7 @@ class AudioRuntime(private val clock: ()->Long = {System.nanoTime()/1_000_000},
     }
     @Synchronized fun timeout(owner: String,id: String) {terminate(owned(owner,id),"PROCESSING_TIMEOUT","incomplete")}
     @Synchronized fun close(owner: String,id: String) {terminate(owned(owner,id),"canceled","incomplete")}
+    @Synchronized fun microphoneBusy(): Boolean = active?.let { entries[it]?.request?.usesMicrophone() } == true
     @Synchronized fun resources(owner: String): AudioResourceState {
         val e=active?.let{entries[it]} ?: return AudioResourceState(false,previousRestoreConfirmed=previousRestoreConfirmed)
         return AudioResourceState(true,e.request.purpose,e.request.profileId,e.phase,e.owner==owner,previousRestoreConfirmed)

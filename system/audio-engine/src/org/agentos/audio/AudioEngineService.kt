@@ -198,14 +198,14 @@ class AudioEngineService : Service(), LiveVideoHost {
                         if(!android.media.audiofx.AcousticEchoCanceler.isAvailable())throw AudioFailure("AEC_UNAVAILABLE","This device has no echo cancellation. Use turn-taking mode")
                     }
                     if(purpose=="SPEAK" || media || purpose=="LIVE_TALK")showPlaybackNotification(if(purpose=="LIVE_TALK")"Taku Live Talk" else if(call)"Taku is translating this call in both directions" else if(media)"Taku is translating video audio" else if(request.interruptible)"Taku is reading and listening for interruptions"else "Taku is reading",call || request.interruptible || purpose=="LIVE_TALK")
-                    RecordingCapture.setBusy(this, true)
+                    RecordingCapture.setBusy(this, request.usesMicrophone() || runtime.microphoneBusy())
                     val id=try {runtime.open(owner,request,{ event -> main.post {
-                        if(event.type=="Closed") RecordingCapture.setBusy(this, runtime.resources(owner).busy)
+                        if(event.type=="Closed") RecordingCapture.setBusy(this, runtime.microphoneBusy())
                         send(reply,event.json())
                         if(event.type=="Closed" && speechSession==event.sessionId){speechSession=null;endForeground()}
                         else if(speechSession==event.sessionId)event.live?.let(::liveNotification)
-                    } },params.optString("requestKey"),resolved?.metadata)}catch(e: Exception){RecordingCapture.setBusy(this, runtime.resources(owner).busy);if(speechSession==null)endForeground();throw e}
-                    RecordingCapture.setBusy(this, runtime.resources(owner).busy)
+                    } },params.optString("requestKey"),resolved?.metadata)}catch(e: Exception){RecordingCapture.setBusy(this, runtime.microphoneBusy());if(speechSession==null)endForeground();throw e}
+                    RecordingCapture.setBusy(this, runtime.microphoneBusy())
                     if((purpose=="SPEAK" || media || purpose=="LIVE_TALK") && runtime.status(owner,id).phase!=AudioPhase.Closed)speechSession=id
                     sessionInfo(owner,id).put("generation",id).put("phase",runtime.status(owner,id).phase.name)
                 }
@@ -536,5 +536,5 @@ class AudioEngineService : Service(), LiveVideoHost {
         pendingReads.remove(binder)?.forEach{it.operation.close()}
         clients.remove(binder)?.let { (owner,death) -> runtime.disconnect(owner); binder.unlinkToDeath(death,0) }
     }
-    override fun onDestroy() { endForeground();unregisterReceiver(hostClosed);cli.close();configuration.close(); runtime.revoke("SERVICE_STOPPED"); RecordingCapture.setBusy(this, runtime.resources("").busy); clients.keys.toList().forEach(::disconnect); super.onDestroy() }
+    override fun onDestroy() { endForeground();unregisterReceiver(hostClosed);cli.close();configuration.close(); runtime.revoke("SERVICE_STOPPED"); RecordingCapture.setBusy(this, runtime.microphoneBusy()); clients.keys.toList().forEach(::disconnect); super.onDestroy() }
 }
