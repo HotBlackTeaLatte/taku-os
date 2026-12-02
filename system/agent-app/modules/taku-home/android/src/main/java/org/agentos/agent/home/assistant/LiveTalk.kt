@@ -119,8 +119,6 @@ internal class LiveTalk(
     var state = "submitting"
     var terminal = false
     var replacementRequested = false
-    /** Latest session command version that still owns this task (submit, cancel, steer, confirm). */
-    var activeVersion: Long = request.version
     var result: String? = null
     /** Identity of the pending user request (`live/task-read` `pendingKey`) while the task waits for the user. */
     var pendingKey: String? = null
@@ -698,6 +696,9 @@ internal class LiveTalk(
       action == "submit" && prior != null -> toolReply(s, call, "notSent", "Another voice request is still being sent. Try again after its receipt.")
       action == "submit" && s.task?.terminal == false && s.background.count { !it.terminal } >= MAX_TASKS - 1 ->
         toolReply(s, call, "notSent", "$MAX_TASKS tasks are already running. Wait for one to finish or cancel one.")
+      action == "submit" && (s.background + listOfNotNull(s.task)).count { it.terminal && it.unreported } >= MAX_TASKS ->
+        toolReply(s, call, "notSent", "$MAX_TASKS finished task results have not been reported yet. Let the user hear them " +
+          "(or review them in their chats) before starting another task.", "RESULTS_PENDING")
       action in setOf("correct", "steer", "confirm") && owned == null -> toolReply(s, call, "notSent", "There is no owned task to change or answer.")
       action == "cancel" && (owned == null || !explicitCancel(input.text)) -> toolReply(s, call, "notSent", "Use Stop in chat to cancel the task.")
       action !in COMMANDS -> toolReply(s, call, "notSent", "Unsupported voice action.")
@@ -745,11 +746,9 @@ internal class LiveTalk(
           if (command != null && s.command === command && locked()) refuseLocked(s, command)
           else if (command != null && s.command === command && code !in RETRYABLE_REPLACEMENT) {
             s.command = null
-            // A refused or failed command replaced nothing: the task it addressed keeps reporting.
-            settleUnchanged(s, command)
             showTask(s, s.task, if (code == "LIVE_TASK_NEEDS_USER") "needs_user" else "blocked", code)
             if (current(s, command)) toolReply(s, command.callId, "notSent", "Continue in the original chat. ($code)")
-          } else if (command == null && s.task?.activeVersion == s.version) {
+          } else if (command == null && s.task != null) {
             showTask(s, s.task, "unverified", code)
           }
         }
@@ -785,7 +784,6 @@ internal class LiveTalk(
         if (command.action == "cancel") {
           val permit = s.permit
           val status = delivery.task("live/task-cancel", old.request, id) { permit.valid && command.permit.valid && !locked() }
-          retainTaskVersion(s, old, command.version)
           if (current(s, command)) {
             s.command = null
             if (status.optBoolean("terminal")) {
@@ -863,28 +861,15 @@ internal class LiveTalk(
     }
   }
 
-  /** A command that ended without replacing a task leaves that task (and the session's task) owned and reported. */
-  private fun settleUnchanged(s: Session, command: Command) {
-    (command.target ?: s.task)?.let { retainTaskVersion(s, it, command.version) }
-  }
-
   /**
-   * Keeps at most MAX_TASKS - 1 older tasks. Finished tasks with nothing left to report go first;
-   * unreported results may exceed the limit up to twice it before the oldest finished one is dropped.
+   * Keeps at most MAX_TASKS - 1 older tasks by dropping finished tasks with nothing left to report.
+   * Unreported results are never dropped: a new submit is refused while MAX_TASKS of them wait.
    */
   private fun trimBackground(s: Session) {
     while (s.background.size > MAX_TASKS - 1) {
       val done = s.background.indexOfFirst { it.terminal && !it.unreported }
-      if (done >= 0) { s.background.removeAt(done); continue }
-      if (s.background.size <= 2 * MAX_TASKS) return
-      s.background.removeAt(s.background.indexOfFirst { it.terminal }.takeIf { it >= 0 } ?: 0)
-    }
-  }
-
-  private fun retainTaskVersion(s: Session, target: Task, version: Long) {
-    target.activeVersion = version
-    if (target !== s.task) {
-      s.task?.takeIf { it.activeVersion == version - 1 }?.let { it.activeVersion = version }
+      if (done < 0) return
+      s.background.removeAt(done)
     }
   }
 
@@ -892,10 +877,12 @@ internal class LiveTalk(
     val task = s.task ?: return false
     val receipt = task.receipt?.takeUnless { it.pending } ?: delivery.reconcile(task.request).also { task.receipt = it }
     if (!s.view.open || session !== s || s.command != null || s.task !== task) return false
-    val current = task.activeVersion == s.version
+    // Every tracked task reports: a task stops reporting only by leaving tracking, which happens when a
+    // correction replaces it or after its final outcome was announced. Commands in flight pause
+    // observation (above) instead of disowning the task.
     if (!receipt.accepted) {
       task.terminal = receipt.state == "notSent"
-      if (current) showTask(s, task, receipt.state, receipt.code)
+      showTask(s, task, receipt.state, receipt.code)
       return receipt.pending
     }
     val id = receipt.taskId ?: return false
@@ -922,12 +909,10 @@ internal class LiveTalk(
         else -> null
       }
     }
-    if (current) {
-      showTask(s, task, task.state)
-      noteProgress(s, task)
-      maybeAnnounce(s)
-    }
-    return !task.terminal || current && s.connected && !s.view.muted && task.unreported
+    showTask(s, task, task.state)
+    noteProgress(s, task)
+    maybeAnnounce(s)
+    return !task.terminal || s.connected && !s.view.muted && task.unreported
   }
 
   /**
@@ -1125,7 +1110,6 @@ internal class LiveTalk(
 
   private fun refuseLocked(s: Session, command: Command) {
     if (s.command === command) s.command = null
-    settleUnchanged(s, command)
     if (!s.view.lockScreenMode) update(s) { it.copy(lockScreenMode = true) }
     if (command.target === s.task || command.action == "submit") showTask(s, s.task, s.task?.state ?: "blocked", "UNLOCK_REQUIRED")
     toolReply(s, command.callId, "blocked", UNLOCK_MESSAGE, "UNLOCK_REQUIRED")
@@ -1225,7 +1209,6 @@ internal class LiveTalk(
     if (status.optBoolean("needsUser") || status.optString("state") == "needs_user")
       throw GatewayException("LIVE_TASK_NEEDS_USER", "Review the pending request in chat")
     if (status.optBoolean("terminal")) {
-      retainTaskVersion(s, task, command.version)
       s.command = null
       toolReply(s, command.callId, "unchanged", "The Agent task already finished (${status.optString("state")}). Report only its actual outcome; submit a new task if needed.")
       return true
@@ -1235,7 +1218,6 @@ internal class LiveTalk(
     val permit = s.permit
     val receipt = delivery.steer(task.request.threadId, turn, text) { permit.valid && command.permit.valid && !locked() }
     if (!current(s, command)) return true
-    retainTaskVersion(s, task, command.version)
     s.command = null
     val state = receipt.optString("state").ifBlank { "deliveryUnknown" }
     if (task === s.task) showTask(s, task, task.state)
@@ -1264,7 +1246,6 @@ internal class LiveTalk(
       command.inputs.joinToString(" ", transform = LiveInput::text),
       answer = { key, response -> delivery.answer(task.request.threadId, key, response) { permit.valid && command.permit.valid && !locked() } },
       settle = { state, message ->
-        retainTaskVersion(s, task, command.version)
         if (s.command === command) s.command = null
         if (current(s, command)) toolReply(s, command.callId, state, message)
       })
@@ -1283,7 +1264,7 @@ internal class LiveTalk(
     if (s.view.standby == "cold_standby" && locked && quietMode()) return
     fun due(task: Task) = task.unreported && (!locked || task.lockedNoticeKey != task.outcomeKey)
     // A background task is announced when it finishes or asks the user something; its ordinary steps stay silent context.
-    val task = s.task?.takeIf { due(it) && it.activeVersion == s.version }
+    val task = s.task?.takeIf { due(it) }
       ?: s.background.firstOrNull { (it.terminal || it.state == "needs_user") && due(it) } ?: return
     // While locked only a notice without the task's content is spoken; the result follows after unlock.
     val result = if (locked) (if (task.state == "needs_user") LOCKED_QUESTION_NOTICE else LOCKED_NOTICE) else task.result ?: return

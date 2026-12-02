@@ -18,7 +18,7 @@ internal class LiveTalkDelivery {
   val answered = mutableListOf<Pair<String, JSONObject>>()
   var onSubmit: (LiveRequest) -> LiveReceipt = { LiveReceipt("notSent") }
   var onTask: (String, LiveRequest, String) -> JSONObject = { _, _, _ -> JSONObject() }
-  var onSteer: (String, String, String) -> JSONObject = { _, _, _ -> JSONObject().put("state", "accepted") }
+  var onSteer: suspend (String, String, String) -> JSONObject = { _, _, _ -> JSONObject().put("state", "accepted") }
   var onPendingRequest: (String, String?) -> JSONObject? = { _, _ -> null }
   suspend fun reconcileArchived(thread: String, session: String): LiveRequest? = null
   suspend fun reconcile(request: LiveRequest) = LiveReceipt("notSent")
@@ -29,6 +29,7 @@ internal class LiveTalkDelivery {
     return onSubmit(request)
   }
   suspend fun steer(thread: String, turn: String, text: String, allowed: () -> Boolean): JSONObject {
+    if (!allowed()) throw GatewayException("INPUT_REVOKED", "request revoked before dispatch")
     steered.add(Triple(thread, turn, text))
     return onSteer(thread, turn, text)
   }
