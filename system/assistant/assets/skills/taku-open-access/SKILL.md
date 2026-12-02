@@ -915,7 +915,8 @@ speaking reconnects and keeps the words that woke it); `live-standby` with `sess
 (`hot`, `cold` or `wake`) changes it. `lockScreenMode:true` means the phone is locked: every
 delegated `submit`, `steer`, `cancel` and `confirm` is refused with `state:"blocked"` and
 `code:"UNLOCK_REQUIRED"`, `status` reports task states only, and a finished task is announced only
-as "A background task has finished. Unlock your phone to see the details."; its result is spoken
+as "A background task has finished. Unlock your phone to see the details." (a task waiting for the
+user as "A task needs your input. Unlock your phone to answer it."); its result or question is spoken
 after unlock. While the user shares the screen, a MOSS-Live
 `submit` may ask to attach it: Live Talk takes one still image (secure windows black) and sends the task
 through `live/sendMessage`; when the screen is not shared, masked, locked, or assistant screenshots
@@ -971,7 +972,12 @@ Lifecycle values are `connecting`, `active`, `disconnected`, `closed`, and
 task the session tracks, oldest first, with the same fields: when the user asks for something
 new while a task still runs, the running task keeps going in the background and the new one
 starts in its own conversation (at most 8 tasks; a ninth is refused until one finishes). Each
-background outcome is announced once. By voice, the model can `submit` a task, `steer` a running
+background outcome is announced once, and so is each distinct question a task (main or background)
+asks the user: `live/task-read` reports the waiting request's identity as `pendingKey`, so a second
+question asked right after the first is announced too, while re-reading the same one is not. Ordinary
+background steps stay silent context. A finished result the user has not heard yet (for example, it
+arrived while they were speaking) stays tracked when they delegate something new, and a refused or
+failed `steer`, `correct`, `cancel` or `confirm` leaves its task reported. By voice, the model can `submit` a task, `steer` a running
 task (sent to its exact running turn; a task still queued without a turn takes the read-only
 correction path instead), `cancel` only on an explicit cancellation, ask for `status` (answered
 from the latest observed states without calling the Agent), and `confirm` only two kinds of

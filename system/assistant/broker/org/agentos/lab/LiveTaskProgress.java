@@ -31,6 +31,9 @@ public final class LiveTaskProgress {
                     if (params == null || !thread.equals(params.optString("threadId")) || !turn.equals(params.optString("turnId"))) {
                         continue;
                     }
+                    // Identity of this question, so Live Talk announces each distinct question once.
+                    String key = pending.optString("key");
+                    if (!key.isEmpty() && key.length() <= 128) result.put("pendingKey", key);
                     JSONObject args = params.optJSONObject("arguments");
                     if (args != null && args.optBoolean("isSecret")) {
                         waiting = "Waiting for private input on screen";

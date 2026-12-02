@@ -122,7 +122,10 @@ internal class LiveTalk(
     /** Latest session command version that still owns this task (submit, cancel, steer, confirm). */
     var activeVersion: Long = request.version
     var result: String? = null
-    var announcedState: String? = null
+    /** Identity of the pending user request (`live/task-read` `pendingKey`) while the task waits for the user. */
+    var pendingKey: String? = null
+    /** Outcome already announced, by [outcomeKey]: one announcement per terminal state or per distinct question. */
+    var announcedKey: String? = null
     /** Latest bounded real-time step/activity summary reported by `live/task-read` while running. */
     var progress: String? = null
     /** Last state shared with the model as silent context. */
@@ -130,8 +133,16 @@ internal class LiveTalk(
     /** Last live step progress shared with the model as silent context. */
     var notedProgress: String? = null
     var lastProgressNotedAt: Long = 0L
-    /** State already announced without details while the phone was locked. */
-    var lockedNoticeState: String? = null
+    /** Outcome already announced without details while the phone was locked, by [outcomeKey]. */
+    var lockedNoticeKey: String? = null
+    /**
+     * What an announcement of the current result is about. Each distinct question a task asks is its
+     * own outcome (by the pending request's key; by its text from brokers that send no key), so a
+     * second question asked before the next poll is still announced, and re-reading one is not.
+     */
+    val outcomeKey: String get() = if (state == "needs_user") "needs_user:${pendingKey ?: progress.orEmpty()}" else state
+    /** A result the user has not been told about yet. */
+    val unreported: Boolean get() = result != null && announcedKey != outcomeKey
   }
   /** [private] false is the lock-screen notice that a task finished, without its content. */
   private data class Announcement(val offerId: String, val ipcId: String, val task: Task, val outcome: String, val private: Boolean = true)
@@ -493,7 +504,7 @@ internal class LiveTalk(
       val offer = s.announcement?.takeIf { it.offerId == value.getString("offerId") } ?: return
       s.announcement = null
       if (value.getBoolean("sent")) {
-        if (offer.private) offer.task.announcedState = offer.outcome else offer.task.lockedNoticeState = offer.outcome
+        if (offer.private) offer.task.announcedKey = offer.outcome else offer.task.lockedNoticeKey = offer.outcome
       } else {
         ensureWork(s)
       }
@@ -734,6 +745,8 @@ internal class LiveTalk(
           if (command != null && s.command === command && locked()) refuseLocked(s, command)
           else if (command != null && s.command === command && code !in RETRYABLE_REPLACEMENT) {
             s.command = null
+            // A refused or failed command replaced nothing: the task it addressed keeps reporting.
+            settleUnchanged(s, command)
             showTask(s, s.task, if (code == "LIVE_TASK_NEEDS_USER") "needs_user" else "blocked", code)
             if (current(s, command)) toolReply(s, command.callId, "notSent", "Continue in the original chat. ($code)")
           } else if (command == null && s.task?.activeVersion == s.version) {
@@ -813,9 +826,10 @@ internal class LiveTalk(
     val next = Task(LiveRequest(s.view.sessionId, id, command.callId, command.version, inputs))
     // A replaced task leaves the list; a still-running task that is not being replaced keeps running beside the new one.
     command.target?.let { s.background.remove(it) }
-    s.task?.takeIf { !it.terminal && it !== command.target }?.let { running ->
-      s.background.add(running)
-      while (s.background.size > MAX_TASKS - 1) s.background.removeAt(s.background.indexOfFirst { it.terminal }.takeIf { it >= 0 } ?: 0)
+    // So does a finished task whose result the user has not heard yet (it finished while they spoke).
+    s.task?.takeIf { it !== command.target && (!it.terminal || it.unreported) }?.let { previous ->
+      s.background.add(previous)
+      trimBackground(s)
     }
     s.task = next
     s.command = null
@@ -849,6 +863,24 @@ internal class LiveTalk(
     }
   }
 
+  /** A command that ended without replacing a task leaves that task (and the session's task) owned and reported. */
+  private fun settleUnchanged(s: Session, command: Command) {
+    (command.target ?: s.task)?.let { retainTaskVersion(s, it, command.version) }
+  }
+
+  /**
+   * Keeps at most MAX_TASKS - 1 older tasks. Finished tasks with nothing left to report go first;
+   * unreported results may exceed the limit up to twice it before the oldest finished one is dropped.
+   */
+  private fun trimBackground(s: Session) {
+    while (s.background.size > MAX_TASKS - 1) {
+      val done = s.background.indexOfFirst { it.terminal && !it.unreported }
+      if (done >= 0) { s.background.removeAt(done); continue }
+      if (s.background.size <= 2 * MAX_TASKS) return
+      s.background.removeAt(s.background.indexOfFirst { it.terminal }.takeIf { it >= 0 } ?: 0)
+    }
+  }
+
   private fun retainTaskVersion(s: Session, target: Task, version: Long) {
     target.activeVersion = version
     if (target !== s.task) {
@@ -878,10 +910,7 @@ internal class LiveTalk(
       task.terminal = status.optBoolean("terminal")
       task.state = state
       task.progress = if (task.terminal) null else progress
-      if (state != "needs_user") {
-        if (task.announcedState == "needs_user") task.announcedState = null
-        if (task.lockedNoticeState == "needs_user") task.lockedNoticeState = null
-      }
+      task.pendingKey = pendingKey(status, state)
       task.result = when (task.state) {
         "needs_user" -> progress?.let { "The Agent needs your input: $it" }
           ?: "The Agent needs your input. Review the request in the original chat."
@@ -898,8 +927,7 @@ internal class LiveTalk(
       noteProgress(s, task)
       maybeAnnounce(s)
     }
-    return !task.terminal || current && s.connected && !s.view.muted &&
-      task.result != null && task.announcedState != task.state
+    return !task.terminal || current && s.connected && !s.view.muted && task.unreported
   }
 
   /**
@@ -1097,10 +1125,15 @@ internal class LiveTalk(
 
   private fun refuseLocked(s: Session, command: Command) {
     if (s.command === command) s.command = null
+    settleUnchanged(s, command)
     if (!s.view.lockScreenMode) update(s) { it.copy(lockScreenMode = true) }
     if (command.target === s.task || command.action == "submit") showTask(s, s.task, s.task?.state ?: "blocked", "UNLOCK_REQUIRED")
     toolReply(s, command.callId, "blocked", UNLOCK_MESSAGE, "UNLOCK_REQUIRED")
   }
+
+  /** The pending request a waiting task asks about (`live/task-read` `pendingKey`); null when not waiting. */
+  private fun pendingKey(status: JSONObject, state: String): String? =
+    if (state != "needs_user") null else (status.opt("pendingKey") as? String)?.takeIf { it.isNotBlank() && it.length <= 128 }
 
   /** While locked, progress without task ids or details. */
   private fun lockedStatus(s: Session): String {
@@ -1161,10 +1194,7 @@ internal class LiveTalk(
         task.terminal = status.optBoolean("terminal")
         task.state = state
         task.progress = if (task.terminal) null else progress
-        if (state != "needs_user") {
-          if (task.announcedState == "needs_user") task.announcedState = null
-          if (task.lockedNoticeState == "needs_user") task.lockedNoticeState = null
-        }
+        task.pendingKey = pendingKey(status, state)
         task.result = when (task.state) {
           "needs_user" -> progress?.let { "A background Agent task needs your input: $it" }
             ?: "A background Agent task needs your input. Review it in its chat."
@@ -1177,8 +1207,8 @@ internal class LiveTalk(
         }
         noteProgress(s, task)
       }
-      if (!task.terminal || task.result != null && task.announcedState != task.state) pending = true
-      else if (task.terminal && (task.result == null || task.announcedState == task.state)) s.background.remove(task)
+      if (!task.terminal || task.unreported) pending = true
+      else s.background.remove(task)
     }
     publishTasks(s)
     maybeAnnounce(s)
@@ -1251,15 +1281,16 @@ internal class LiveTalk(
     // standby. An unlocked Live Talk conversation (including vibrate mode and hot standby) always
     // speaks completion reports for tasks the user delegated.
     if (s.view.standby == "cold_standby" && locked && quietMode()) return
-    val task = s.task?.takeIf { it.result != null && it.announcedState != it.state && (!locked || it.lockedNoticeState != it.state) &&
-      it.activeVersion == s.version }
-      ?: s.background.firstOrNull { it.terminal && it.result != null && it.announcedState != it.state && (!locked || it.lockedNoticeState != it.state) } ?: return
+    fun due(task: Task) = task.unreported && (!locked || task.lockedNoticeKey != task.outcomeKey)
+    // A background task is announced when it finishes or asks the user something; its ordinary steps stay silent context.
+    val task = s.task?.takeIf { due(it) && it.activeVersion == s.version }
+      ?: s.background.firstOrNull { (it.terminal || it.state == "needs_user") && due(it) } ?: return
     // While locked only a notice without the task's content is spoken; the result follows after unlock.
-    val result = if (locked) LOCKED_NOTICE else task.result ?: return
+    val result = if (locked) (if (task.state == "needs_user") LOCKED_QUESTION_NOTICE else LOCKED_NOTICE) else task.result ?: return
     val offerId = UUID.randomUUID().toString()
     val ipcId = send(s, "audio.live.result", JSONObject().put("sessionId", engine).put("offerId", offerId)
       .put("afterInput", s.afterInput).put("text", result)) ?: return
-    s.announcement = Announcement(offerId, ipcId, task, task.state, private = !locked)
+    s.announcement = Announcement(offerId, ipcId, task, task.outcomeKey, private = !locked)
   }
 
   private fun quietMode(): Boolean {
@@ -1303,6 +1334,7 @@ internal class LiveTalk(
     /** All Live Talk may say about a finished task while the phone is locked. */
     const val UNLOCK_MESSAGE = "This action requires unlocking the phone. Ask the user to unlock it; then repeat the request."
     const val LOCKED_NOTICE = "A background task has finished. Unlock your phone to see the details."
+    const val LOCKED_QUESTION_NOTICE = "A task needs your input. Unlock your phone to answer it."
     private const val PROGRESS_NOTE_INTERVAL_MS = 2_000L
     private const val SNAPSHOT_TIMEOUT_MS = 2_500L
     private const val MAX_AUTO_RECONNECT = 3

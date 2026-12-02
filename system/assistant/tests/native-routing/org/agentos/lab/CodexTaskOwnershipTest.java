@@ -283,11 +283,13 @@ public final class CodexTaskOwnershipTest {
                         "Live read omitted real-time step/plan/note progress: " + runningProgress);
                 NativeBridge.requests.put("foreign", new JSONObject().put("params", new JSONObject().put("threadId", THREAD).put("turnId", "other-turn")));
                 check(!live(query).getBoolean("needsUser"), "An unrelated pending request leaked into the owned task");
-                NativeBridge.requests.put("owned", new JSONObject().put("params", new JSONObject().put("threadId", THREAD).put("turnId", "live-turn")
+                NativeBridge.requests.put("owned", new JSONObject().put("key", "owned-question-1").put("params", new JSONObject().put("threadId", THREAD).put("turnId", "live-turn")
                         .put("arguments", new JSONObject().put("question", "Choose an account"))));
                 JSONObject askSnapshot = live(query);
                 check(askSnapshot.getBoolean("needsUser") && askSnapshot.getString("progress").contains("Choose an account"),
                         "Owned non-secret question was omitted from progress: " + askSnapshot);
+                // CON-373 R5-M4: each pending question carries its identity so Live Talk announces it once.
+                check("owned-question-1".equals(askSnapshot.optString("pendingKey")), "Pending question identity missing: " + askSnapshot);
                 NativeBridge.requests.put("owned", new JSONObject().put("params", new JSONObject().put("threadId", THREAD).put("turnId", "live-turn")
                         .put("arguments", new JSONObject().put("question", "Enter banking PIN").put("isSecret", true))));
                 JSONObject secretSnapshot = live(query);
