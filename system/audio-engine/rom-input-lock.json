@@ -92,6 +92,11 @@
     "system/audio-engine/src/org/agentos/audio/PcmResampler.kt": "251f56c48baff9dd1248c16956b2952715c1e8a49b6e21920e0fcbb3812b56f8",
     "system/audio-engine/src/org/agentos/audio/PlatformCallCapture.kt": "a081be19abe86b7961d6a34a13c6b6f281888cc5b2ed40fd15bffa5689f67982",
     "system/audio-engine/src/org/agentos/audio/PlatformMediaCapture.kt": "e870cd179976c4995dc289433e0c8881d54739903ecdadb6b6f1b7d3289143cf",
+    "system/audio-engine/src/org/agentos/audio/RecordingArchive.kt": "593627e33330fefe69ba5302aad2422470142dc705c041139eac611376a92b67",
+    "system/audio-engine/src/org/agentos/audio/RecordingCodec.kt": "8bc850e2f7aa99c2b440be34e4245557703c3f5a6241786ca3e1d46f34ac7b08",
+    "system/audio-engine/src/org/agentos/audio/RecordingIndex.kt": "f72930ef8e773f7a745bf893bd22de8590fa04cb8a9d76b00cb47e9bfe46e33d",
+    "system/audio-engine/src/org/agentos/audio/RecordingPolicy.kt": "13d784a65f6ea4666ac932936b6ccae7d9429b0969deb3150a8ca203bfc77c61",
+    "system/audio-engine/src/org/agentos/audio/RecordingSession.kt": "6d49090ab10e947f4abced234494196d91bdf4638c04b81f6840722627e34f5d",
     "system/audio-engine/src/org/agentos/audio/RouteGate.kt": "8577320f60b2394e5b788a2a4bc6990e2495d40df2242830ef02cdd5ef2c833a",
     "system/audio-engine/src/org/agentos/audio/StandbyVadEngine.kt": "722917ccd72521c3bc7f6e44246d77a17c50614126c0f8187bea2a78fda313ef",
     "system/audio-engine/src/org/agentos/audio/StreamingPlayback.kt": "890b8e5a72ecaaaf64281872895f6a447a16cc1f087ce5b364e85716ef42bb31",
@@ -111,13 +116,13 @@
   "assets": [
     {
       "path": "system/audio-engine/prebuilt/TakuAudioEngine.apk",
-      "sha256": "d5850e3b600bc25a4ba3638114def0a316d9cee1dfb1dcbe519d4404011c9a77",
-      "bytes": 34813771
+      "sha256": "9b67fe7f679254ae3e48ef01293f1dd5e7bf4b539e1e414ea3be1452c86c34f2",
+      "bytes": 34826059
     },
     {
       "path": "system/audio-engine/prebuilt/audio-bridge.jar",
-      "sha256": "440b2983d7694fcf188940f762eb00556fe2bc5102cec87fc907e900ee58359a",
-      "bytes": 1811417
+      "sha256": "8580455c07ab2d963f6ba4b71a274fcb0f0ece2f4a65402bf55e1aaf89d80cbf",
+      "bytes": 1811409
     },
     {
       "path": "system/audio-engine/prebuilt/models/asr/README.md",
@@ -2082,11 +2087,11 @@
     "assets/licenses/onnxruntime-ThirdPartyNotices.txt": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",
     "assets/licenses/sherpa-onnx-LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "assets/licenses/silero-vad-LICENSE": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
-    "classes.dex": "5ff67965fe2489c50d0e4265586b49b6969ffeee88e42a39318c3ec3fc78dbc6",
-    "lib/arm64-v8a/libonnxruntime.so": "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1",
+    "classes.dex": "c5d91f170a423964f4c5b22e3c4fe067ba10c392fcccc2c9e7b5eced01799ad1",
     "lib/arm64-v8a/libsherpa-onnx-c-api.so": "c85e2382e2ca12b0513826be926eaccfea896b4cbf568182e287671ba526f80d",
     "lib/arm64-v8a/libsherpa-onnx-cxx-api.so": "5eabb2bcf5a8af66aeab37431c09fab4a9c65cdebf02bd7e50f8c589044bd70e",
-    "lib/arm64-v8a/libsherpa-onnx-jni.so": "3c6492ea91ea68fd3b72b9495efdde6dd913f6b58c387e3b07389cf335f4d26f"
+    "lib/arm64-v8a/libsherpa-onnx-jni.so": "3c6492ea91ea68fd3b72b9495efdde6dd913f6b58c387e3b07389cf335f4d26f",
+    "lib/arm64-v8a/libonnxruntime.so": "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1"
   },
   "credentialsIncluded": false,
   "models": "Bundled read-only system_ext ASR en/zh and Kokoro; no first-boot data copy"

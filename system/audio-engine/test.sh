@@ -11,6 +11,9 @@ mkdir -p system/audio-engine/out/tests
 "$JDK/bin/java" -cp system/audio-engine/out/tests/runtime.jar org.agentos.audio.DictationRuntimeTestKt
 "$JDK/bin/java" -cp system/audio-engine/out/tests/runtime.jar org.agentos.audio.DictationPolicyTestKt
 "$JDK/bin/java" -cp system/audio-engine/out/tests/runtime.jar org.agentos.audio.FalDictationRealtimeTestKt
+# Recording limits and eviction policy are host-testable without a microphone.
+"$KOTLINC" system/audio-engine/src/org/agentos/audio/RecordingPolicy.kt system/audio-engine/src/org/agentos/audio/RecordingSession.kt system/audio-engine/tests/RecordingPolicyTest.kt -include-runtime -jvm-target 17 -d system/audio-engine/out/tests/recording-policy.jar
+"$JDK/bin/java" -cp system/audio-engine/out/tests/recording-policy.jar org.agentos.audio.RecordingPolicyTestKt
 # MOSS-Live wire format uses org.json; host runs pin the same JSON jar as the assistant host tests.
 python3 - system/audio-engine/out/tests <<'PY'
 import hashlib,pathlib,sys,urllib.request
@@ -21,6 +24,8 @@ if not p.exists() or hashlib.sha256(p.read_bytes()).hexdigest()!=digest:
  assert hashlib.sha256(b).hexdigest()==digest
  p.write_bytes(b)
 PY
+"$KOTLINC" system/audio-engine/src/org/agentos/audio/RecordingPolicy.kt system/audio-engine/src/org/agentos/audio/RecordingIndex.kt system/audio-engine/tests/RecordingIndexTest.kt -classpath system/audio-engine/out/tests/json-20240303.jar -include-runtime -jvm-target 17 -d system/audio-engine/out/tests/recording-index.jar
+"$JDK/bin/java" -cp system/audio-engine/out/tests/recording-index.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.RecordingIndexTestKt
 "$KOTLINC" system/audio-engine/contract/org/agentos/audio/*.kt system/audio-engine/src/org/agentos/audio/MossWireProtocol.kt system/audio-engine/src/org/agentos/audio/AudioParameters.kt system/audio-engine/client/org/agentos/audio/AudioOpenParams.kt system/audio-engine/src/org/agentos/audio/LiveStandbyPolicy.kt system/audio-engine/tests/MossWireProtocolTest.kt system/audio-engine/tests/AudioParametersLiveTest.kt system/audio-engine/tests/StandbyVadBufferTest.kt -classpath system/audio-engine/out/tests/json-20240303.jar -include-runtime -jvm-target 17 -d system/audio-engine/out/tests/moss.jar
 "$JDK/bin/java" -cp system/audio-engine/out/tests/moss.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.MossWireProtocolTestKt
 "$JDK/bin/java" -cp system/audio-engine/out/tests/moss.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.AudioParametersLiveTestKt
