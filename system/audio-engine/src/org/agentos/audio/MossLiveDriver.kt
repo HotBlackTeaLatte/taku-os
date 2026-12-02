@@ -124,6 +124,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     private var standbyCheckedAt = 0L
     private var batteryCheckedAt = 0L
     private var standbyVad: StandbyVadEngine? = initialWakeCapture
+    private var newWakeHandoff = initialWakeCapture != null
     /** Speech that woke cold standby, replayed to the provider before live capture. */
     private var preroll: ByteArray? = null
     /** Video paused by hot standby (not by privacy masking); resumes when the conversation does. */
@@ -486,7 +487,23 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             val battery=context.getSystemService(android.os.BatteryManager::class.java)
             if(LiveStandbyPolicy.mustEnd(battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY),battery.isCharging,power.isPowerSaveMode))
                 throw AudioFailure("BATTERY_LOW","Wake disabled at low battery")
-            preroll=capture.takeWakeAudio();standbyVad=null
+            try {
+                preroll=capture.takeWakeAudio()
+            } catch(error: AudioFailure) {
+                // Only a new wake session requires the entire command. Never send partial PCM.
+                if(newWakeHandoff || error.code!="WAKE_CAPTURE_EXPIRED")throw error
+                preroll=null
+                standbyVad=null
+                if(capture.yieldReason()!=null) {
+                    // The passive recorder has stopped; do not seize the communication route
+                    // during a call/media yield. Resume the existing cold conversation.
+                    standbyState=LiveStandbyPolicy.HOT
+                    enterCold("wake_audio_dropped")
+                    return
+                }
+                emit(LiveAudioEvent.Standby(LiveStandbyPolicy.ACTIVE,"wake_audio_dropped"))
+            }
+            standbyVad=null;newWakeHandoff=false
         }
         val audio = io ?: LiveAudioIo(context, failure, stopped, ::captureAllowed, listener, outputRate).also { io = it }
         if(!audio.active) audio.start()
@@ -876,6 +893,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         if(standbyState != LiveStandbyPolicy.HOT) return
         pendingColdCall = null
         standbyState = LiveStandbyPolicy.COLD
+        newWakeHandoff = false
         connected = false; connectDeadline = 0
         generation.incrementAndGet()
         socket?.close(1000, null); socket?.cancel(); socket = null

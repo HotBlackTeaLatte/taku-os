@@ -53,7 +53,7 @@ internal data class AudioSettingsSnapshot(
                     .put("masked", live.gemini.masked ?: JSONObject.NULL).put("error", live.gemini.error?.name ?: JSONObject.NULL))
                 .put("moss", JSONObject().put("configured", live.moss.configured)
                     .put("masked", live.moss.masked ?: JSONObject.NULL).put("error", live.moss.error?.name ?: JSONObject.NULL))
-                .put("standby", live.standby.toJson().put("alwaysOnState", AlwaysOnWake.state)))
+                .put("standby", live.standby.toJson().put("alwaysOnState", AlwaysOnWake.effectiveState(live.standby.alwaysOnWake))))
     }
 }
 
@@ -166,13 +166,24 @@ internal object AudioSettings {
                 throw failure("DEVICE_LOCKED")
             if(command is AudioSettingsCommand.ConfigureWake && command.enabled && !AlwaysOnWake.visible(context)) throw failure("PERMISSION_DENIED")
             if(command is AudioSettingsCommand.WakeControl) {
-                if(AlwaysOnWake.state=="off" || AlwaysOnWake.state=="foreground_unavailable") throw failure("WAKE_NOT_ARMED")
+                if(!AlwaysOnWake.armed) throw failure("WAKE_NOT_ARMED")
                 AlwaysOnWake.pauseResume(context,command.mode=="pause")
                 return snapshot(EngineConfig.control(JSONObject().put("op","settings").put("action","read")),context)
             }
+            if(command is AudioSettingsCommand.ConfigureWake && command.enabled) AlwaysOnWake.requireForeground()
+            val previous = if(command is AudioSettingsCommand.ConfigureWake)
+                snapshot(EngineConfig.control(JSONObject().put("op","settings").put("action","read")), context).live.standby
+                else null
             val request = encode(command).put("op", "settings")
             val result = snapshot(EngineConfig.control(request), context)
-            if(command is AudioSettingsCommand.ConfigureWake) AlwaysOnWake.control(context, command.enabled)
+            if(command is AudioSettingsCommand.ConfigureWake) {
+                try { AlwaysOnWake.control(context, command.enabled) }
+                catch(error: Exception) {
+                    if(previous!=null) EngineConfig.control(encode(AudioSettingsCommand.ConfigureWake(
+                        previous.alwaysOnWake,previous.wakeMode,previous.keywords)).put("op","settings"))
+                    throw error
+                }
+            }
             return result
         } catch (error: AudioSettingsFailure) {
             throw error
@@ -186,6 +197,7 @@ internal object AudioSettings {
     fun failure(code: String): AudioSettingsFailure = when (code) {
         "WAKE_NOT_ARMED" -> AudioSettingsFailure(code, "Enable wake word listening first")
         "PERMISSION_DENIED" -> AudioSettingsFailure(code, "Allow microphone and notifications before enabling wake word")
+        "FOREGROUND_REQUIRED" -> AudioSettingsFailure(code, "Open Taku Audio to enable wake word listening while it is visible")
         "DEVICE_LOCKED" -> AudioSettingsFailure(code, "Unlock before enabling wake word listening")
         "INVALID_ARGUMENT" -> AudioSettingsFailure(code, "Invalid settings parameters. Check and retry")
         "UNSUPPORTED_OPERATION" -> AudioSettingsFailure(code, "This audio settings operation is not supported")

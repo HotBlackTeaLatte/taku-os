@@ -53,6 +53,28 @@ fun main() {
   val expired=StandbyVadEngine(Context(),"",{}, {}).apply{this.expired=true}
   try { readyDriver("none",expired);error("expired wake buffer must not open audio") }
   catch(error: java.lang.reflect.InvocationTargetException){check((error.cause as? AudioFailure)?.code=="WAKE_CAPTURE_EXPIRED")}
+  val resumed=readyDriver("none")
+  resumed.invoke("enterHot","manual");resumed.invoke("enterCold","manual")
+  val coldCapture=resumed.get("standbyVad") as StandbyVadEngine
+  coldCapture.expired=true
+  try { resumed.invoke("wake","speech_wake",byteArrayOf(1,2));error("fixture must not use real credentials") }
+  catch(error: java.lang.reflect.InvocationTargetException) {
+    check(error.cause?.message=="No credentials or network are used by this harness")
+  }
+  resumed.set("socket",WebSocket())
+  resumed.invoke("ready")
+  check(resumed.get("connected")==true && resumed.get("standbyState")=="active")
+  check((resumed.get("socket") as WebSocket).binary.isEmpty())
+  resumed.invoke("enterHot","manual");resumed.invoke("enterCold","manual")
+  (resumed.get("standbyVad") as StandbyVadEngine).apply { this.expired=true;blocked="CALL" }
+  try { resumed.invoke("wake","speech_wake",byteArrayOf(1,2));error("fixture must not use real credentials") }
+  catch(error: java.lang.reflect.InvocationTargetException) {
+    check(error.cause?.message=="No credentials or network are used by this harness")
+  }
+  resumed.set("socket",WebSocket())
+  resumed.invoke("ready")
+  check(resumed.get("connected")==false && resumed.get("standbyState")=="cold_standby")
+  println("PASS cold standby: expired preroll does not end the existing conversation")
   println("PASS wake handoff: drains local buffer once, sends audio first, fails on interrupted/expired capture")
 
   // M1 hot: receipt first, exactly once, standby reached; confirmation and reply tails never wake it.

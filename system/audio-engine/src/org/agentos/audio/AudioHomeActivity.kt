@@ -162,15 +162,21 @@ class AudioHomeActivity : Activity() {
     private val wakeStatusHandler=android.os.Handler(android.os.Looper.getMainLooper())
     private val wakeStatusTick=object: Runnable {
         override fun run() {
-            wakeStatus.text = "Wake: "+AlwaysOnWake.state
+            wakeStatus.text = AlwaysOnWake.label(this@AudioHomeActivity,AlwaysOnWake.effectiveState(snapshot?.live?.standby?.alwaysOnWake==true))
             wakePause.text = ui.s(if(AlwaysOnWake.state=="paused")"audio_home_wake_resume" else "audio_home_wake_pause")
-            wakePause.isEnabled = !busy && AlwaysOnWake.state !in setOf("off","foreground_unavailable")
+            wakePause.isEnabled = !busy && AlwaysOnWake.armed
+            if(!busy && snapshot?.live?.standby?.alwaysOnWake==true) {
+                rendering=true
+                alwaysWake.isChecked=AlwaysOnWake.effectiveState(true)!="rearm_required"
+                rendering=false
+            }
             wakeStatusHandler.postDelayed(this,500)
         }
     }
 
     override fun onResume() {
         super.onResume()
+        AlwaysOnWake.settingsForeground=true
         wakeStatusHandler.post(wakeStatusTick)
         render()
         if (!busy && failure == null) request(AudioSettingsCommand.Read)
@@ -178,6 +184,9 @@ class AudioHomeActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if(requestCode==11 && grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED) {
+            snapshot?.live?.standby?.let { request(AudioSettingsCommand.ConfigureWake(true,it.wakeMode,it.keywords)) }
+        }
         if (requestCode == 10) {
             if (grantResults.isNotEmpty()) getPreferences(MODE_PRIVATE).edit().putBoolean("microphoneAsked", true).apply()
             render()
@@ -294,10 +303,10 @@ class AudioHomeActivity : Activity() {
         saveMossKey.isEnabled = editable
         removeMossKey.isEnabled = editable && mossHasKey
         val standbySettings = live?.standby
-        alwaysWake.isChecked = standbySettings?.alwaysOnWake == true
-        wakeStatus.text = "Wake: "+AlwaysOnWake.state
+        alwaysWake.isChecked = standbySettings?.alwaysOnWake == true && AlwaysOnWake.effectiveState(true)!="rearm_required"
+        wakeStatus.text = AlwaysOnWake.label(this@AudioHomeActivity,AlwaysOnWake.effectiveState(snapshot?.live?.standby?.alwaysOnWake==true))
             wakePause.text = ui.s(if(AlwaysOnWake.state=="paused")"audio_home_wake_resume" else "audio_home_wake_pause")
-            wakePause.isEnabled = !busy && AlwaysOnWake.state !in setOf("off","foreground_unavailable")
+            wakePause.isEnabled = !busy && AlwaysOnWake.armed
         alwaysWake.isEnabled = editable && standbySettings!=null
         wakeMode.isEnabled = editable && standbySettings!=null
         wakeWords.isEnabled = editable && standbySettings!=null
@@ -394,6 +403,7 @@ class AudioHomeActivity : Activity() {
     }
 
     override fun onPause() {
+        AlwaysOnWake.settingsForeground=false
         wakeStatusHandler.removeCallbacks(wakeStatusTick)
         super.onPause()
     }

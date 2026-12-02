@@ -141,8 +141,11 @@ final class AudioConfigBridge {
   return target.put("alwaysOnWake",enabled).put("wakeMode",mode).put("keywords",words);
  }
  private static synchronized void configureWake(JSONObject request)throws Exception {
-  JSONObject current=audioSettings();
+  JSONObject current;
+  try {current=audioSettings();current.getLong("revision");current.getJSONObject("profiles");}
+  catch(Exception unreadable){throw new AudioConfigFailure("SETTINGS_UNREADABLE","Saved voice settings cannot be read; no configuration was changed");}
   JSONObject value=wakeFields(request,standby(current));
+  if(value.toString().equals(String.valueOf(current.optJSONObject("liveStandby"))))return;
   current.put("liveStandby",value).put("revision",current.getLong("revision")+1);
   SystemAi.save(new File(SystemAi.ROOT,"audio-settings.json"),current);changed();
  }

@@ -102,6 +102,8 @@ class AudioEngineService : Service(), LiveVideoHost {
     @Volatile private var wakePaused=false
     private var wakeListener: StandbyVadEngine?=null
     private var wakeGeneration=0L
+    private var wakeRetryAt=0L
+    private var wakeRetryState="capture_failed"
     private var wakeWords: List<String>?=null
     private data class WakeHandoff(val token: String,val capture: StandbyVadEngine,val expires: Long)
     private var wakeHandoff: WakeHandoff?=null
@@ -125,24 +127,24 @@ class AudioEngineService : Service(), LiveVideoHost {
         val pending=wakeHandoff;wakeHandoff=null;pending?.capture?.stop()
     }
     private fun disarmWake() {
-        wakeArmed=false;wakePaused=false;discardWakeHandoff()
+        wakeArmed=false;AlwaysOnWake.armed=false;wakePaused=false;discardWakeHandoff()
         main.removeCallbacks(wakeTick);stopWakeListener();AlwaysOnWake.state="off"
         if(speechSession==null && !destroying)endForeground()
     }
     private fun showWakeNotification() {
         val nm=getSystemService(android.app.NotificationManager::class.java)
-        nm.createNotificationChannel(android.app.NotificationChannel("audio-wake","Wake word listening",android.app.NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(android.app.NotificationChannel("audio-wake",AlwaysOnWake.label(this,"channel"),android.app.NotificationManager.IMPORTANCE_LOW))
         fun action(name:String,id:Int)=android.app.PendingIntent.getService(this,id,
-            Intent(this,AudioEngineService::class.java).setAction(name),android.app.PendingIntent.FLAG_IMMUTABLE)
+            AlwaysOnWake.action(this,name),android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         val n=android.app.Notification.Builder(this,"audio-wake").setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Taku · wake word").setContentText(if(AlwaysOnWake.state=="listening")"Listening locally for Hey Taku" else "Wake word: "+AlwaysOnWake.state)
+            .setContentTitle(AlwaysOnWake.label(this,"title")).setContentText(AlwaysOnWake.label(this,AlwaysOnWake.state))
             .setOngoing(true).setOnlyAlertOnce(true).setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
-            .addAction(android.app.Notification.Action.Builder(null,if(wakePaused)"Resume" else "Pause",action(if(wakePaused)AlwaysOnWake.RESUME else AlwaysOnWake.PAUSE,2)).build())
-            .addAction(android.app.Notification.Action.Builder(null,"Stop",action(AlwaysOnWake.STOP,3)).build()).build()
+            .addAction(android.app.Notification.Action.Builder(null,getString(resources.getIdentifier(if(wakePaused)"audio_home_wake_resume" else "audio_home_wake_pause","string",packageName)),action(if(wakePaused)AlwaysOnWake.RESUME else AlwaysOnWake.PAUSE,2)).build())
+            .addAction(android.app.Notification.Action.Builder(null,AlwaysOnWake.label(this,"stop"),action(AlwaysOnWake.STOP,3)).build()).build()
         synchronized(foregroundLock) {
-            foreground=n;foregroundTitle="Taku · wake word";foregroundMicrophone=true;foregroundCamera=false;foregroundProjection=false
+            foreground=n;foregroundTitle=AlwaysOnWake.label(this,"title");foregroundMicrophone=true;foregroundCamera=false;foregroundProjection=false
             try { startForeground(100,n,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }
-            catch(_:Exception) { wakeArmed=false;stopWakeListener();AlwaysOnWake.state="foreground_unavailable";stopForeground(STOP_FOREGROUND_REMOVE);stopSelf() }
+            catch(_:Exception) { wakeArmed=false;AlwaysOnWake.armed=false;stopWakeListener();AlwaysOnWake.state="foreground_unavailable";stopForeground(STOP_FOREGROUND_REMOVE);stopSelf() }
         }
     }
     private fun wakeBlock(): String? {
@@ -178,6 +180,7 @@ class AudioEngineService : Service(), LiveVideoHost {
         if(!ModelResources.vadReady(models)||!ModelResources.kwsReady(models)) {
             stopWakeListener();wakeState("model_unavailable");return
         }
+        if(SystemClock.elapsedRealtime()<wakeRetryAt) { wakeState(wakeRetryState);return }
         val words=LiveStandbyPolicy.current.keywords
         if(wakeListener!=null && wakeWords==words)return
         stopWakeListener()
@@ -202,8 +205,16 @@ class AudioEngineService : Service(), LiveVideoHost {
                 }.start()
             } }, onPaused={ reason -> main.post {
                 if(generation==wakeGeneration && wakeArmed) {
-                    wakeState(reason?.lowercase() ?: "listening")
-                    if(reason!=null && reason !in setOf("CALL","MEDIA")) { stopWakeListener();wakePaused=true }
+                    if(reason==null) wakeState("listening")
+                    else {
+                        stopWakeListener()
+                        val retry=AlwaysOnWakePolicy.retryState(reason)
+                        if(retry!=null) {
+                            wakeRetryState=retry
+                            wakeRetryAt=SystemClock.elapsedRealtime()+5_000
+                            wakeState(retry)
+                        } else reconcileWake()
+                    }
                 }
             } }, keywords=words, additionalYield={
             val current=LiveStandbyPolicy.current
@@ -219,11 +230,14 @@ class AudioEngineService : Service(), LiveVideoHost {
         wakeState("listening");wakeListener?.start()
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if(intent?.action in setOf(AlwaysOnWake.START,AlwaysOnWake.STOP,AlwaysOnWake.PAUSE,AlwaysOnWake.RESUME) &&
+            !AlwaysOnWake.authentic(intent)) return START_NOT_STICKY
         when(intent?.action) {
             AlwaysOnWake.START -> {
-                if(!AlwaysOnWake.locked(this) && AlwaysOnWake.visible(this)) {
-                    wakeArmed=true;wakePaused=false
+                if(!AlwaysOnWake.locked(this) && AlwaysOnWake.visible(this) && AlwaysOnWake.settingsForeground) {
+                    wakeArmed=true;wakePaused=false;wakeRetryAt=0
                     if(speechSession==null)showWakeNotification()
+                    AlwaysOnWake.armed=wakeArmed
                     main.removeCallbacks(wakeTick);main.post(wakeTick)
                 } else if(speechSession==null)stopSelf()
             }

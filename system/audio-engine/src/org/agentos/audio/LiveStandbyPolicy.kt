@@ -151,6 +151,11 @@ internal class KeywordWindow(private val tailWindows: Int = 32) {
 
 /** Admission decisions shared by the service's polling and final wake-token claim. */
 internal object AlwaysOnWakePolicy {
+    fun displayState(preference: Boolean, armed: Boolean, state: String): String =
+        if(armed) state else if(preference) "rearm_required" else "off"
+
+    fun canConfigure(armed: Boolean, settingsForeground: Boolean): Boolean = armed || settingsForeground
+
     fun block(paused: Boolean, visible: Boolean, configured: Boolean, enabled: Boolean, providerReady: Boolean,
         lockAllowed: Boolean, locked: Boolean, batteryPercent: Int, charging: Boolean, saver: Boolean,
         leaseBusy: Boolean, call: Boolean, media: Boolean, aec: Boolean): String? = when {
@@ -166,6 +171,13 @@ internal object AlwaysOnWakePolicy {
         media -> "media"
         !aec -> "aec_unavailable"
         else -> null
+    }
+
+    // Environmental yields are not user pauses; reconcile against current conditions.
+    fun retryState(reason: String): String? = when(reason) {
+        "CALL", "MEDIA", "BATTERY_LOW", "DEVICE_LOCKED", "WAKE_REVOKED" -> null
+        "VAD_UNAVAILABLE" -> "model_unavailable"
+        else -> "capture_failed"
     }
 
     fun claim(token: String, expected: String?, expires: Long, now: Long, armed: Boolean,

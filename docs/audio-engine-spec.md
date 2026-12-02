@@ -573,7 +573,7 @@ The switch is opt-in, and enabling must happen while unlocked with Android micro
 service access. It is not a boot receiver. A saved preference is not proof of an active listener:
 `result.live.standby.alwaysOnState` shows the current engine state (`off`, `listening`, `paused`,
 `call`, `media`, `battery`, `locked`, `audio_busy`, `connecting`, or an unavailable reason).
-After process death or reboot, explicitly turn the setting off and on again. The public foreground
+After process death or reboot, the saved preference is retained but the state is explicitly `rearm_required`; open Taku Audio and turn the switch on again. Fresh arming requires Taku Audio settings to be visible; a background provider enable returns `FOREGROUND_REQUIRED` rather than starting a microphone FGS without while-in-use access. The public foreground
 notification offers Pause/Resume and Stop, with no transcripts. Stop disarms the current service.
 The same `settings` provider accepts `{"action":"wakeControl","mode":"pause"}`
 or `"resume"` (`WAKE_NOT_ARMED` if not running). Microphone and visible notifications

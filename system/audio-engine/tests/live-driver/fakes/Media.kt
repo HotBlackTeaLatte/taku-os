@@ -41,6 +41,7 @@ internal object EngineConfig { class Control(value: JSONObject): AutoCloseable {
 } }
 internal object ModelResources { var ready = true; fun kwsReady(root: String) = ready; fun vadReady(root: String) = ready; fun root(context: Context) = ""; fun vadModel(root: String) = "" }
 internal class StandbyVadEngine(context: Context, model: String, onWake: (ByteArray) -> Unit, onPaused: (String?) -> Unit, keywords: List<String>? = null) {
-  var taken=false; var expired=false
+  var taken=false; var expired=false; var blocked: String?=null
+  fun yieldReason(): String? = blocked
   fun start() {}; fun stop() {}; fun takeWakeAudio(): ByteArray { check(!taken);taken=true;if(expired)throw AudioFailure("WAKE_CAPTURE_EXPIRED","expired");return byteArrayOf(1,2,3,4) }
 }

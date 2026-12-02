@@ -83,6 +83,15 @@ fun main() {
         provider:Boolean=true, lockAllowed:Boolean=true, locked:Boolean=false, battery:Int=100, charger:Boolean=false,
         saver:Boolean=false, busy:Boolean=false, call:Boolean=false, media:Boolean=false, aec:Boolean=true) =
         AlwaysOnWakePolicy.block(paused,visible,configured,enabled,provider,lockAllowed,locked,battery,charger,saver,busy,call,media,aec)
+    check(AlwaysOnWakePolicy.displayState(true,false,"off")=="rearm_required","process restart must not look armed")
+    check(AlwaysOnWakePolicy.displayState(true,false,"foreground_unavailable")=="rearm_required","failed FGS requires rearm")
+    check(AlwaysOnWakePolicy.displayState(false,false,"configuration_unavailable")=="off","never armed with disabled preference")
+    check(AlwaysOnWakePolicy.displayState(true,true,"battery")=="battery","temporary yield retains armed state")
+    check(!AlwaysOnWakePolicy.canConfigure(false,false),"background enable must be rejected before persisting")
+    check(AlwaysOnWakePolicy.canConfigure(false,true) && AlwaysOnWakePolicy.canConfigure(true,false),"foreground arm or existing listener")
+    for(reason in listOf("CALL","MEDIA","BATTERY_LOW","DEVICE_LOCKED","WAKE_REVOKED"))
+        check(AlwaysOnWakePolicy.retryState(reason)==null,"environmental yield must be reconciled: "+reason)
+    check(AlwaysOnWakePolicy.retryState("CAPTURE_FAILED")=="capture_failed","capture failure backs off")
     check(block()==null,"armed listener can capture")
     check(block(paused=true)=="paused" && block(enabled=false)=="disabled","pause or stop disallows capture")
     check(block(visible=false)=="permission_unavailable" && block(configured=false)=="configuration_unavailable","fail closed without consent/config")

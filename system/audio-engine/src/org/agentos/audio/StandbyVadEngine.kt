@@ -54,7 +54,11 @@ internal class StandbyVadEngine(
 
     /** Transfer the accepted audio once, only after the passive recorder has been released. */
     fun takeWakeAudio(): ByteArray {
-        if(yieldReason()!=null) { stop();throw AudioFailure("WAKE_CAPTURE_EXPIRED","Wake audio was interrupted; say the wake word again") }
+        if(yieldReason()!=null) {
+            val released=stopCapture();wakeBuffer?.invalidate();wakeBuffer=null
+            if(!released)throw AudioFailure("CAPTURE_FAILED","Wake microphone did not stop")
+            throw AudioFailure("WAKE_CAPTURE_EXPIRED","Wake audio was interrupted; say the wake word again")
+        }
         if(!stopCapture()) { wakeBuffer?.invalidate();throw AudioFailure("CAPTURE_FAILED","Wake microphone did not stop") }
         if(yieldReason()!=null) { wakeBuffer?.invalidate();throw AudioFailure("WAKE_CAPTURE_EXPIRED","Wake audio was interrupted; say the wake word again") }
         val buffer=wakeBuffer;wakeBuffer=null
@@ -73,7 +77,7 @@ internal class StandbyVadEngine(
     }
 
     /** Why the microphone must be left alone right now, or null when passive listening may run. */
-    private fun yieldReason(): String? = additionalYield() ?: when {
+    fun yieldReason(): String? = additionalYield() ?: when {
         manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_RINGTONE -> "CALL"
         manager.mode == AudioManager.MODE_IN_COMMUNICATION -> "CALL"
         manager.isMusicActive -> "MEDIA"
@@ -112,6 +116,8 @@ internal class StandbyVadEngine(
                     if(it.state != AudioRecord.STATE_INITIALIZED) { it.release(); throw AudioFailure("CAPTURE_FAILED", "Standby microphone could not start") }
                     recorder = it; activeRecorder = it; if(!running.get()) throw InterruptedException(); it.startRecording(); ring.clear(); detector.reset(); vad.reset(); keywordGate.reset(); kws?.reset()
                 }
+                if(capture.activeRecordingConfiguration?.isClientSilenced == true)
+                    throw AudioFailure("CAPTURE_FAILED","Standby microphone is silenced")
                 var read = 0
                 while(read < bytes.size && running.get()) {
                     val count = capture.read(bytes, read, bytes.size - read)
