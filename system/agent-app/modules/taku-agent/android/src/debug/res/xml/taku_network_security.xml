@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: the release file (src/main) limits cleartext to loopback. Development
+     builds load their JS bundle from Metro over the emulator host (10.0.2.2) or the LAN, as
+     they did with usesCleartextTraffic="true" before this module declared a config. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -77,7 +77,7 @@ class TakuCoreTest(unittest.TestCase):
         self.assertEqual(emulator.count('$(call inherit-product, ' + CORE + ')'), 1)
         self.assertNotIn('vendor/taku/image/taku.mk', emulator)
 
-    def test_pixel_matches_baseline_with_notebook_and_packaged_app_kit(self):
+    def test_pixel_matches_baseline_with_notebook_rea_launcher_and_packaged_app_kit(self):
         pixel = expand((ROOT / 'image/taku.mk').read_text(), PROFILES)
         kit = ROOT / 'tooling/app-kit'
         runtime_files = {'build-native.sh', 'menu-app/build.sh', 'menu-app/AndroidManifest.xml'}
@@ -92,9 +92,8 @@ class TakuCoreTest(unittest.TestCase):
             self.assertCountEqual([entry for entry in entries if '/etc/taku/app-kit/' in entry], expected)
             config['PRODUCT_COPY_FILES'] = ' '.join(entry for entry in entries if entry not in expected)
             debug_packages = config['PRODUCT_PACKAGES_DEBUG'].split()
-            self.assertEqual(debug_packages.count('TakuNotebook'), 1)
-            debug_packages.remove('TakuNotebook')
-            for package in ('TakuSurf', 'TakuSurfBrowserOverlay'):
+            # Intentional additions: Notebook, guarded REA and Surf.
+            for package in ('TakuNotebook', 'taku-rea-mcp', 'TakuSurf', 'TakuSurfBrowserOverlay'):
                 self.assertEqual(debug_packages.count(package), 1)
                 debug_packages.remove(package)
             config['PRODUCT_PACKAGES_DEBUG'] = ' '.join(debug_packages)

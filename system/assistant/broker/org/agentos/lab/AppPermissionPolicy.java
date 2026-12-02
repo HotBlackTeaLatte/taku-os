@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,19 +62,31 @@ public final class AppPermissionPolicy {
 
     static final AutoEvaluator DEFAULT_EVALUATOR = AppPermissionPolicy::evaluateAppDeterministicallyOrModel;
 
+    /** The single package and primary signing certificate behind a UID, or null when ambiguous. */
+    public interface AppIdentity {
+        JSONObject resolve(int uid);
+    }
+
+    static final AppIdentity DEFAULT_IDENTITY = AppPermissionPolicy::resolveAppIdentity;
+
     public static final class Store {
         final File file;
         final AutoEvaluator evaluator;
+        final AppIdentity identity;
         private final ReentrantLock lock = new ReentrantLock();
-        private final Map<Integer, String> uidPackageCache = new HashMap<>();
 
         public Store(File file) {
             this(file, DEFAULT_EVALUATOR);
         }
 
         public Store(File file, AutoEvaluator evaluator) {
+            this(file, evaluator, DEFAULT_IDENTITY);
+        }
+
+        public Store(File file, AutoEvaluator evaluator, AppIdentity identity) {
             this.file = file;
             this.evaluator = evaluator == null ? DEFAULT_EVALUATOR : evaluator;
+            this.identity = identity == null ? DEFAULT_IDENTITY : identity;
         }
 
         static JSONObject emptyScopes() throws Exception {
@@ -149,7 +160,9 @@ public final class AppPermissionPolicy {
             if (state.optLong("revision", -1L) < 0L) throw new IOException("INVALID_POLICY_REVISION");
             requireMode(state.optString("mode", null));
             if (!(state.opt("allowRootInYolo") instanceof Boolean)) throw new IOException("INVALID_POLICY_ROOT_FLAG");
-            if (!MODE_YOLO.equals(state.getString("mode")) && state.getBoolean("allowRootInYolo")) {
+            // "Root for all apps" was retired: taku.root always needs a grant for the specific app.
+            // A flag saved by an older build is cleared on read.
+            if (state.getBoolean("allowRootInYolo")) {
                 state.put("allowRootInYolo", false);
             }
             JSONObject grants = state.optJSONObject("grants");
@@ -356,8 +369,8 @@ public final class AppPermissionPolicy {
                 String nextMode, Boolean nextAllowRootInYolo, String origin, JSONArray installedApps)
                 throws Exception {
             requireMode(nextMode);
-            if (Boolean.TRUE.equals(nextAllowRootInYolo) && !MODE_YOLO.equals(nextMode)) {
-                throw new IOException("INVALID_ARGUMENT");
+            if (Boolean.TRUE.equals(nextAllowRootInYolo)) {
+                throw new IOException("ROOT_FOR_ALL_UNSUPPORTED");
             }
             boolean ui = "ui".equals(origin);
             try (CleanupWork.Held ignored = CleanupWork.lock(lock)) {
@@ -367,14 +380,12 @@ public final class AppPermissionPolicy {
                     if (MODE_MANUAL.equals(currentMode) && !MODE_DENY.equals(nextMode) && !MODE_MANUAL.equals(nextMode)) {
                         throw new IOException("MANUAL_MODE_LOCKED");
                     }
-                    if (MODE_YOLO.equals(nextMode) || Boolean.TRUE.equals(nextAllowRootInYolo)) {
+                    if (MODE_YOLO.equals(nextMode)) {
                         throw new IOException("PERMISSION_DENIED");
                     }
                 }
                 state.put("mode", nextMode);
-                boolean rootFlag = MODE_YOLO.equals(nextMode)
-                        && (nextAllowRootInYolo != null ? nextAllowRootInYolo : state.getBoolean("allowRootInYolo"));
-                state.put("allowRootInYolo", rootFlag);
+                state.put("allowRootInYolo", false);
                 state.put("revision", state.getLong("revision") + 1L);
                 saveLocked(state);
                 return buildSnapshot(state, installedApps, "");
@@ -452,7 +463,6 @@ public final class AppPermissionPolicy {
 
                 JSONObject pendingAutoApp = null;
                 try (CleanupWork.Held ignored = CleanupWork.lock(lock)) {
-                    if (uid >= 10000) uidPackageCache.put(uid, pkg);
                     JSONObject state = readLocked();
                     String mode = state.getString("mode");
                     boolean allowRootInYolo = state.getBoolean("allowRootInYolo");
@@ -461,6 +471,11 @@ public final class AppPermissionPolicy {
                     JSONObject grant = isGrantValidForApp(rawGrant, app) ? rawGrant : null;
                     if (rawGrant != null && grant == null) {
                         grants.remove(pkg);
+                    }
+                    // Root (God Mode and other hosts asking through the provider) follows the same
+                    // rule as the broker socket: a manual grant recorded for this exact certificate.
+                    if (SCOPE_TAKU_ROOT.equals(scope) && !isRootGrantBoundToApp(grant, app)) {
+                        grant = null;
                     }
                     if (MODE_AUTO.equals(mode) && grant == null && !MANUAL_ONLY_SCOPES.contains(scope)) {
                         pendingAutoApp = new JSONObject(app.toString());
@@ -515,21 +530,41 @@ public final class AppPermissionPolicy {
             }
         }
 
-        public boolean isRootAllowedForCachedOrProbedUid(int uid) {
+        /**
+         * A `taku.root` grant counts only when it was set manually and recorded for the app's
+         * current certificate. Unlike {@link #isGrantValidForApp}, an empty certificate on either
+         * side (multiple or rotated signers) never matches.
+         */
+        static boolean isRootGrantBoundToApp(JSONObject grant, JSONObject app) {
+            if (grant == null || !"manual".equals(grant.optString("source"))) return false;
+            String cert = app.optString("certSha256", "");
+            return !cert.isEmpty() && cert.equals(grant.optString("certSha256", ""));
+        }
+
+        /**
+         * Root-socket admission for the broker. The caller's package and signing certificate are
+         * resolved fresh on every call, never cached, and the grant must pass
+         * {@link #isRootGrantBoundToApp}. God Mode asks through the provider's `check`, which applies
+         * the same rule to the identity the provider resolves for the calling UID. A grant left
+         * behind by an uninstalled app therefore never passes to a differently signed app or a
+         * reused UID.
+         */
+        public boolean isRootAllowedForUid(int uid) {
             if (uid == 0 || uid == 1000 || uid == 2000) return true;
             if (uid < 10000) return false;
-            try (CleanupWork.Held ignored = CleanupWork.lock(lock)) {
-                JSONObject state = readLocked();
-                String mode = state.getString("mode");
-                if (MODE_DENY.equals(mode)) return false;
-                if (MODE_YOLO.equals(mode) && state.getBoolean("allowRootInYolo")) return true;
-                String pkg = uidPackageCache.get(uid);
-                if (pkg == null) pkg = resolveSinglePackageForUid(uid);
-                if (pkg == null) return false;
-                uidPackageCache.put(uid, pkg);
-                JSONObject grant = state.getJSONObject("grants").optJSONObject(pkg);
-                if (grant == null || !"manual".equals(grant.optString("source"))) return false;
-                return grant.getJSONObject("scopes").optBoolean(SCOPE_TAKU_ROOT, false);
+            try {
+                JSONObject app = identity.resolve(uid);
+                if (app == null) return false;
+                String pkg = app.optString("packageName", "");
+                String cert = app.optString("certSha256", "");
+                if (!isValidPackageName(pkg) || cert.isEmpty()) return false;
+                try (CleanupWork.Held ignored = CleanupWork.lock(lock)) {
+                    JSONObject state = readLocked();
+                    if (MODE_DENY.equals(state.getString("mode"))) return false;
+                    JSONObject grant = state.getJSONObject("grants").optJSONObject(pkg);
+                    if (!isRootGrantBoundToApp(grant, app)) return false;
+                    return grant.getJSONObject("scopes").optBoolean(SCOPE_TAKU_ROOT, false);
+                }
             } catch (Exception failClosed) {
                 return false;
             }
@@ -565,7 +600,7 @@ public final class AppPermissionPolicy {
     private AppPermissionPolicy() {}
 
     public static boolean isRootSocketAllowed(int uid) {
-        return store.isRootAllowedForCachedOrProbedUid(uid);
+        return store.isRootAllowedForUid(uid);
     }
 
     public static JSONObject control(JSONObject input, int peerUid) throws Exception {
@@ -678,21 +713,31 @@ public final class AppPermissionPolicy {
                 "Network-capable third-party app; manual approval required.");
     }
 
-    static String resolveSinglePackageForUid(int uid) {
+    /**
+     * Resolves a UID through PackageManager in the broker process, hashing the primary signing
+     * certificate the same way as the provider-side catalog (`AppPermissionCatalog`).
+     */
+    static JSONObject resolveAppIdentity(int uid) {
         try {
-            String out = TaskBroker.command("/system/bin/cmd", "package", "list", "packages", "--uid", Integer.toString(uid));
-            String found = null;
-            for (String line : out.split("\\R")) {
-                line = line.trim();
-                if (!line.startsWith("package:")) continue;
-                String rest = line.substring("package:".length()).trim();
-                int space = rest.indexOf(' ');
-                String pkg = space > 0 ? rest.substring(0, space) : rest;
-                if (found != null && !found.equals(pkg)) return null;
-                found = pkg;
-            }
-            return Store.isValidPackageName(found) ? found : null;
-        } catch (Exception ignored) {
+            Object pm = Class.forName("android.app.ActivityThread").getMethod("getPackageManager").invoke(null);
+            Class<?> api = Class.forName("android.content.pm.IPackageManager");
+            String[] packages = (String[]) api.getMethod("getPackagesForUid", int.class).invoke(pm, uid);
+            if (packages == null || packages.length != 1 || !Store.isValidPackageName(packages[0])) return null;
+            final int getSigningCertificates = 0x08000000;
+            Object info = api.getMethod("getPackageInfo", String.class, long.class, int.class)
+                    .invoke(pm, packages[0], (long) getSigningCertificates, uid / 100000);
+            if (!(info instanceof android.content.pm.PackageInfo)) return null;
+            android.content.pm.PackageInfo pkg = (android.content.pm.PackageInfo) info;
+            if (pkg.applicationInfo == null || pkg.applicationInfo.uid != uid || pkg.signingInfo == null) return null;
+            android.content.pm.Signature[] signers = pkg.signingInfo.hasMultipleSigners()
+                    ? pkg.signingInfo.getApkContentsSigners()
+                    : pkg.signingInfo.getSigningCertificateHistory();
+            if (signers == null || signers.length != 1) return null;
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray());
+            StringBuilder cert = new StringBuilder(digest.length * 2);
+            for (byte b : digest) cert.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+            return new JSONObject().put("packageName", packages[0]).put("certSha256", cert.toString());
+        } catch (Throwable unavailable) {
             return null;
         }
     }

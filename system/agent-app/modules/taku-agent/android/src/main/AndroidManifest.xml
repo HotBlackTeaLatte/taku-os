@@ -5,7 +5,7 @@
       <category android:name="android.intent.category.DEFAULT" />
     </intent>
   </queries>
-  <application>
+  <application android:networkSecurityConfig="@xml/taku_network_security">
     <activity android:name="org.agentos.agent.bridge.SystemAiEntryActivity" android:exported="true"
       android:label="@string/taku_ai_title" android:icon="@drawable/taku_ai_settings"
       android:theme="@android:style/Theme.NoDisplay">
@@ -18,5 +18,8 @@
       <meta-data android:name="com.android.settings.summary" android:resource="@string/taku_ai_summary" />
       <meta-data android:name="com.android.settings.order" android:value="-50" />
     </activity>
+    <!-- Not exported: started only by the system Taku Assistant with the console URL. -->
+    <activity android:name="org.agentos.agent.bridge.MagpieConsoleActivity" android:exported="false"
+      android:excludeFromRecents="true" android:label="Magpie" />
   </application>
 </manifest>

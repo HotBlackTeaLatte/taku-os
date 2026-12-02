@@ -58,6 +58,24 @@ public final class TaskBroker {
                         .toString());
     }
 
+    private interface Binding { void bind() throws IOException; }
+
+    private static void bindEarly(String name, Binding binding) throws IOException {
+        try { binding.bind(); }
+        catch (IOException taken) { throw new IOException(name + " is held by another process; retrying on restart", taken); }
+    }
+
+    private static void waitForUnlock() throws InterruptedException {
+        while (true) {
+            try {
+                if (command("/system/bin/am", "get-started-user-state", "0").contains("RUNNING_UNLOCKED")) return;
+            } catch (Exception notReady) {
+                // Activity manager not ready yet.
+            }
+            Thread.sleep(3000);
+        }
+    }
+
     static String command(String... a) throws Exception {
         if (CleanupWork.active())
             return BoundedCommand.run(new File("/data/local/agentos/cleanup-output"), CleanupWork.timeout(), a);
@@ -134,6 +152,14 @@ public final class TaskBroker {
     }
 
     public static void main(String[] args) throws Exception {
+        // Any app can bind an abstract socket name, and apps can run before the user unlocks. Take
+        // the broker's names first, then wait for credential-encrypted storage.
+        bindEarly("taku-agent-account", AccountBridge::bindEarly);
+        bindEarly("taku-agent-native", NativeBridge::bindEarly);
+        try { AudioConfigBridge.bindEarly(); } catch (IOException unavailable) { System.err.println("audio config socket unavailable: " + unavailable); }
+        waitForUnlock();
+        try { command("/system_ext/bin/taku-runtime-start", "broker-setup"); }
+        catch (Exception setup) { System.err.println("broker setup failed: " + setup.getMessage()); }
         ROOT.mkdirs();
         TASKS.mkdirs();
         guard = new FileOutputStream(new File(ROOT, "broker.lock"));

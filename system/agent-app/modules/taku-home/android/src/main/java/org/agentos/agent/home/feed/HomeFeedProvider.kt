@@ -24,7 +24,9 @@ class HomeFeedProvider : ContentProvider() {
     val out = Bundle()
     val callerUid = Binder.getCallingUid()
     val appCtx = context
-    if (appCtx != null && !org.agentos.agent.home.TakuCallerAccess.isAllowed(appCtx, callerUid)) {
+    // Asking Taku about a card writes the Agent's composer draft, which the gateway keeps to root.
+    val scope = if (method == "feed/ask-taku") "taku.root" else "taku.control"
+    if (appCtx != null && !org.agentos.agent.home.TakuCallerAccess.isAllowed(appCtx, callerUid, scope)) {
       out.putString("result", JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Home feed access denied by App Permission Center").toString())
       return out
     }

@@ -6,7 +6,7 @@ The selected client is FlClash 0.9.0 (a mihomo client). The official ARM64 APK U
 
 Subscriptions, node keys, and Agent login data stay exclusively in their respective private phone data directories, never in APKs, source code, images, or reports. First use still requires importing personal configuration and confirming Android VPN authorization. This phone's existing subscription URL returned HTTP 403 on both phone and computer, so it temporarily uses a local configuration verified with real network access; automatic subscription updates have not been restored.
 
-The Agent's native runtime reads `/data/local/agentos/network-proxy`, currently `http://127.0.0.1:7890`. This points to FlClash on the phone, without a computer IP, ADB reverse, or USB networking. When the launcher first detects the client and no private proxy setting exists, it writes this local default; existing settings are preserved.
+The Agent's native runtime reads `/data/local/agentos/network-proxy`, currently `http://127.0.0.1:7890`. This points to FlClash on the phone, without a computer IP, ADB reverse, or USB networking. The default is written automatically only when `com.follow.clash` is the ROM's preinstalled system package (a package name alone can be claimed by any app); the marker `/data/local/agentos/network-proxy.auto` records that, and an automatic setting is removed once the system FlClash is gone. An explicitly written setting is never changed.
 
 Phone settings enable always-on VPN, a background battery-optimization exemption, and app autorun. VPN bypass remains allowed, and “Block connections without VPN” is disabled so captive-portal login on hotel and similar networks can still work. FlClash's port must match the Agent's private proxy address.
 

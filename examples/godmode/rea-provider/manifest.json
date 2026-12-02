@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "org.taku.rea",
   "name": "REA",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "type": "tool-provider",
   "minHostVersion": "1.0.0",
   "targets": [
@@ -32,7 +32,7 @@
     "version": "24.22.2"
   },
   "mcp": {
-    "command": "/data/local/agentos/rea-pack/bin/rea-mcp",
+    "command": "/system_ext/bin/taku-rea-mcp",
     "args": [],
     "env": {
       "LD_LIBRARY_PATH": "/data/local/agentos/rea-pack/lib:/system/lib64:/vendor/lib64",

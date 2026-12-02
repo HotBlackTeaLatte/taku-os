@@ -32,6 +32,7 @@ PRODUCT_PACKAGES_DEBUG += \
     taku-adb \
     taku-rea-pack \
     taku-rea-provision \
+    taku-rea-mcp \
     taku-rea-pack-config \
     TakuGodMode \
     agentos-virtual-display \

@@ -16,10 +16,24 @@ final class AudioConfigBridge {
  private static final String GEMINI_LIVE_PROFILE="gemini-live";
  private static final Set<String> LIVE_PROFILES=Set.of(DEFAULT_LIVE_PROFILE,GEMINI_LIVE_PROFILE);
  private static boolean started;
+ private static LocalServerSocket early;
+ /** Takes the socket name before the user unlocks, so an app can't hold it first (see TaskBroker). */
+ static synchronized void bindEarly()throws java.io.IOException { if(early==null&&!started)early=new LocalServerSocket("taku-audio-config"); }
  static synchronized void start()throws Exception {
-  if(started)return;LocalServerSocket server=new LocalServerSocket("taku-audio-config");started=true;
-  Thread accept=new Thread(()->{while(true)try{LocalSocket socket=server.accept();Thread worker=new Thread(()->serve(socket),"audio-config-peer");worker.setDaemon(true);worker.start();}catch(Exception e){break;}},"audio-config-listener");accept.setDaemon(true);accept.start();
+  if(started)return;LocalServerSocket server=early!=null?early:new LocalServerSocket("taku-audio-config");early=null;started=true;
+  Thread accept=new Thread(()->{while(true){LocalSocket socket;try{socket=server.accept();}catch(Exception e){break;}
+   try{REQUESTS.execute(()->serve(socket));}catch(RejectedExecutionException busy){closeQuietly(socket);}}},"audio-config-listener");accept.setDaemon(true);accept.start();
  }
+ /**
+  * Any app can connect to the abstract socket, so connections are checked and answered by a small
+  * bounded pool and refused when it is full, never by a thread each. Only the audio host passes
+  * the check; its long-lived subscriptions get their own threads, at most [MAX_SUBSCRIPTIONS].
+  */
+ static final int REQUEST_WORKERS=4,REQUEST_QUEUE=16,MAX_SUBSCRIPTIONS=4;
+ private static final ExecutorService REQUESTS=new ThreadPoolExecutor(REQUEST_WORKERS,REQUEST_WORKERS,0,TimeUnit.SECONDS,
+  new ArrayBlockingQueue<>(REQUEST_QUEUE),r->{Thread t=new Thread(r,"audio-config-peer");t.setDaemon(true);return t;});
+ static final Semaphore SUBSCRIPTIONS=new Semaphore(MAX_SUBSCRIPTIONS);
+ private static void closeQuietly(LocalSocket socket){try{socket.close();}catch(IOException ignored){}}
  private static boolean trusted(int uid)throws Exception {
   Object pm=Class.forName("android.app.ActivityThread").getDeclaredMethod("getPackageManager").invoke(null);
   Class<?> api=Class.forName("android.content.pm.IPackageManager");
@@ -232,7 +246,8 @@ final class AudioConfigBridge {
   };
  }
  private static void serve(LocalSocket socket) {
-  try(LocalSocket s=socket){
+  boolean handedOff=false;
+  try{LocalSocket s=socket;
    if(!trusted(s.getPeerCredentials().getUid()))return;
    s.setSoTimeout(5000);InputStream input=s.getInputStream();ByteArrayOutputStream request=new ByteArrayOutputStream();int value;
    while((value=input.read())!=-1&&value!=10){if(request.size()>=16384)return;request.write(value);}
@@ -257,8 +272,17 @@ final class AudioConfigBridge {
     }
     s.getOutputStream().write((response.toString()+"\n").getBytes(StandardCharsets.UTF_8));return;
    }
+   if(!SUBSCRIPTIONS.tryAcquire())return;
+   Thread stream;
+   try{stream=new Thread(()->{try{subscribe(socket);}finally{SUBSCRIPTIONS.release();}},"audio-config-subscriber");stream.setDaemon(true);stream.start();}
+   catch(Throwable unavailable){SUBSCRIPTIONS.release();throw unavailable;}
+   handedOff=true;
+  }catch(Exception ignored){}finally{if(!handedOff)closeQuietly(socket);}
+ }
+ private static void subscribe(LocalSocket s){
+  try(s){
    BlockingQueue<String> queue=new ArrayBlockingQueue<>(16);attach(s,queue);
    while(true){String next=queue.poll(2,TimeUnit.SECONDS);if(next==null)next=snapshot().toString();s.getOutputStream().write((next+"\n").getBytes(StandardCharsets.UTF_8));s.getOutputStream().flush();}
-  }catch(Exception ignored){}finally{subscribers.remove(socket);}
+  }catch(Exception ignored){}finally{subscribers.remove(s);}
  }
 }

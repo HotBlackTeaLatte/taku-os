@@ -148,6 +148,12 @@ sh_binary {
     system_ext_specific: true,
 }
 
+sh_binary {
+    name: "taku-rea-mcp",
+    src: "system/plugins/taku-rea-mcp",
+    system_ext_specific: true,
+}
+
 prebuilt_etc {
     name: "taku-rea-pack-config",
     src: "system/plugins/rea-pack.conf",

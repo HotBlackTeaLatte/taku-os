@@ -14,6 +14,9 @@ cli=${TAKU_PLUGIN_CLI:-/system_ext/bin/taku-plugin}
 packcli=${TAKU_REA_PACK_CLI:-/system_ext/bin/taku-rea-pack}
 pack=$root/rea-pack
 tmp=$root/tmp
+retired=$root/rea-boot-autostart-retired
+# While this file exists, taku-rea-mcp starts REA without the root frida-server.
+hold=${TAKU_REA_HOLD:-$root/rea-provision.hold}
 
 say() {
     echo "taku-rea-provision: $*" >&2
@@ -90,6 +93,9 @@ else
     rm -f "$archive" "$lock"
 fi
 
+# A hold left behind by an interrupted run must not keep Frida off for good.
+rm -f "$hold"
+
 if [ -d "$provider" ] && [ -x "$cli" ]; then
     # Wait for the God Mode daemon instead of racing it during boot.
     attempt=0
@@ -101,11 +107,43 @@ if [ -d "$provider" ] && [ -x "$cli" ]; then
         fi
         sleep 2
     done
-    if ! printf '%s' "$out" | grep -q '"id":"org.taku.rea"'; then
-        say "registering REA provider"
-        "$cli" godmode install "$provider" >/dev/null || say "provider install failed"
+    # REA is off unless the user or Agent turns it on
+    # (`taku-plugin godmode enable org.taku.rea`); boot never enables it.
+    # God Mode starts here at the same time and loads the registered copy first; it refuses to
+    # start REA from any manifest but the ROM launcher's (AndroidServer.ROM_LAUNCHERS), so an
+    # older registration can't launch the unguarded root frida-server before this runs.
+    # Builds before this change enabled it on every boot, so switch it off once. The marker is
+    # written only after the switch-off succeeded; a failure exits non-zero and is retried.
+    if printf '%s' "$out" | grep -q '"id":"org.taku.rea"'; then
+        if [ ! -f "$retired" ]; then
+            say "turning off REA boot autostart once; enable it explicitly when needed"
+            "$cli" godmode disable org.taku.rea >/dev/null 2>&1 || {
+                say "could not disable REA; migration will retry"
+                exit 1
+            }
+            mkdir -p "$root" && : > "$retired"
+        fi
+        # A newer shipped manifest replaces the registered copy and keeps its on/off state.
+        "$cli" godmode install "$provider" >/dev/null 2>&1 || true
+    else
+        say "registering REA provider (off by default)"
+        # God Mode registers a new provider enabled and starts it for the MCP handshake. The
+        # hold keeps that start from launching the root frida-server; REA is switched off
+        # right after, and the hold is removed even if this script fails.
+        mkdir -p "$root"
+        : > "$hold"
+        trap 'rm -f "$hold"' EXIT
+        if "$cli" godmode install "$provider" >/dev/null; then
+            "$cli" godmode disable org.taku.rea >/dev/null 2>&1 || {
+                say "could not disable REA after install; migration will retry"
+                exit 1
+            }
+            mkdir -p "$root" && : > "$retired"
+        else
+            say "provider install failed"
+        fi
+        rm -f "$hold"
     fi
-    "$cli" godmode enable org.taku.rea >/dev/null 2>&1 || true
 fi
 
 say "provisioning complete"

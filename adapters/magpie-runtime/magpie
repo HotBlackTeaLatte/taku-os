@@ -27,6 +27,20 @@ if [ "${1-}" = serve ]; then
         /system/bin/iptables -w 2 -I OUTPUT -o lo -p tcp --dport 3425 -j taku_ai
     /system/bin/iptables -w 2 -C OUTPUT -o lo -p tcp --dport 3426 -j taku_ai 2>/dev/null || \
         /system/bin/iptables -w 2 -I OUTPUT -o lo -p tcp --dport 3426 -j taku_ai
+    # The admin console (3430) is gated only by web.key; keep it to root, system and TakuAgent,
+    # whose non-exported console activity is the only place the key is shown.
+    agent_uid=$(stat -c %u /data/user_de/0/org.agentos.agent 2>/dev/null || true)
+    /system/bin/iptables -w 2 -N taku_ai_web 2>/dev/null || true
+    /system/bin/iptables -w 2 -F taku_ai_web
+    /system/bin/iptables -w 2 -A taku_ai_web -m owner --uid-owner 0 -j RETURN
+    /system/bin/iptables -w 2 -A taku_ai_web -m owner --uid-owner 1000 -j RETURN
+    case "$agent_uid" in
+        1[0-9][0-9][0-9][0-9]|[2-9][0-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9][0-9]*)
+            /system/bin/iptables -w 2 -A taku_ai_web -m owner --uid-owner "$agent_uid" -j RETURN ;;
+    esac
+    /system/bin/iptables -w 2 -A taku_ai_web -p tcp -j REJECT --reject-with tcp-reset
+    /system/bin/iptables -w 2 -C OUTPUT -o lo -p tcp --dport 3430 -j taku_ai_web 2>/dev/null || \
+        /system/bin/iptables -w 2 -I OUTPUT -o lo -p tcp --dport 3430 -j taku_ai_web
 fi
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$TMPDIR"
 mkdir -p "$XDG_CONFIG_HOME/magpie"
@@ -41,7 +55,8 @@ if [ -f "$proxy" ]; then
 fi
 export NO_PROXY=127.0.0.1,localhost,::1
 key=/data/local/agentos/magpie/web.key
-if [ ! -s "$key" ]; then
+# A fresh admin key on every Magpie start: a console link seen earlier stops working after restart.
+if [ "${1-}" = serve ] || [ ! -s "$key" ]; then
     od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$key.tmp"
     mv "$key.tmp" "$key"
 fi

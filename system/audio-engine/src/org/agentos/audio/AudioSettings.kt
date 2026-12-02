@@ -53,18 +53,22 @@ internal data class AudioSettingsSnapshot(
 }
 
 internal sealed class AudioSettingsCommand {
+    /** Saves, replaces or removes a provider key: trusted callers only, never a Permission Center grant. */
+    open val isCredential: Boolean get() = false
     object Read : AudioSettingsCommand()
     class SaveFalKey(private val key: String) : AudioSettingsCommand() {
+        override val isCredential get() = true
         internal fun addKey(request: JSONObject) { request.put("key", key) }
         override fun toString() = "SaveFalKey([redacted])"
     }
-    object RemoveFalKey : AudioSettingsCommand()
+    object RemoveFalKey : AudioSettingsCommand() { override val isCredential get() = true }
     data class SelectFalModel(val model: String) : AudioSettingsCommand()
     class SaveLiveKey(private val key: String) : AudioSettingsCommand() {
+        override val isCredential get() = true
         internal fun addKey(request: JSONObject) { request.put("key", key) }
         override fun toString() = "SaveLiveKey([redacted])"
     }
-    object RemoveLiveKey : AudioSettingsCommand()
+    object RemoveLiveKey : AudioSettingsCommand() { override val isCredential get() = true }
     data class SelectLiveProvider(val provider: AudioLiveProvider) : AudioSettingsCommand()
     data class SetAudioEnabled(val enabled: Boolean) : AudioSettingsCommand()
     data class ConfigureReading(val language: String, val voiceId: String, val speed: Double) : AudioSettingsCommand()

@@ -52,7 +52,17 @@ command is also the host-side test entry when a compile host supplies
 
 ## Frida bridge
 
-`bin/rea-mcp` starts the loopback-only Frida server before REA. The REA runtime
+The provider command is the ROM launcher `/system_ext/bin/taku-rea-mcp` (source:
+`system/plugins/taku-rea-mcp`); the pack's own `bin/rea-mcp` is not used on Taku OS.
+The launcher first limits loopback TCP port 27042 to UID 0 with the `taku_frida`
+iptables chain, because Android shares loopback with every app and frida-server
+runs as root. It then starts the Frida server and stops it when REA exits. If
+the firewall cannot be installed, REA starts without Frida. REA is off by default
+and never starts at boot; enable it with `taku-plugin godmode enable org.taku.rea`.
+God Mode starts a newly registered provider once for its MCP handshake, so boot
+provisioning creates `/data/local/agentos/rea-provision.hold` while it registers REA
+and switches it off; the launcher starts REA without Frida while that file exists.
+The REA runtime
 uses `REA_FRIDA_REMOTE=127.0.0.1:27042` for Frida discovery and sessions, and
 `REA_FRIDA_JAVA_BRIDGE` loads a compiled `frida-java-bridge` runner before each
 user script. This avoids the Android 17 local-backend `libart` loading path while

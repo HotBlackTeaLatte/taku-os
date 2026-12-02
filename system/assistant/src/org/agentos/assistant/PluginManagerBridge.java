@@ -4,6 +4,7 @@ import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +18,8 @@ final class PluginManagerBridge {
     static JSONObject execute(JSONObject input) {
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(new LocalSocketAddress("taku-godmode", LocalSocketAddress.Namespace.ABSTRACT));
+            // Any app can bind an abstract name first; only the root God Mode host is trusted.
+            if (socket.getPeerCredentials().getUid() != 0) throw new IOException("GODMODE_UNAVAILABLE");
             socket.setSoTimeout(45000);
             BufferedWriter output = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
             output.write(input.toString());

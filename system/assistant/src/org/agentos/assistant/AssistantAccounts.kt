@@ -15,12 +15,24 @@ import org.json.JSONObject
 internal object AssistantAccounts {
     private const val MAX_KEY_BYTES = 16_384
 
-    /** Opens the upstream Magpie console; its one-time access link never leaves this process. */
+    private const val CONSOLE_PACKAGE = "org.agentos.agent"
+    private const val CONSOLE_ACTIVITY = "org.agentos.agent.bridge.MagpieConsoleActivity"
+    private const val CONSOLE_URL = "org.agentos.agent.extra.MAGPIE_CONSOLE_URL"
+
+    /**
+     * Opens the upstream Magpie console. Its link carries Magpie's admin key (rotated on every
+     * Magpie start), so it goes only to TakuAgent's non-exported console activity by explicit
+     * intent, never to a browser, and only when TakuAgent carries this app's signature.
+     */
     @JvmStatic
     fun openMagpie(context: Context) {
+        if (context.packageManager.checkSignatures(context.packageName, CONSOLE_PACKAGE) != android.content.pm.PackageManager.SIGNATURE_MATCH)
+            throw IOException("MAGPIE_MANAGEMENT_UNAVAILABLE")
         val uri = try { magpieManagement() } catch (_: Exception) { throw IOException("MAGPIE_MANAGEMENT_UNAVAILABLE") }
-        try { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        catch (_: android.content.ActivityNotFoundException) { throw IOException("BROWSER_UNAVAILABLE") }
+        val console = Intent().setClassName(CONSOLE_PACKAGE, CONSOLE_ACTIVITY)
+            .putExtra(CONSOLE_URL, uri.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { context.startActivity(console) }
+        catch (_: android.content.ActivityNotFoundException) { throw IOException("MAGPIE_MANAGEMENT_UNAVAILABLE") }
     }
 
     @JvmStatic

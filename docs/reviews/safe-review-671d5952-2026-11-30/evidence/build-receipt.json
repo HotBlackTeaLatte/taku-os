@@ -1,0 +1,22 @@
+{
+  "commit": "671d595234532640173a1bf635d052f2cb509b83",
+  "host": "x86_64 Linux, 64 vCPU, 251 GiB memory",
+  "target": "ARM64 Android components, API 36 build SDK; Android 17/API 37 emulator",
+  "cloudRun": "/mnt/taku-build/runs/safe-review-8ea8dc7b-20261130",
+  "exitCode": 0,
+  "agentBuild": "BUILD SUCCESSFUL in 2m 49s; 970 tasks (938 executed, 32 up-to-date)",
+  "buildInputsManifestSha256": "cf10cd35344917e78883ccf8eff3b49404c6e403bcf6efb0b78e52cd509f28db",
+  "artifactSha256": {
+    "TakuAgent.apk": "eff8d19466c9823dfd81dd4d4e821503fe2af23c312ea59a7d2139adddee0348",
+    "AgentOSAssistant.apk": "c04e72d84c6c32b16c745626ccd8909200c2b4759efdc087e92d0cb1dc8bc29d",
+    "TakuAudioEngine.apk": "0b515a012b2d72e4bf9555198c41aa6ba49d58243b149bacd266b52db278a651",
+    "TakuGodMode.apk": "0f360584846c8e702d1435727745c79deb0f81a95e1056af6103b9858537ffe2",
+    "TakuClock.apk": "a8d843ea1a3e00da98343c1ce6fe7d5cc9f0b74f10b246e43d548da13d1491d3",
+    "TakuWeather.apk": "c5da1dcd255c4471866ff5e554cd3ecddf977cf49069b8eb79dbe0dc2b3965fe",
+    "task-broker.jar": "e238ae06279b6d432c1be7becd88d381e248f12b0446a6fbdcd37ab28704dcf2",
+    "taku-godmode-host.jar": "ab69bc3d87b64da0a33da06904aed792934947c63e73a9eda2212437e8f7cee1",
+    "audio-bridge.jar": "2b8443b4f1d2bc68382faba07122e954de00803de47f4108c03de2e00887ce08"
+  },
+  "audioCache": "Reused earlier cloud output; verified all 89 input hashes and both output hashes against this checkout",
+  "cloudStopped": "TERMINATED"
+}

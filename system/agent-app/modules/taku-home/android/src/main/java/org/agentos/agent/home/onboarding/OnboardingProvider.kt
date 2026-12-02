@@ -91,7 +91,9 @@ class OnboardingProvider : ContentProvider() {
           if (service == OnboardingService.CHATGPT && p.has("key")) throw OnboardingException("UNSUPPORTED_PARAMETER", "chatgpt signs in through the official page; no key")
           repo.connect(service, if (p.isNull("key")) null else p.optString("key"))
         }
-        "onboarding/cancel-sign-in" -> { only(); repo.cancelSignIn() }
+        // Cancelling a sign-in is an account change; the Agent gateway keeps account/login/* to
+        // root as well.
+        "onboarding/cancel-sign-in" -> { only(); credentials(); repo.cancelSignIn() }
         "onboarding/finish" -> { only(); repo.perform(OnboardingAction.FINISH) }
         "onboarding/dismiss" -> { only(); repo.dismiss() }
         "onboarding/explore" -> { only(); repo.perform(OnboardingAction.EXPLORE) }

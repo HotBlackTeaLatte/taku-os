@@ -136,6 +136,23 @@ public final class ManagerTest {
             fails("NOT_FOUND", () -> manager.show(id));
         }
         try (PluginManager manager = new PluginManager(root)) { check(manager.list().size() == 2, "remove persisted"); }
-        System.out.println("PASS: manifest, install, zip, upgrade recovery, explicit rollback, reload recovery, remove, concurrency and restart");
+        // A pinned id never starts from a copy with another command: not at load, not on enable.
+        String pinned = "org.example.statusbar";
+        try (PluginManager manager = new PluginManager(root, new JvmPluginLoader(), Map.of(pinned, "/system_ext/bin/pinned-launcher"))) {
+            Map<String,Object> held = manager.show(pinned);
+            check(!"started".equals(held.get("state")) && String.valueOf(held.get("error")).contains("may only start through /system_ext/bin/pinned-launcher"), "unpinned copy is not started at load");
+            check(manager.show("org.example.launcher").get("state").equals("started"), "other plugins still start");
+            fails("UNPINNED_LAUNCHER", () -> manager.enable(pinned));
+            check(manager.disable(pinned).get("enabled").equals(false), "unpinned copy can still be switched off");
+        }
+        // The ROM's REA manifest runs through its launcher; the pre-launcher manifest does not.
+        Path rea = Path.of("system/plugins/rea-provider"), legacy = base.resolve("rea-legacy");
+        copy(rea, legacy); copy(rea.resolve("skills/rea"), legacy.resolve("skills/rea"));
+        Files.writeString(legacy.resolve("manifest.json"), Files.readString(rea.resolve("manifest.json"))
+                .replace("\"/system_ext/bin/taku-rea-mcp\"", "\"/data/local/agentos/rea-pack/bin/rea-mcp\""));
+        Map<String,String> romLaunchers = Map.of("org.taku.rea", "/system_ext/bin/taku-rea-mcp");
+        PluginManager.requireLauncher(romLaunchers, Manifest.read(rea));
+        fails("UNPINNED_LAUNCHER", () -> PluginManager.requireLauncher(romLaunchers, Manifest.read(legacy)));
+        System.out.println("PASS: manifest, install, zip, upgrade recovery, explicit rollback, reload recovery, remove, concurrency, restart and pinned launchers");
     }
 }

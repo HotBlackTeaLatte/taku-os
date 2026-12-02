@@ -1,7 +1,10 @@
 package org.taku.widgets;
 public final class DataProvider extends android.content.ContentProvider {
  @Override public boolean onCreate(){return true;}
- @Override public android.os.Bundle call(String method,String arg,android.os.Bundle extras){android.os.Bundle out=new android.os.Bundle();long token=android.os.Binder.clearCallingIdentity();try{
+ @Override public android.os.Bundle call(String method,String arg,android.os.Bundle extras){android.os.Bundle out=new android.os.Bundle();
+  // Now-playing data, media control and the saved location are not for every app: check the caller first.
+  if(!org.taku.widgetkit.CallerAccess.allowed(getContext(),android.os.Binder.getCallingUid())){out.putString("result",org.taku.widgetkit.CallerAccess.denied());return out;}
+  long token=android.os.Binder.clearCallingIdentity();try{
   org.json.JSONObject result;
   if("get".equals(method))result=ClockData.read(getContext());
   else if("command".equals(method)){String command=new org.json.JSONObject(arg==null?"{}":arg).getString("command");if("alarms".equals(command)) {

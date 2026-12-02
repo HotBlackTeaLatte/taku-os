@@ -7,8 +7,19 @@ import java.nio.charset.StandardCharsets;
 
 /** Read-only RAM snapshot endpoint. No task queue, model calls, or credential file access. */
 final class AccountBridge {
+    private static LocalServerSocket early;
+
+    /** Takes the socket name before the user unlocks, so an app can't hold it first (see TaskBroker). */
+    static synchronized void bindEarly() throws java.io.IOException {
+        if (early == null) early = new LocalServerSocket("taku-agent-account");
+    }
+
     static void start() throws Exception {
-        LocalServerSocket server = new LocalServerSocket("taku-agent-account");
+        LocalServerSocket server;
+        synchronized (AccountBridge.class) {
+            server = early != null ? early : new LocalServerSocket("taku-agent-account");
+            early = null;
+        }
         Thread reader =
                 new Thread(
                         () -> {

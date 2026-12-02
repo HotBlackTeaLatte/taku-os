@@ -117,10 +117,24 @@ final class NativeBridge {
  static void start()throws Exception {
   SessionRemovalRuntime.initialize();
   try (CleanupWork.Held held5 = lock()) {
-  if(started)return;WorkspaceExecutionRuntime.initialize();LocalServerSocket server=new LocalServerSocket("taku-agent-native");started=true;
+  if(started)return;WorkspaceExecutionRuntime.initialize();LocalServerSocket server=early!=null?early:new LocalServerSocket(SOCKET);early=null;started=true;
   try{AudioConfigBridge.start();}catch(Exception unavailable){System.err.println("audio config bridge unavailable");}
-  Thread listener=new Thread(()->{while(true)try{LocalSocket socket=server.accept();Thread worker=new Thread(()->serve(socket),"native-ui-rpc");worker.setDaemon(true);worker.start();}catch(Exception ignored){break;}},"native-ui-listener");listener.setDaemon(true);listener.start();
+  // Root and system keep a thread per connection (session streams stay open). Shell and apps,
+  // which may only reach plugin operations, share small bounded pools so they can't exhaust the broker.
+  ExecutorService shell=boundedPool("native-shell-rpc"),apps=boundedPool("native-app-rpc");
+  Thread listener=new Thread(()->{while(true){LocalSocket socket;try{socket=server.accept();}catch(Exception ignored){break;}
+   int uid;try{uid=socket.getPeerCredentials().getUid();}catch(Exception unreadable){closeQuietly(socket);continue;}
+   if(uid==0||uid==1000){Thread worker=new Thread(()->serve(socket),"native-ui-rpc");worker.setDaemon(true);worker.start();continue;}
+   try{(uid==2000?shell:apps).execute(()->serve(socket));}catch(RejectedExecutionException busy){closeQuietly(socket);}}},"native-ui-listener");listener.setDaemon(true);listener.start();
  } }
+ static final String SOCKET="taku-agent-native";
+ private static LocalServerSocket early;
+ /** Takes the socket name before the user unlocks, so an app can't hold it first (see TaskBroker). */
+ static synchronized void bindEarly()throws IOException { if(early==null&&!started)early=new LocalServerSocket(SOCKET); }
+ private static ExecutorService boundedPool(String name){
+  return new ThreadPoolExecutor(2,2,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(8),r->{Thread t=new Thread(r,name);t.setDaemon(true);return t;});
+ }
+ private static void closeQuietly(LocalSocket socket){try{socket.close();}catch(IOException ignored){}}
  static String read(InputStream in,int limit)throws IOException {
   ByteArrayOutputStream out=new ByteArrayOutputStream();
   byte[] buffer=new byte[4096];
@@ -145,11 +159,19 @@ final class NativeBridge {
   if (uid == 0 || uid == 1000) return true;
   return pluginClient(input) && (uid == 2000 || permissionProvider.test(uid));
  }
+ static final int MAX_REQUEST=2_000_000;
+ static final int MAX_APP_REQUEST=64*1024;
+ /**
+  * Root, system and shell send up to 2 MB. An app is checked against the Permission Center before
+  * anything is read, and may then send one small plugin request.
+  */
  static JSONObject readAuthorizedRequest(InputStream stream, int uid, java.util.function.IntPredicate permissionProvider) throws Exception {
-  JSONObject input=new JSONObject(read(stream, 2_000_000));
-  return isCallerAuthorized(uid,input,permissionProvider) ? input : null;
+  boolean privileged=uid==0||uid==1000||uid==2000;
+  if(!privileged&&!(uid>=10000&&permissionProvider.test(uid)))return null;
+  JSONObject input=new JSONObject(read(stream, privileged?MAX_REQUEST:MAX_APP_REQUEST));
+  return isCallerAuthorized(uid,input,privileged?permissionProvider:granted->true) ? input : null;
  }
- static void serve(LocalSocket socket){try(LocalSocket s=socket){int uid=s.getPeerCredentials().getUid();s.setSoTimeout(45000);JSONObject input=readAuthorizedRequest(s.getInputStream(),uid,AppPermissionPolicy::isRootSocketAllowed);if(input==null)return;if("subscribeSession".equals(input.optString("op"))){serveSession(s,input);return;}JSONObject answer;
+ static void serve(LocalSocket socket){try(LocalSocket s=socket){int uid=s.getPeerCredentials().getUid();s.setSoTimeout(uid==0||uid==1000||uid==2000?45000:5000);JSONObject input=readAuthorizedRequest(s.getInputStream(),uid,AppPermissionPolicy::isRootSocketAllowed);if(input==null)return;if("subscribeSession".equals(input.optString("op"))){serveSession(s,input);return;}JSONObject answer;
   try { switch(input.getString("op")){
    case "state":answer=state(input.optString("threadId"));break;
    case "pendingPhoneQuestions":answer=pendingPhoneQuestions();break;

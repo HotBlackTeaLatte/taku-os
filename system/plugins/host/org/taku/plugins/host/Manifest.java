@@ -12,6 +12,8 @@ final class Manifest {
     private Manifest(Map<String,Object> data, String id, String version, String dex, String className) {
         this.data = data; this.id = id; this.version = version; this.dex = dex; this.className = className; this.provider = dex == null;
     }
+    /** A tool provider's MCP command, or null for a code plugin. */
+    String mcpCommand() { return provider ? (String)((Map<?,?>)data.get("mcp")).get("command") : null; }
     @SuppressWarnings("unchecked")
     static Manifest read(Path root) throws PluginException {
         try {

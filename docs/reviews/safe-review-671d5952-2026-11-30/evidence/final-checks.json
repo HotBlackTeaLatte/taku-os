@@ -1,0 +1,13 @@
+{
+  "allServicesRunning": true,
+  "permissionModePreserved": true,
+  "selinuxEnforcing": true,
+  "proxyStillAbsent": true,
+  "finishedAtDeviceTime": "2026-11-30T01:30:52-04:00",
+  "adbRestoredToShell": true,
+  "home": true,
+  "permissions": true,
+  "audio": true,
+  "clock": true,
+  "weather": true
+}

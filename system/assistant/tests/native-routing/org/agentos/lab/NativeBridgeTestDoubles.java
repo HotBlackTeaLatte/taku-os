@@ -34,12 +34,6 @@ final class PhoneNativeTools {
     }
     static void nextBlockingCall() { entered=new CountDownLatch(1);interrupted=new CountDownLatch(1); }
 }
-final class TakuProxyRelay {
-    static JSONObject control(JSONObject input) {
-        throw new AssertionError("Account relay requires Android");
-    }
-}
-
 final class PhoneSurf {
     static final class Action { final boolean write = false; }
     record Request(Action action) {}

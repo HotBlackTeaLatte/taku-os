@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.io.File;
+import java.io.IOException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -18,6 +19,7 @@ public final class PluginCli {
     private static JSONObject request(JSONObject request) throws Exception {
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(new LocalSocketAddress("taku-agent-native"));
+            if (socket.getPeerCredentials().getUid() != 0) throw new IOException("Invalid native service identity");
             socket.setSoTimeout(45000);
             socket.getOutputStream().write(request.toString().getBytes(StandardCharsets.UTF_8));
             socket.shutdownOutput();
@@ -102,7 +104,9 @@ public final class PluginCli {
         try {
             if (args.length < 2 || args.length > 5 || (args.length > 3 && !(args.length == 5 && (args[1].equals("call-tool") || args[1].equals("run-check"))) && !(args.length == 4 && args[1].equals("tool")))) throw new IllegalArgumentException("usage: taku-plugin godmode list|tools [TOOLSET]|tool ID NAME|checks [ID]|run-check ID NAME JSON|evidence [ID]|show ID|install PATH|install-url JSON|remove ID|enable ID|disable ID|reload ID|rollback ID|call-tool ID NAME JSON");
             String path = System.getenv("TAKU_GODMODE_SOCKET");
-            if (path == null || path.isEmpty()) path = "taku-godmode";
+            // A developer override points at a test host; the default name must be the root host.
+            boolean requireRoot = path == null || path.isEmpty();
+            if (requireRoot) path = "taku-godmode";
             JSONObject request = new JSONObject().put("operation", args[1]);
             if (args.length == 3 && (args[1].equals("local") || args[1].equals("install-url"))) request.put("arguments", new JSONObject(args[2]));
             else if (args.length == 3) request.put("argument", args[1].equals("install") ? new File(args[2]).getAbsolutePath() : args[2]);
@@ -110,6 +114,7 @@ public final class PluginCli {
             if (args.length == 5) request.put("argument", args[2]).put("name", args[3]).put("arguments", new JSONObject(args[4]));
             try (LocalSocket socket = new LocalSocket()) {
                 socket.connect(new LocalSocketAddress(path, path.startsWith("/") ? LocalSocketAddress.Namespace.FILESYSTEM : LocalSocketAddress.Namespace.ABSTRACT));
+                if (requireRoot && socket.getPeerCredentials().getUid() != 0) throw new IOException("GODMODE_UNAVAILABLE");
                 socket.setSoTimeout(45000);
                 socket.getOutputStream().write((request.toString() + "\n").getBytes(StandardCharsets.UTF_8));
                 ByteArrayOutputStream response = new ByteArrayOutputStream();

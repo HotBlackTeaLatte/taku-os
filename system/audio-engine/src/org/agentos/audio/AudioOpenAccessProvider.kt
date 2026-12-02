@@ -48,7 +48,9 @@ class AudioOpenAccessProvider : ContentProvider() {
             if (extras != null && !extras.isEmpty) throw AudioSettings.failure("INVALID_ARGUMENT")
             val command = AudioSettings.decode(arg)
             if (!isTrustedCaller(appContext, callerUid)) {
-                if (command is AudioSettingsCommand.SaveFalKey || command is AudioSettingsCommand.RemoveFalKey) {
+                // A key replaced by an app would route the user's dictation or Live Talk audio
+                // to that app's provider account, so Fal and Gemini keys stay with trusted callers.
+                if (command.isCredential) {
                     return envelope(JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Voice credential changes require Taku Audio settings"))
                 }
                 if (!isControlGranted(appContext, callerUid)) {

@@ -15,6 +15,7 @@ public final class PluginManager implements AutoCloseable {
     private final Map<String,PluginRecord> records = new TreeMap<>();
     private final Map<String,Running> running = new HashMap<>();
     private final PluginLoader pluginLoader;
+    private final Map<String,String> launchers;
     private final EvidenceLedger evidence;
 
     private static final class Running implements AutoCloseable {
@@ -31,7 +32,17 @@ public final class PluginManager implements AutoCloseable {
         this(root, new JvmPluginLoader());
     }
     public PluginManager(Path root, PluginLoader pluginLoader) throws Exception {
+        this(root, pluginLoader, Map.of());
+    }
+    /**
+     * [launchers] pins a tool provider id to the only MCP command it may be started with. A
+     * registered or installed copy with any other command is never started, at load or later:
+     * on an upgraded device the registry can still hold an older manifest whose command skips
+     * the safeguards of the ROM's launcher. Such a copy can still be disabled, replaced or removed.
+     */
+    public PluginManager(Path root, PluginLoader pluginLoader, Map<String,String> launchers) throws Exception {
         this.pluginLoader = Objects.requireNonNull(pluginLoader);
+        this.launchers = Map.copyOf(launchers);
         this.root = root.toAbsolutePath().normalize();
         installed = this.root.resolve("installed"); staging = this.root.resolve("staging"); runtime = this.root.resolve("runtime"); registry = this.root.resolve("registry.json");
         Files.createDirectories(installed); Files.createDirectories(staging); Files.createDirectories(runtime);
@@ -178,7 +189,14 @@ public final class PluginManager implements AutoCloseable {
         if (entries == 0) throw new IOException("empty or invalid zip");
     }
 
-    private Running start(Path generation) throws Exception { return load(generation, true); }
+    private Running start(Path generation) throws Exception {
+        requireLauncher(launchers, Manifest.read(generation));
+        return load(generation, true);
+    }
+    static void requireLauncher(Map<String,String> launchers, Manifest manifest) throws PluginException {
+        String pinned = launchers.get(manifest.id);
+        if (pinned != null && !pinned.equals(manifest.mcpCommand())) throw new PluginException("UNPINNED_LAUNCHER", manifest.id + " may only start through " + pinned);
+    }
     private Running load(Path generation, boolean start) throws Exception {
         Path snapshot = runtime.resolve(UUID.randomUUID().toString());
         ClassLoader loader = null;
