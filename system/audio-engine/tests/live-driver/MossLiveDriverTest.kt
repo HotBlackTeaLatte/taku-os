@@ -16,11 +16,14 @@ private fun MossLiveDriver.drain() {
   while(true) invoke("handle", queue.poll() ?: break)
 }
 private fun MossLiveDriver.sent(): List<JSONObject> = (get("socket") as WebSocket).messages.map(::JSONObject)
+/** Live events every test driver emitted, in order. */
+private val liveEvents = mutableListOf<LiveAudioEvent>()
 private fun readyDriver(video: String? = null): MossLiveDriver {
   val driver = MossLiveDriver(Context(), AudioRequest(purpose = "LIVE_TALK", profileId = "moss-live", video = video))
   driver.set("sink", object : AudioDriver.Sink {
     override fun ready() {}; override fun text(text: String, final: Boolean) {}
     override fun completed() {}; override fun failed(code: String) { error(code) }; override fun released(restored: Boolean) {}
+    override fun live(event: LiveAudioEvent) { liveEvents.add(event) }
   })
   driver.set("socket", WebSocket())
   driver.set("videoCodec", "h264")
@@ -199,5 +202,26 @@ fun main() {
     check(!cue.contains("did not finish") && !cue.contains(body)) { "cue guessed failure or carried the long body: $cue" }
   }
   println("PASS R9-M2/M3: task results keep their full text in context and get a neutral cue, regardless of wording")
+  // R10-M1: only the provider's conversation.item.created confirms a tool output (ToolDelivered); a reply
+  // queued and then dropped by a mute before it was sent is never confirmed.
+  liveEvents.clear()
+  val delivered = readyDriver()
+  delivered.invoke("conversation", MossWireProtocol.Event.InputTranscript("s1", "How is it going?", true))
+  delivered.invoke("conversation", MossWireProtocol.Event.ToolCall("status-ok", "taku_agent", """{"action":"status"}"""))
+  delivered.live(LiveAudioCommand.ToolResult("status-ok", """{"state":"status"}""")); delivered.drain()
+  check(liveEvents.none { it is LiveAudioEvent.ToolDelivered }) { "delivery confirmed before the provider acknowledged it" }
+  delivered.invoke("conversation", MossWireProtocol.Event.ItemCreated("status-ok")); delivered.drain()
+  check(liveEvents.filterIsInstance<LiveAudioEvent.ToolDelivered>().map { it.callId } == listOf("status-ok"))
+  liveEvents.clear()
+  val dropped = readyDriver()
+  dropped.invoke("conversation", MossWireProtocol.Event.InputTranscript("s2", "How is it going?", true))
+  dropped.invoke("conversation", MossWireProtocol.Event.ToolCall("status-dropped", "taku_agent", """{"action":"status"}"""))
+  val droppedSocket = dropped.get("socket") as WebSocket
+  dropped.live(LiveAudioCommand.ToolResult("status-dropped", """{"state":"status"}"""))
+  dropped.live(LiveAudioCommand.Mute(true)); dropped.drain()
+  check(droppedSocket.messages.map(::JSONObject).none { it.toString().contains("status-dropped") && it.optString("action") == "conversation.item.create" })
+  dropped.invoke("conversation", MossWireProtocol.Event.ItemCreated("status-dropped")); dropped.drain()
+  check(liveEvents.none { it is LiveAudioEvent.ToolDelivered }) { "a dropped reply was confirmed" }
+  println("PASS R10-M1: ToolDelivered only after the provider confirms a sent tool output; never for one dropped by a mute")
   println("PASS MossLiveDriverTest: standby receipts, video restore on reconnect, pong pairing, empty-id audio, task completion commentary")
 }

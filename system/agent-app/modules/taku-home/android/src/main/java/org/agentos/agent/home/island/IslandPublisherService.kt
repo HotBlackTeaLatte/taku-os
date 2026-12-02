@@ -175,7 +175,8 @@ class IslandPublisherService : Service() {
   private fun publish(snapshot: Presentation) {
     val (state, voice, observation, overlayIdentity, screenUsable) = snapshot
     if (candidateOwnsResultPresentation(state, overlayIdentity)) {
-      manager.activeNotifications.filter { it.id == ID && it.tag?.startsWith(TAG) == true }
+      // A candidate overlay replaces assistant cards only; a detached Live capsule keeps running beside it.
+      manager.activeNotifications.filter { it.id == ID && LiveIslandCard.assistantCardCancellable(it.tag) }
         .forEach { manager.cancel(it.tag, ID) }
       hiddenApplied = false
       fingerprint = null
@@ -189,7 +190,7 @@ class IslandPublisherService : Service() {
       // handoff itself changed (its awaited turn, or it ended).
       if (hiddenApplied && hiddenHandoff == state.handoff) return
       hiddenApplied = true; hiddenHandoff = state.handoff
-      manager.activeNotifications.filter { it.id == ID && it.tag?.startsWith(TAG) == true && it.tag != LiveIslandCard.TAG }.forEach { manager.cancel(it.tag, ID) }
+      manager.activeNotifications.filter { it.id == ID && LiveIslandCard.assistantCardCancellable(it.tag) }.forEach { manager.cancel(it.tag, ID) }
       val created = prefs.getLong("handoffCreated", 0).takeIf { it > 0 && prefs.getString("handoffThread", null) == state.handoff?.threadId }
       prefs.edit().clear().apply()
       // A handed-off turn draws nothing yet, but must still open its card if this process restarts.
@@ -204,7 +205,7 @@ class IslandPublisherService : Service() {
     val thread = state.threadId ?: "entry"
     val tag = "$TAG:${state.activityId ?: thread}"
     if (postedTag != null && postedTag != tag) manager.cancel(postedTag, ID)
-    if (postedTag == null) manager.activeNotifications.filter { it.id == ID && it.tag?.startsWith(TAG) == true && it.tag != tag && it.tag != LiveIslandCard.TAG }.forEach { manager.cancel(it.tag, ID) }
+    if (postedTag == null) manager.activeNotifications.filter { it.id == ID && LiveIslandCard.assistantCardCancellable(it.tag, keep = tag) }.forEach { manager.cancel(it.tag, ID) }
     postedTag = tag
     val token = IslandIdentity.token(state.threadId, state.activityId)
     if (prefs.getString("activity", null) != state.activityId) prefs.edit().putLong("created", System.currentTimeMillis()).apply()

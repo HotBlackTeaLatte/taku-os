@@ -10,6 +10,14 @@ import org.json.JSONObject
  */
 internal object LiveIslandCard {
   const val TAG = "taku-island:live"
+
+  /**
+   * Whether an assistant-card cleanup may cancel the island notification tagged [tag]: any `taku-island`
+   * card except [keep] (the card being posted) and the Live capsule, which outlives assistant cards and
+   * is removed only when its Live Talk session ends.
+   */
+  fun assistantCardCancellable(tag: String?, keep: String? = null): Boolean =
+    tag != null && tag.startsWith("taku-island") && tag != TAG && tag != keep
   const val OPEN = "live_open"
   const val MUTE = "live_mute"
   const val STOP = "live_stop"

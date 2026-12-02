@@ -57,5 +57,10 @@ fun main() {
     "AI animations stay reserved for Taku Agent")
   check(LiveIslandCard.TAG != "taku-island" && LiveIslandCard.TAG.startsWith("taku-island"), "separate notification tag")
   JSONObject() // org.json is on the test classpath
+  // CON-373 R10-M2: candidate, Hidden and card-switch cleanups cancel assistant cards but never the Live capsule.
+  val active = listOf("taku-island:thread-1", "taku-island:activity-9", LiveIslandCard.TAG, "other-app", null)
+  check(active.filter { LiveIslandCard.assistantCardCancellable(it) } == listOf("taku-island:thread-1", "taku-island:activity-9")) { "candidate/Hidden cleanup" }
+  check(active.filter { LiveIslandCard.assistantCardCancellable(it, keep = "taku-island:thread-1") } == listOf("taku-island:activity-9")) { "card switch cleanup" }
+  check(!LiveIslandCard.assistantCardCancellable(LiveIslandCard.TAG, keep = "taku-island:thread-1"))
   println("PASS LiveIslandCardTest: ${states.size} Live states pass IslandPayload, separate tag, actions and capsule text bounds")
 }

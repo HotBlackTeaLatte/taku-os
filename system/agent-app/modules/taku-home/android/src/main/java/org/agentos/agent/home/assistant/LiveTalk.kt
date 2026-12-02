@@ -144,6 +144,12 @@ internal class LiveTalk(
     /** Outcome delivered in a `status` tool reply the engine has not confirmed yet; not announced meanwhile. */
     var statusOfferKey: String? = null
   }
+  /**
+   * Finished results carried by a `status` reply. They are held from announcements until the provider
+   * confirms it received the reply (`ToolDelivered`), and count as reported only then; a refused reply,
+   * a mute or reconnect, or no confirmation within [STATUS_CONFIRM_MS] releases them unreported.
+   */
+  private class StatusOffer(val callId: String, val delivered: List<Pair<Task, String>>)
   /** [private] false is the lock-screen notice that a task finished, without its content. */
   private data class Announcement(val offerId: String, val ipcId: String, val task: Task, val outcome: String, val private: Boolean = true)
 
@@ -169,8 +175,9 @@ internal class LiveTalk(
     val textReplies = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
     /** Model standby requests by IPC id, so a refused request still answers its tool call. */
     val standbyCalls = HashMap<String, String>()
-    /** `status` tool replies by IPC id, with the outcomes they deliver; deduplicated only once the engine accepts the reply. */
-    val statusReplies = HashMap<String, List<Pair<Task, String>>>()
+    /** `status` replies awaiting the provider's confirmation, by IPC id and by tool call id (see [StatusOffer]). */
+    val statusReplies = HashMap<String, StatusOffer>()
+    val statusCalls = HashMap<String, StatusOffer>()
     var reconnectJob: Job? = null
     var lastNotedVideo: String? = null
     var permit = Permit()
@@ -318,6 +325,7 @@ internal class LiveTalk(
     val s = session ?: return
     if (s.view.muted == muted) return
     revokeInput(s)
+    clearStatusReplies(s)
     s.connected = false
     s.handoffText = null
     s.handoffTextId = null
@@ -461,15 +469,8 @@ internal class LiveTalk(
         s.announcement?.ipcId -> if (!ok) { s.announcement = null; ensureWork(s) }
         in s.snapshots.keys -> if (!ok) s.snapshots.remove(id)?.complete(null)
         in s.textReplies.keys -> s.textReplies.remove(id)?.complete(if (ok) null else code)
-        in s.statusReplies.keys -> s.statusReplies.remove(id)?.let { delivered ->
-          // Only an accepted reply reached the model: then its outcomes count as reported. A refused one
-          // (the provider call ended, e.g. after a reconnect) leaves them to be announced as usual.
-          for ((task, key) in delivered) {
-            if (task.statusOfferKey == key) task.statusOfferKey = null
-            if (ok && task.outcomeKey == key) task.announcedKey = key
-          }
-          if (!ok) { maybeAnnounce(s); ensureWork(s) }
-        }
+        // The engine only queued an accepted reply; the provider's ToolDelivered confirms it reached the model.
+        in s.statusReplies.keys -> s.statusReplies.remove(id)?.let { offer -> if (!ok) releaseStatusOffer(s, offer) }
         in s.standbyCalls.keys -> s.standbyCalls.remove(id)?.let { call ->
           // The engine answers an accepted request's tool call itself; a refused one is answered here.
           if (!ok) toolReply(s, call, "failed", "Could not change standby ($code).", code)
@@ -519,6 +520,17 @@ internal class LiveTalk(
         if (offer.private) offer.task.announcedKey = offer.outcome else offer.task.lockedNoticeKey = offer.outcome
       } else {
         ensureWork(s)
+      }
+      return
+    }
+    if (kind == "ToolDelivered") {
+      // The provider created this tool call's output item: a status reply's results reached the model.
+      s.statusCalls.remove(value.getString("callId"))?.let { offer ->
+        s.statusReplies.values.removeAll { it === offer }
+        for ((task, key) in offer.delivered) {
+          if (task.statusOfferKey == key) task.statusOfferKey = null
+          if (task.outcomeKey == key) task.announcedKey = key
+        }
       }
       return
     }
@@ -1209,20 +1221,37 @@ internal class LiveTalk(
   }
 
   /**
-   * Sends a `status` reply. Finished results it carries are held from announcements until the engine
-   * accepts the reply, and count as reported only then; a refused reply leaves them unreported.
+   * Sends a `status` reply. With MOSS-Live, finished results it carries are held from announcements
+   * until the provider confirms the reply (see [StatusOffer]); other providers send no confirmation, so
+   * their results are still announced afterwards.
    */
   private fun statusReply(s: Session, callId: String, tasks: List<Task>, summary: String) {
     val delivered = tasks.filter { it.terminal && !it.result.isNullOrBlank() && it.unreported }.map { it to it.outcomeKey }
     val id = toolReply(s, callId, "status", summary) ?: return
-    if (delivered.isEmpty()) return
+    if (delivered.isEmpty() || s.view.provider !in VIDEO_PROVIDERS) return
+    val offer = StatusOffer(callId, delivered)
     for ((task, key) in delivered) task.statusOfferKey = key
-    s.statusReplies[id] = delivered
+    s.statusReplies[id] = offer
+    s.statusCalls[callId] = offer
+    scope.launch {
+      delay(STATUS_CONFIRM_MS)
+      if (session === s && s.statusCalls[callId] === offer) releaseStatusOffer(s, offer)
+    }
   }
 
+  /** The reply did not (or may not have) reached the model: its results become announceable again. */
+  private fun releaseStatusOffer(s: Session, offer: StatusOffer) {
+    if (s.statusCalls[offer.callId] === offer) s.statusCalls.remove(offer.callId)
+    s.statusReplies.values.removeAll { it === offer }
+    for ((task, key) in offer.delivered) if (task.statusOfferKey == key) task.statusOfferKey = null
+    if (session === s && s.view.open) { maybeAnnounce(s); ensureWork(s) }
+  }
+
+  /** A mute, reconnect or close ends every pending provider call; their held results are released. */
   private fun clearStatusReplies(s: Session) {
-    for ((task, key) in s.statusReplies.values.flatten()) if (task.statusOfferKey == key) task.statusOfferKey = null
-    s.statusReplies.clear()
+    val offers = (s.statusCalls.values + s.statusReplies.values).distinct()
+    s.statusCalls.clear(); s.statusReplies.clear()
+    for (offer in offers) for ((task, key) in offer.delivered) if (task.statusOfferKey == key) task.statusOfferKey = null
   }
 
   private fun applyTaskRead(task: Task, status: JSONObject, background: Boolean) {
@@ -1408,6 +1437,8 @@ internal class LiveTalk(
     private const val STATUS_REFRESH_TIMEOUT_MS = 2_500L
     private const val SNAPSHOT_TIMEOUT_MS = 2_500L
     private const val MAX_AUTO_RECONNECT = 3
+    /** How long a `status` reply's results wait for the provider's confirmation before they are announced anyway. */
+    private const val STATUS_CONFIRM_MS = 10_000L
     /** A connection that stays up this long restores the conversation's automatic reconnect budget. */
     private const val STABLE_CONNECTION_MS = 60_000L
     /** Typed text Live Talk accepts; the Audio Engine's `audio.live.text` limit. */

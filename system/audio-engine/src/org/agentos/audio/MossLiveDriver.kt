@@ -612,6 +612,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 // A control receipt needs no spoken reply: asking for one would end the standby it confirms.
                 if(!it.control) send(MossWireProtocol.responseCreate(it.id))
                 calls.remove(it.id)
+                // The provider holds this tool output now; Live Talk counts results it carried as reported.
+                emit(LiveAudioEvent.ToolDelivered(it.id))
                 if(it.id == pendingColdCall) applyPendingCold()
             }
             is MossWireProtocol.Event.Ignored -> Log.i("AudioLive", "provider=moss-live ignored action=${event.action}")

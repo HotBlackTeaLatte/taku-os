@@ -104,8 +104,11 @@ fun main() = runBlocking {
     check(results().isEmpty()) { "announced while the status reply was unconfirmed" }
     AudioClient.latest.listener.event(JSONObject().put("type", "response").put("id", freshReply.id).put("ok", true).put("result", JSONObject()).toString())
     fresh.talk.step("observe")
-    check(results().isEmpty()) { "announced again after the status reply was accepted" }
-    println("PASS: current-connection status returns the fresh result; once accepted it is not announced again")
+    check(results().isEmpty()) { "announced while waiting for the provider's confirmation" }
+    event(JSONObject().put("kind", "ToolDelivered").put("callId", "fresh-status"))
+    fresh.talk.step("observe")
+    check(results().isEmpty()) { "announced again after the provider confirmed the status reply" }
+    println("PASS: current-connection status returns the fresh result; once the provider confirms it, it is not announced again")
   } finally { fresh.close() }
 
   // Suspends only the explicit query. Periodic observation remains an independent read.
@@ -191,5 +194,29 @@ fun main() = runBlocking {
     check(results().single().params.getString("text") == "Refused reply result") { "refused status swallowed the result" }
     println("PASS R9-M1: a refused status reply keeps its result unreported, and it is announced")
   } finally { refused.close() }
+  // R10-M1: engine IPC "ok" only means queued. A mute/resume before the provider confirms releases the
+  // held result, whether the ok came before the mute, after the resume, or the reply was refused.
+  for (timing in listOf("ok-before-mute", "ok-after-resume", "refused-after-resume")) {
+    val f = StatusFixture()
+    try {
+      f.submit("a"); f.talk.step("observe")
+      f.states["t-1"] = terminalResult("Completion before provider delivery")
+      tool("status-$timing", "a", "status", "")
+      val reply = statusReply("status-$timing")!!
+      fun ipc(ok: Boolean) = AudioClient.latest.listener.event(JSONObject().put("type", "response")
+        .put("id", reply.id).put("ok", ok).put("result", JSONObject())
+        .put("error", JSONObject().put("code", "SESSION_CHANGED")).toString())
+      if (timing == "ok-before-mute") ipc(true)
+      f.talk.setMuted(true)
+      event(JSONObject().put("kind", "Mic").put("muted", true))
+      f.talk.setMuted(false)
+      event(JSONObject().put("kind", "Mic").put("muted", false))
+      if (timing != "ok-before-mute") ipc(timing == "ok-after-resume")
+      repeat(2) { f.talk.step("observe"); f.talk.step("observeBackground") }
+      check(results().size == 1 && results().single().params.getString("text") == "Completion before provider delivery") {
+        "$timing: completion offers ${results().size}" }
+      println("PASS R10-M1: status reply with $timing, then mute/resume before provider confirmation: completion announced once")
+    } finally { f.close() }
+  }
   println("PASS LiveTalkStatusTest: status replies follow the connection, count as reported only when accepted, and carry whole results")
 }

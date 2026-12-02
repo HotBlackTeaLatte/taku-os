@@ -28,6 +28,8 @@ sealed interface LiveAudioEvent {
     data class Mic(val muted: Boolean) : LiveAudioEvent
     data class Speech(val active: Boolean) : LiveAudioEvent
     data class TaskResult(val offerId: String, val sent: Boolean) : LiveAudioEvent
+    /** The provider confirmed it received the output of tool call [callId] (MOSS-Live `conversation.item.created`). */
+    data class ToolDelivered(val callId: String) : LiveAudioEvent
     /**
      * Video sharing state. [source] is `none`, `screen` or `camera`; [masked] means frames are
      * withheld for privacy (locked device or `FLAG_SECURE`); [phase] is `off`, `switching`,
