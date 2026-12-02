@@ -34,6 +34,24 @@ internal object RecordingPolicy {
         else -> null
     }
 
+    /** History and changes require a trusted caller and a currently unlocked device. */
+    fun accessError(trusted: Boolean, unlocked: Boolean, method: String): String? = when {
+        !trusted -> "PERMISSION_DENIED"
+        !unlocked && method !in setOf("recording/status", "recording/stop", "recording/pause") -> "UNLOCK_REQUIRED"
+        else -> null
+    }
+
+    /** A short speech hangover avoids clipping the ends of words; leading silence stays in preroll. */
+    class VoiceGate {
+        private var tail = 0
+        fun accept(probability: Float): Boolean {
+            if (probability >= 0.5f) tail = 15
+            else if (tail > 0) tail--
+            return tail > 0
+        }
+        fun reset() { tail = 0 }
+    }
+
     data class Stored(val id: String, val startedAt: Long, val sizeBytes: Long)
 
     /** Oldest completed segments only. The active segment is never a rotation candidate. */

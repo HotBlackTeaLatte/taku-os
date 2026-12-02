@@ -24,6 +24,20 @@ fun main() {
     check(reason(battery = 15) == null)
     check(reason(battery = 14, charging = true) == null)
     check(reason(charging = true, saver = true) == "LOW_POWER")
+    for (method in listOf("recording/start", "recording/resume", "recording/list", "recording/read", "recording/transcribe", "recording/delete", "recording/configure")) {
+        check(RecordingPolicy.accessError(true, false, method) == "UNLOCK_REQUIRED")
+        check(RecordingPolicy.accessError(false, true, method) == "PERMISSION_DENIED")
+        check(RecordingPolicy.accessError(true, true, method) == null)
+    }
+    check(RecordingPolicy.accessError(true, false, "recording/status") == null)
+    check(RecordingPolicy.accessError(true, false, "recording/stop") == null)
+    check(RecordingPolicy.accessError(false, true, "recording/status") == "PERMISSION_DENIED")
+    val gate = RecordingPolicy.VoiceGate()
+    check(!gate.accept(0f))
+    check(gate.accept(0.9f))
+    repeat(14) { check(gate.accept(0f)) }
+    check(!gate.accept(0f))
+    gate.accept(1f); gate.reset(); check(!gate.accept(0f))
     val segments = listOf(RecordingPolicy.Stored("new", 4, 20), RecordingPolicy.Stored("old", 1, 10),
         RecordingPolicy.Stored("tie-b", 2, 20), RecordingPolicy.Stored("tie-a", 2, 10))
     check(RecordingPolicy.evictions(segments, 60).isEmpty())
@@ -33,6 +47,10 @@ fun main() {
     check(!session.snapshot().enabled)
     val first = session.start().generation
     check(session.current(first))
+    check(reason(call = true) == "CALL_IN_PROGRESS" && session.current(first))
+    check(reason() == null && session.current(first))
+    check(reason(busy = true) == "RESOURCE_BUSY" && session.current(first))
+    check(reason() == null && session.current(first))
     session.pause()
     check(!session.current(first))
     check(session.start().manuallyPaused) // repeated start cannot erase a manual pause

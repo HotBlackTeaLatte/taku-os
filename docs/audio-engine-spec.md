@@ -536,3 +536,30 @@ fal uses manually configured keys in Taku AI and direct device Kotlin adapters. 
 - Android materials checked: 2026-10-26. Official documentation describes platform constraints; actual support still needs matching TakuOS builds/device acceptance.
 
 Public request schema under implementation: [audio.schema.json](../spec/audio.schema.json). Current Kotlin clients support both typed AudioRequest and JSON open forms; request/chunk deduplication retains the latest 32 sessions/chunks within one connection identity, without promising replay across disconnects or indefinite retention.
+
+### Local recording (opt-in, microphone foreground service)
+
+Taku Audio → Recordings opens the local confirmation screen. Recording is off
+on process startup/reboot; only an unlocked user's explicit Start confirmation
+can activate it. A non-exported microphone FGS with a public notification
+provides Pause/Resume/Stop without exposing history or transcript content.
+Recording pauses for calls, other engine sessions, playback of recording
+history, low battery (<15% unplugged) and battery saver; transient reasons
+cannot override manual pause or Stop. The session stops when the global audio
+policy is revoked. Disabling notifications stops capture.
+
+The archive is app-private AAC/M4A (mono 16 kHz, 32 kbps), sealed by completed
+segments and rotated oldest first. Default: 300 seconds / 500 MiB; supported
+limits: 60–900 seconds / 10–2048 MiB. Optional local Silero VAD skips silence
+with 1.5 s preroll. Configuration is process-local; after restart defaults
+apply and recording remains off. Local Zipformer transcription is requested
+explicitly (Chinese or English); no upload or automatic Memory ingestion.
+The unlocked recording screen provides local playback, transcript details and
+deletion. Audio FDs are not exported (which could allow access after relock).
+
+The existing audio open-access provider accepts recording methods; only
+trusted local callers are allowed, not ordinary third-party apps even with a
+general control grant. recording/start opens the on-device consent screen,
+rather than starting capture invisibly. History and mutations other than Stop
+and Pause require an interactive, unlocked device. The locked status exposes
+only capture/pause state and non-private configuration, never archive contents.

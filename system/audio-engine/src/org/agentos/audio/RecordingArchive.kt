@@ -24,7 +24,7 @@ internal object RecordingArchive {
 
     fun transcribe(context: Context, index: RecordingIndex, id: String, language: String) {
         require(language in listOf("en-US", "zh-CN"))
-        check(unlocked(context))
+        if (!unlocked(context)) throw AudioFailure("UNLOCK_REQUIRED", "Unlock the device first")
         val current = index.read(id) ?: throw AudioFailure("NOT_FOUND", "Recording not found")
         val file = index.sealedAudio(id) ?: throw AudioFailure("NOT_FOUND", "Recording not found")
         if (current.state == "transcribing" || index.updateTranscript(id, "transcribing") == null)
@@ -43,6 +43,7 @@ internal object RecordingArchive {
                 }
                 check(unlocked(context))
                 index.updateTranscript(id, "transcribed", parts.joinToString(" "))
+                index.rotate(RecordingCapture.settings().maxBytes)
             } catch (_: Exception) { index.updateTranscript(id, "failed") }
         }
     }

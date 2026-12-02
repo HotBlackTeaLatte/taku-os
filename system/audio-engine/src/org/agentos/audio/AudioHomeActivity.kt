@@ -110,6 +110,12 @@ class AudioHomeActivity : Activity() {
         }
         standbyTimeouts = ui.action(live, ui.s("audio_home_live_standby_timeouts"), "audio_live_standby_timeouts") { selectStandbyTimeouts() }
 
+        ui.section(root, "Recordings")
+        val recordings = ui.card(root)
+        ui.action(recordings, "Local recording and history — off by default", "audio_recording") {
+            startActivity(Intent(this, RecordingActivity::class.java))
+        }
+
         ui.section(root, ui.s("audio_home_features_section"))
         val features = ui.card(root)
         ui.navigation(features, ui.s("audio_home_dictation"), ui.s("audio_home_dictation_summary"), "audio_dictation") { openPage("dictation") }

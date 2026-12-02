@@ -46,4 +46,5 @@
  <item type="id" name="dictation_reset"/>
  <item type="id" name="dictation_fal_state"/>
     <item type="id" name="audio_microphone_permission"/>
+    <item name="audio_recording" type="id"/>
 </resources>

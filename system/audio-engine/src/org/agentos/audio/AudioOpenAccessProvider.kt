@@ -44,6 +44,17 @@ class AudioOpenAccessProvider : ContentProvider() {
             ?: return envelope(JSONObject().put("ok", false).put("code", "CONFIG_UNAVAILABLE").put("message", "Voice configuration is temporarily unavailable"))
         val identity = Binder.clearCallingIdentity()
         try {
+            if (method.startsWith("recording/")) {
+                if (extras != null && !extras.isEmpty) throw AudioSettings.failure("INVALID_ARGUMENT")
+                val trusted = isTrustedCaller(appContext, callerUid)
+                if (!trusted) {
+                    // Permission Center is consulted, but general control grants do not grant access to recordings.
+                    isControlGranted(appContext, callerUid)
+                    throw AudioFailure("PERMISSION_DENIED", "Recording access requires a trusted local caller")
+                }
+                val result = RecordingAccess.execute(appContext, method, RecordingAccess.decode(arg), trusted)
+                return envelope(JSONObject().put("ok", true).put("result", result))
+            }
             if (method != "settings") throw AudioSettings.failure("UNSUPPORTED_OPERATION")
             if (extras != null && !extras.isEmpty) throw AudioSettings.failure("INVALID_ARGUMENT")
             val command = AudioSettings.decode(arg)
@@ -57,6 +68,8 @@ class AudioOpenAccessProvider : ContentProvider() {
             }
             val result = AudioSettings.execute(appContext, command)
             return envelope(JSONObject().put("ok", true).put("result", result.toJson()))
+        } catch (error: AudioFailure) {
+            return envelope(JSONObject().put("ok", false).put("code", error.code).put("message", error.message))
         } catch (error: AudioSettingsFailure) {
             return envelope(JSONObject().put("ok", false).put("code", error.code).put("message", error.message))
         } catch (_: Exception) {

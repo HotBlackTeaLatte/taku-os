@@ -42,6 +42,8 @@
   <!-- Gate starts (including PROMOTE_LIVE), stops and binds before service dispatch.
        Shell/root use the DUMP-protected AudioBridgeReceiver and peer-UID checked socket.
        The foreground TakuAgent still starts this service directly for while-in-use access. -->
+  <activity android:name=".RecordingActivity" android:exported="false"/>
+  <service android:name=".RecordingService" android:foregroundServiceType="microphone" android:exported="false"/>
   <service android:name=".AudioEngineService" android:foregroundServiceType="mediaPlayback|microphone|camera|mediaProjection" android:exported="true" android:permission="org.agentos.audio.USE_AUDIO"/>
   <service android:name=".TranslationOverlayService" android:foregroundServiceType="specialUse" android:exported="true" android:permission="org.agentos.audio.USE_AUDIO">
    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="persistent translation floating window entry"/>

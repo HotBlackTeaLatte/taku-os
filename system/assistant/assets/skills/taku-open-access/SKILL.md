@@ -1426,3 +1426,32 @@ the state, ask the user to verify it. After preparing the ride, call
 `taku_phone.handoff_for_review({title,summary})` to keep the same Uber
 screen and draft for user control. The user verifies the live quote and
 performs the final reservation and any payment in Uber.
+
+### Local recordings (Taku Audio)
+
+Use `content call --uri content://org.agentos.audio.open-access --method METHOD --arg 'JSON'`.
+The response has the standard `ok`, `result` or `code` fields.
+
+- `recording/status`: `{}`; enabled, recording, pause reason and configuration.
+- `recording/start`: `{}`; opens the local owner confirmation screen, returning
+  `CONFIRM_ON_DEVICE`. Do not simulate the confirmation.
+- `recording/pause`, `recording/resume`, `recording/stop`: `{}`.
+- `recording/configure`: e.g. `{"segmentSeconds":300,"maxBytes":524288000,"vad":false}`.
+  Segment range 60–900 seconds; 10–2048 MiB; optional local silence filter.
+  Automatic transcription is disabled; do not set `autoTranscribe:true`.
+- `recording/list`: optional `from`, `until` (epoch milliseconds), `offset`,
+  `limit` (1–100), returning metadata without transcript text.
+- `recording/read`: `{"segmentId":"UUID"}`, returns metadata and transcript if present.
+- `recording/transcribe`: `{"segmentId":"UUID","language":"zh-CN"}` (or `en-US`);
+  asynchronous local transcription, read the segment again to see completion.
+- `recording/delete`: `{"segmentId":"UUID"}`.
+
+`PERMISSION_DENIED` for ordinary third-party callers; `UNLOCK_REQUIRED` when
+locked for all content access and start/resume/configure/delete. Stop and Pause
+remain available without revealing archive history. `INVALID_ARGUMENT`,
+`NOT_FOUND`, `MODEL_UNAVAILABLE`, `STORAGE_UNAVAILABLE`, and `RESOURCE_BUSY`
+report invalid parameters, missing data/models, or temporary contention.
+Recording remains off on restart; calls, other active engine sessions, low
+battery and battery saver temporarily pause capture. Never copy transcripts
+into long-term Memory automatically. Do not attempt to work around the
+device's lock or user confirmation; local playback is in Taku Audio.
