@@ -172,3 +172,19 @@ internal object AlwaysOnWakePolicy {
         blocked: Boolean, agent: Boolean, freshLive: Boolean): Boolean =
         armed && !blocked && agent && freshLive && expected!=null && token==expected && now<expires
 }
+
+/** Short, process-local wake handoff. Never discard the start of an accepted command or send a
+ * partial command on overflow/revocation; fail the handoff instead. */
+internal class WakeAudioBuffer(initial: ByteArray, private val capacity: Int = 48_000 + 8 * 32_000) {
+    private val data=ByteArray(capacity)
+    private var size=0
+    private var valid=initial.size<=capacity
+    init { if(valid) { initial.copyInto(data);size=initial.size } }
+    @Synchronized fun append(bytes: ByteArray, count: Int = bytes.size): Boolean {
+        require(count in 0..bytes.size && count%2==0)
+        if(!valid || size+count>capacity) { invalidate();return false }
+        bytes.copyInto(data,size,0,count);size+=count;return true
+    }
+    @Synchronized fun invalidate() { valid=false;data.fill(0,0,size);size=0 }
+    @Synchronized fun take(): ByteArray? = if(!valid)null else data.copyOf(size).also { invalidate() }
+}

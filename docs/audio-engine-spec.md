@@ -591,6 +591,9 @@ Taku Agent. No ambient PCM crosses Binder or reaches a provider before a wake. W
 conversation with no prior history, no video, and the same D3 locked action gate as normal Live Talk.
 Calls, media, low battery, saver, disabled settings, lock preference and active audio leases
 pause passive capture; it resumes after the blocking condition clears. Hardware AEC remains mandatory.
-The ring includes audio up to the detected keyword; the microphone is released before Live
-acquires it, so speech spoken during provider connection is not guaranteed to be captured.
+The ring provides 1.5 seconds before detection, and the same recorder continues a bounded
+local handoff buffer (at most eight additional seconds) while the provider negotiates. The
+Live driver releases the passive recorder before acquiring the AEC route and sends the
+buffer first. Overflow or interruption aborts with `WAKE_CAPTURE_EXPIRED` rather than submitting a truncated command.
+The final recorder handover is still subject to device/route latency.
 Actual recognition quality, handoff latency and battery use need physical-device acceptance.

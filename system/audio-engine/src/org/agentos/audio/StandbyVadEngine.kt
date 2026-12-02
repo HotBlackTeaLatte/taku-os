@@ -33,6 +33,7 @@ internal class StandbyVadEngine(
 ) {
     private val running = AtomicBoolean()
     private var thread: Thread? = null
+    @Volatile private var wakeBuffer: WakeAudioBuffer? = null
     /** The passive recorder, so [stop] can unblock a `read()` the HAL is holding. */
     @Volatile private var activeRecorder: AudioRecord? = null
     private val manager = context.getSystemService(AudioManager::class.java)
@@ -45,14 +46,30 @@ internal class StandbyVadEngine(
         thread = Thread({ listen() }, "audio-live-standby").also { it.start() }
     }
 
-    /** Stops listening and releases the microphone, the model and the wake lock before returning. */
+    /** Stops listening and discards any pending wake audio. */
     fun stop() {
+        stopCapture()
+        wakeBuffer?.invalidate();wakeBuffer=null
+    }
+
+    /** Transfer the accepted audio once, only after the passive recorder has been released. */
+    fun takeWakeAudio(): ByteArray {
+        if(yieldReason()!=null) { stop();throw AudioFailure("WAKE_CAPTURE_EXPIRED","Wake audio was interrupted; say the wake word again") }
+        if(!stopCapture()) { wakeBuffer?.invalidate();throw AudioFailure("CAPTURE_FAILED","Wake microphone did not stop") }
+        if(yieldReason()!=null) { wakeBuffer?.invalidate();throw AudioFailure("WAKE_CAPTURE_EXPIRED","Wake audio was interrupted; say the wake word again") }
+        val buffer=wakeBuffer;wakeBuffer=null
+        return buffer?.take() ?: throw AudioFailure("WAKE_CAPTURE_EXPIRED","Wake audio was interrupted; say the wake word again")
+    }
+
+    private fun stopCapture(): Boolean {
         running.set(false)
-        // AudioRecord.read() ignores interrupts; stopping the recorder returns it at once.
         runCatching { activeRecorder?.stop() }
-        thread?.let { if(it!==Thread.currentThread()) { it.interrupt(); runCatching { it.join(1000) } } }
-        thread = null
-        runCatching { if(lock.isHeld) lock.release() }
+        val worker=thread
+        if(worker!=null && worker!==Thread.currentThread()) { worker.interrupt();runCatching { worker.join(1000) } }
+        val released=worker?.isAlive!=true
+        if(released)thread=null
+        runCatching { if(lock.isHeld)lock.release() }
+        return released
     }
 
     /** Why the microphone must be left alone right now, or null when passive listening may run. */
@@ -84,6 +101,7 @@ internal class StandbyVadEngine(
             while(running.get()) {
                 val reason = yieldReason()
                 if(reason != null) {
+                    if(wakeBuffer!=null) { wakeBuffer?.invalidate();break }
                     if(paused != reason) { recorder?.let { runCatching { it.stop() }; it.release() }; recorder = null; activeRecorder = null; paused = reason; onPaused(reason) }
                     runCatching { if(lock.isHeld) lock.release() }; Thread.sleep(POLL_MS); continue
                 }
@@ -97,9 +115,15 @@ internal class StandbyVadEngine(
                 var read = 0
                 while(read < bytes.size && running.get()) {
                     val count = capture.read(bytes, read, bytes.size - read)
-                    if(!running.get()) break
+                    if(!running.get()) { if(count>0)read+=count;break }
                     if(count < 0) throw AudioFailure("CAPTURE_FAILED", "Standby microphone failed")
                     read += count
+                }
+                val pending=wakeBuffer
+                if(pending!=null) {
+                    if(read>0 && !pending.append(bytes,read-read%2))break
+                    if(!running.get())break
+                    continue
                 }
                 if(!running.get()) break
                 ring.write(bytes)
@@ -120,18 +144,19 @@ internal class StandbyVadEngine(
                     }
                 }
                 if(hit && running.get() && yieldReason() == null) {
-                    // Release the passive microphone first; the live route and AEC start only after.
-                    runCatching { capture.stop() }; capture.release(); recorder = null; activeRecorder = null
-                    running.set(false)
-                    onWake(ring.snapshot())
-                    break
+                    // Continue a bounded local capture while the provider connects. The Live driver
+                    // claims the buffer and releases this microphone before starting its AEC route.
+                    val prefix=ring.snapshot()
+                    wakeBuffer=WakeAudioBuffer(prefix)
+                    onWake(prefix)
                 }
             }
         } catch(_: InterruptedException) {
         } catch(error: Throwable) {
             Log.w("AudioLive", "standby listen failure=${(error as? AudioFailure)?.code ?: error.javaClass.simpleName}")
-            running.set(false); onPaused((error as? AudioFailure)?.code ?: "CAPTURE_FAILED")
+            wakeBuffer?.invalidate();running.set(false); onPaused((error as? AudioFailure)?.code ?: "CAPTURE_FAILED")
         } finally {
+            running.set(false)
             recorder?.let { runCatching { it.stop() }; it.release() }
             activeRecorder = null
             runCatching { kws?.close() }

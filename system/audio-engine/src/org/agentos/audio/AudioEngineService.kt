@@ -17,13 +17,13 @@ class AudioEngineService : Service(), LiveVideoHost {
     }
     private val main = Handler(Looper.getMainLooper())
     private val clients = mutableMapOf<IBinder, Pair<String,IBinder.DeathRecipient>>()
-    private var openingPreroll: ByteArray? = null
+    private var openingWakeCapture: StandbyVadEngine? = null
     private val runtime = AudioRuntime(clock={SystemClock.elapsedRealtime()}) { request ->
         when (request.purpose) {
             "LIVE_TALK" -> when (request.profileId) {
                 AudioProfiles.LIVE_GEMINI -> GeminiLiveDriver(this, request)
                 AudioProfiles.LIVE_GROK -> GrokLiveDriver(this, request)
-                AudioProfiles.LIVE_MOSS -> MossLiveDriver(this, request, openingPreroll)
+                AudioProfiles.LIVE_MOSS -> MossLiveDriver(this, request, openingWakeCapture)
                 else -> throw AudioFailure("UNSUPPORTED_PROFILE", "Choose a Live Talk provider")
             }
             "SPEAK" -> KokoroDriver(this, request)
@@ -46,7 +46,7 @@ class AudioEngineService : Service(), LiveVideoHost {
         registerReceiver(hostClosed,android.content.IntentFilter("org.agentos.audio.HOST_CLOSED").apply{addAction("org.agentos.audio.STOP_PLAYBACK")},RECEIVER_NOT_EXPORTED)
         configuration = EngineConfig({ next -> main.post { updateConfiguration(next) } }, { main.post {
             config = null
-            wakeHandoff=null;stopWakeListener();wakeState("configuration_unavailable")
+            discardWakeHandoff();stopWakeListener();wakeState("configuration_unavailable")
             pendingReads.keys.forEach { cancelPendingReads(it,"CONFIG_UNAVAILABLE") }
             runtime.revoke("CONFIG_UNAVAILABLE")
         } })
@@ -98,12 +98,12 @@ class AudioEngineService : Service(), LiveVideoHost {
         }
     }
     fun closeHostSessions() { for((_, value) in clients) if(value.first.startsWith("0:") || value.first.startsWith("2000:")) runtime.disconnect(value.first) }
-    private var wakeArmed=false
-    private var wakePaused=false
+    @Volatile private var wakeArmed=false
+    @Volatile private var wakePaused=false
     private var wakeListener: StandbyVadEngine?=null
     private var wakeGeneration=0L
     private var wakeWords: List<String>?=null
-    private data class WakeHandoff(val token: String,val pcm: ByteArray,val expires: Long)
+    private data class WakeHandoff(val token: String,val capture: StandbyVadEngine,val expires: Long)
     private var wakeHandoff: WakeHandoff?=null
     private var destroying=false
     private val wakeTick=object: Runnable {
@@ -121,8 +121,11 @@ class AudioEngineService : Service(), LiveVideoHost {
         AlwaysOnWake.state=state
         if(wakeArmed && speechSession==null)showWakeNotification()
     }
+    private fun discardWakeHandoff() {
+        val pending=wakeHandoff;wakeHandoff=null;pending?.capture?.stop()
+    }
     private fun disarmWake() {
-        wakeArmed=false;wakePaused=false;wakeHandoff=null
+        wakeArmed=false;wakePaused=false;discardWakeHandoff()
         main.removeCallbacks(wakeTick);stopWakeListener();AlwaysOnWake.state="off"
         if(speechSession==null && !destroying)endForeground()
     }
@@ -163,10 +166,10 @@ class AudioEngineService : Service(), LiveVideoHost {
     private fun reconcileWake() {
         if(!wakeArmed)return
         val pending=wakeHandoff
-        if(pending!=null && SystemClock.elapsedRealtime()>=pending.expires)wakeHandoff=null
+        if(pending!=null && SystemClock.elapsedRealtime()>=pending.expires)discardWakeHandoff()
         val block=wakeBlock()
         if(block!=null || wakeHandoff!=null) {
-            if(block!=null)wakeHandoff=null
+            if(block!=null)discardWakeHandoff()
             stopWakeListener()
             wakeState(block ?: "connecting")
             return
@@ -181,10 +184,12 @@ class AudioEngineService : Service(), LiveVideoHost {
         val generation=wakeGeneration
         wakeWords=words
         wakeListener=StandbyVadEngine(this,ModelResources.vadModel(models),
-            onWake={ pcm -> main.post {
-                if(!wakeArmed || generation!=wakeGeneration || wakeBlock()!=null)return@post
-                stopWakeListener()
-                val handoff=WakeHandoff("wake-"+UUID.randomUUID().toString(),pcm,SystemClock.elapsedRealtime()+15_000)
+            onWake={ _ -> main.post {
+                if(!wakeArmed || generation!=wakeGeneration || wakeBlock()!=null) { if(generation==wakeGeneration)stopWakeListener();return@post }
+                val capture=wakeListener ?: return@post
+                // Transfer the running passive capture to a short-lived handoff; not a second recorder.
+                wakeGeneration++;wakeListener=null;wakeWords=null
+                val handoff=WakeHandoff("wake-"+UUID.randomUUID().toString(),capture,SystemClock.elapsedRealtime()+15_000)
                 wakeHandoff=handoff;wakeState("connecting")
                 // Only the token crosses Binder; the PCM stays in this process and expires.
                 Thread {
@@ -193,14 +198,24 @@ class AudioEngineService : Service(), LiveVideoHost {
                             "assistant/live-wake",JSONObject().put("wakeToken",handoff.token).toString(),null)
                         JSONObject(result?.getString("result") ?: "{}").optBoolean("ok")
                     }.getOrDefault(false)
-                    if(!accepted)main.post { if(wakeHandoff===handoff)wakeHandoff=null }
+                    if(!accepted)main.post { if(wakeHandoff===handoff)discardWakeHandoff() }
                 }.start()
             } }, onPaused={ reason -> main.post {
                 if(generation==wakeGeneration && wakeArmed) {
                     wakeState(reason?.lowercase() ?: "listening")
                     if(reason!=null && reason !in setOf("CALL","MEDIA")) { stopWakeListener();wakePaused=true }
                 }
-            } }, keywords=words)
+            } }, keywords=words, additionalYield={
+            val current=LiveStandbyPolicy.current
+            val battery=getSystemService(BatteryManager::class.java)
+            val power=getSystemService(PowerManager::class.java)
+            when {
+                !wakeArmed || wakePaused || !current.alwaysOnWake || !AlwaysOnWake.visible(this) -> "WAKE_REVOKED"
+                !current.lockScreenWakeEnabled && AlwaysOnWake.locked(this) -> "DEVICE_LOCKED"
+                LiveStandbyPolicy.mustEnd(battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),battery.isCharging,power.isPowerSaveMode) -> "BATTERY_LOW"
+                else -> null
+            }
+        })
         wakeState("listening");wakeListener?.start()
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -219,7 +234,7 @@ class AudioEngineService : Service(), LiveVideoHost {
                     runCatching { AudioSettings.execute(this,AudioSettingsCommand.ConfigureWake(false,settings.wakeMode,settings.keywords)) }
                 }.start()
             }
-            AlwaysOnWake.PAUSE -> { wakePaused=true;wakeHandoff=null;stopWakeListener();wakeState("paused") }
+            AlwaysOnWake.PAUSE -> { wakePaused=true;discardWakeHandoff();stopWakeListener();wakeState("paused") }
             AlwaysOnWake.RESUME -> { if(wakeArmed) {wakePaused=false;reconcileWake()} }
         }
         if(intent?.action == AudioClient.ACTION_PROMOTE_LIVE) {
@@ -333,18 +348,18 @@ class AudioEngineService : Service(), LiveVideoHost {
                             purpose=="LIVE_TALK" && selectedProfile==AudioProfiles.LIVE_MOSS &&
                                 request.video=="none" && request.history.isEmpty() && !request.muted))
                             throw AudioFailure("SESSION_CHANGED","Wake request expired")
-                        wakeHandoff=null
-                    } else wakeHandoff=null
+                    } else discardWakeHandoff()
                     stopWakeListener()
                     if(purpose=="SPEAK" || media || purpose=="LIVE_TALK")showPlaybackNotification(if(purpose=="LIVE_TALK")"Taku Live Talk" else if(call)"Taku is translating this call in both directions" else if(media)"Taku is translating video audio" else if(request.interruptible)"Taku is reading and listening for interruptions"else "Taku is reading",call || request.interruptible || purpose=="LIVE_TALK")
                     RecordingCapture.setBusy(this, request.usesMicrophone() || runtime.microphoneBusy())
-                    openingPreroll=if(isWake)handoff!!.pcm else null
+                    openingWakeCapture=if(isWake)handoff!!.capture else null
+                    if(isWake)wakeHandoff=null
                     val id=try {runtime.open(owner,request,{ event -> main.post {
                         if(event.type=="Closed") RecordingCapture.setBusy(this, runtime.microphoneBusy())
                         send(reply,event.json())
                         if(event.type=="Closed" && speechSession==event.sessionId){speechSession=null;endForeground()}
                         else if(speechSession==event.sessionId)event.live?.let(::liveNotification)
-                    } },params.optString("requestKey"),resolved?.metadata)}catch(e: Exception){RecordingCapture.setBusy(this, runtime.microphoneBusy());if(speechSession==null)endForeground();throw e}finally{openingPreroll=null}
+                    } },params.optString("requestKey"),resolved?.metadata)}catch(e: Exception){openingWakeCapture?.stop();RecordingCapture.setBusy(this, runtime.microphoneBusy());if(speechSession==null)endForeground();throw e}finally{openingWakeCapture=null}
                     RecordingCapture.setBusy(this, runtime.microphoneBusy())
                     if((purpose=="SPEAK" || media || purpose=="LIVE_TALK") && runtime.status(owner,id).phase!=AudioPhase.Closed)speechSession=id
                     sessionInfo(owner,id).put("generation",id).put("phase",runtime.status(owner,id).phase.name)

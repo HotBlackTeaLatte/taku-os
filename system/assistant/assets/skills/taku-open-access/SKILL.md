@@ -1468,4 +1468,4 @@ and `alwaysOnState` for preference and actual state. Enable only unlocked with m
 access; no reboot auto-start. A missing model, provider, permission or hardware AEC prevents
 listening. Calls/media, low battery/saver and active audio leases pause passive capture.
 `assistant/live-wake` is an internal signed Audio Engine handoff, not a public Agent command;
-use the normal Live controls for manual conversations. Lock-screen D3 restrictions still apply.
+use the normal Live controls for manual conversations. Lock-screen D3 restrictions still apply. A bounded local handoff buffer preserves speech during connection; `WAKE_CAPTURE_EXPIRED` means it was interrupted or exceeded its bound, so say the wake word again.
