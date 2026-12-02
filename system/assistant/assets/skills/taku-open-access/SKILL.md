@@ -971,7 +971,9 @@ Lifecycle values are `connecting`, `active`, `disconnected`, `closed`, and
 `task` carries `requestId`, `taskId`, `turnId`, `state`, `version`, `error` and `progress` (the latest bounded execution step while running, null when terminal). `tasks` lists every
 task the session tracks, oldest first, with the same fields: when the user asks for something
 new while a task still runs, the running task keeps going in the background and the new one
-starts in its own conversation (at most 8 tasks; a ninth is refused until one finishes). Each
+starts in its own conversation (at most 8 tasks; a ninth is refused until one finishes, and a new
+submit is also refused with `RESULTS_PENDING` while 8 finished results still wait to be reported;
+unreported results are never dropped). Each
 background outcome is announced once, and so is each distinct question a task (main or background)
 asks the user: `live/task-read` reports the waiting request's identity as `pendingKey`, so a second
 question asked right after the first is announced too, while re-reading the same one is not. Ordinary
