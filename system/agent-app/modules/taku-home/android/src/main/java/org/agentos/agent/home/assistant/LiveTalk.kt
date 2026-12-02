@@ -782,7 +782,9 @@ internal class LiveTalk(
         val id = receipt.taskId ?: throw GatewayException("LIVE_TASK_UNCONFIRMED", "The prior request has no verified task")
         if (s.view.speech || s.awaitingResponse) return
         if (command.action == "confirm") return confirm(s, command, old)
-        if (command.action == "steer" && steer(s, command, old, id)) return
+        // A steer that already asked to replace a queued task keeps waiting for that cancellation and then
+        // sends the changed request; it must not settle as "already finished" when the cancellation lands.
+        if (command.action == "steer" && !old.replacementRequested && steer(s, command, old, id)) return
         if (command.action == "cancel") {
           val permit = s.permit
           val status = delivery.task("live/task-cancel", old.request, id) { permit.valid && command.permit.valid && !locked() }
@@ -810,21 +812,23 @@ internal class LiveTalk(
             old.replacementRequested = it.optBoolean("cancellationRequested") || it.optBoolean("terminal")
           }
         }
-        if (current(s, command) && replacement.optBoolean("terminal")) submit(s, command, inputs)
+        // The replacement goes to the replaced task's own conversation, not to the session's.
+        if (current(s, command) && replacement.optBoolean("terminal")) submit(s, command, inputs, old.request.threadId)
       }
     }
   }
 
-  private suspend fun submit(s: Session, command: Command, inputs: List<LiveInput>) {
+  /** [thread] is the replaced task's conversation for a correction; null routes an independent request. */
+  private suspend fun submit(s: Session, command: Command, inputs: List<LiveInput>, thread: String? = null) {
     // An independent request while any tracked task (the latest or one in the background) still runs
     // in the session's conversation gets its own conversation, so that running turn neither blocks it
     // (THREAD_BUSY) nor is replaced by it. Only the latest task's state is not enough: it may have
     // finished in its own conversation while an older one still runs in the session's.
     val parallel = command.action == "submit" && s.view.threadId != null &&
       (listOfNotNull(s.task) + s.background).any { !it.terminal && it.request.threadId == s.view.threadId }
-    val id = if (parallel) delivery.createThread() else s.view.threadId ?: delivery.createThread()
+    val id = thread ?: if (parallel) delivery.createThread() else s.view.threadId ?: delivery.createThread()
     if (!current(s, command)) return
-    if (!parallel && s.view.threadId == null) update(s) { it.copy(threadId = id) }
+    if (thread == null && !parallel && s.view.threadId == null) update(s) { it.copy(threadId = id) }
     if (s.view.speech || s.awaitingResponse) return
     val next = Task(LiveRequest(s.view.sessionId, id, command.callId, command.version, inputs))
     // A replaced task leaves the list; a still-running task that is not being replaced keeps running beside the new one.
