@@ -16,6 +16,8 @@ PRODUCT_PACKAGES_DEBUG += \
     TakuSurfaces \
     TakuArrival \
     TakuNotebook \
+    TakuSurf \
+    TakuSurfBrowserOverlay \
     TakuMemory \
     TakuInputMethod \
     TakuAssistant \
@@ -59,6 +61,8 @@ $(eval PRODUCT_SYSTEM_EXT_PROPERTIES += $(_taku_device_system_ext_properties))
 PRODUCT_COPY_FILES += \
     vendor/taku/image/runtime/resolv.conf:$(TARGET_COPY_OUT_SYSTEM)/etc/resolv.conf
 PRODUCT_COPY_FILES += $(call find-copy-subdir-files,*,vendor/taku/system/plugins/rea-provider,$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/taku/rea-provider)
+PRODUCT_COPY_FILES += $(foreach file,$(shell cat vendor/taku/image/app-kit-files.txt), \
+    vendor/taku/tooling/app-kit/$(file):$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/taku/app-kit/$(file))
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/etc/resolv.conf
 endif
 

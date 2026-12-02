@@ -59,7 +59,7 @@ try {
       if (!extension.capabilities.includes(method)) throw new TakuError('CAPABILITY_NOT_DECLARED', 'Extension must declare its method');
       return client.call(method, params);
     }};
-    result = await module.run(scopedClient);
+    result = await module.run(scopedClient, params);
     if (Object.keys(result.errors ?? {}).length) process.exitCode = 1;
   } else throw new TakuError('INVALID_PARAMS', 'Usage: taku call METHOD | taku extension ID [--transport adb --serial ID]');
   console.log(JSON.stringify(response('cli', result), null, 2));

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="workspace_composer_light_surface">#EBFFFFFF</color>
+    <color name="workspace_composer_light_text">#EB000000</color>
+    <color name="workspace_composer_light_hint">#5C000000</color>
+    <color name="workspace_composer_dark_surface">#A3202020</color>
+    <color name="workspace_composer_dark_text">#EBFFFFFF</color>
+    <color name="workspace_composer_dark_hint">#5CFFFFFF</color>
+</resources>

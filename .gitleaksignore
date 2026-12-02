@@ -19,3 +19,12 @@ f9026a95b0093e181ef824947624cf94bb48f6b4:system/agent-app/modules/taku-home/andr
 # SHA-256 content digest of SecretField.tsx in the TakuAgent 0.5.2 code 14 source-input lock, not a credential.
 # Verified against the exact 859cc006 source blob bound by this APK release.
 319d262a6210db7d557ad96ed8ce41a5a10cb6f5:image/runtime-assets.lock.json:generic-api-key:534
+# Public Supabase publishable client key for auth.taku.ai (designed for client apps, not a private secret).
+299c2168174d34c325b4a4477b271b6e9d9b05d8:system/assistant/src/org/agentos/assistant/TakuAccountClient.java:generic-api-key:20
+# SHA-256 content digest of SecretField.tsx in the TakuAgent 0.5.7 code 19 source-input lock, not a credential.
+# Verified against the exact 9af871d0 source blob bound by this APK release.
+f0136642ad79db9e3890a1ddd7406fbad11e97f1:image/runtime-assets.lock.json:generic-api-key:564
+# PR #65 squash merge (b515282f) rewrote the two false positives allowlisted above into one commit:
+# the public Supabase publishable client key and SecretField.tsx's SHA-256 source-input digest.
+b515282f7f0b0b2a85fa6d3d46cb0ba0ce9f6ef4:system/assistant/src/org/agentos/assistant/TakuAccountClient.java:generic-api-key:20
+b515282f7f0b0b2a85fa6d3d46cb0ba0ce9f6ef4:image/runtime-assets.lock.json:generic-api-key:564

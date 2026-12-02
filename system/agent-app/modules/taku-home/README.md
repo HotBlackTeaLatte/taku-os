@@ -412,10 +412,11 @@ content call --uri $L --method apps/list --arg '{}'          # key, package, lab
 content call --uri $L --method apps/launch --arg '{"key":"PACKAGE/ACTIVITY"}'
 content call --uri $L --method apps/info --arg '{"key":"PACKAGE/ACTIVITY"}'
 content call --uri $L --method apps/uninstall --arg '{"key":"PACKAGE/ACTIVITY"}'    # shows the system confirmation
-content call --uri $L --method layout/get --arg '{}'         # mode, capacities, pages[].items[]: app | folder, in GUI order
+content call --uri $L --method layout/get --arg '{}'         # mode, capacities, and pages[].items[] in GUI order
 content call --uri $L --method layout/set-mode --arg '{"mode":"scroll"}'   # pages (default) | scroll
 content call --uri $L --method layout/move --arg '{"key":"PACKAGE/ACTIVITY","page":0,"index":2}'   # insert before item 2
 content call --uri $L --method layout/move --arg '{"key":"PACKAGE/ACTIVITY","page":1}'             # end of page 1
+content call --uri $L --method layout/move --arg '{"key":"pwa:WEB_APP_ID","page":1,"index":0}'
 content call --uri $L --method layout/move --arg '{"key":"PACKAGE/ACTIVITY","page":0,"index":4,"into":true}'  # onto item 4: folder
 content call --uri $L --method layout/move --arg '{"folderId":"FOLDER_ID","page":2,"index":0}'
 content call --uri $L --method layout/ungroup --arg '{"folderId":"FOLDER_ID"}'
@@ -426,12 +427,20 @@ content call --uri $L --method widgets/media --arg '{"command":"play-pause"}'   
 content call --uri $L --method widgets/alarms --arg '{}'
 ```
 
-`layout/move` is the GUI's drag and drop. Give exactly one of `key` (an app, also one inside a
-folder) or `folderId`, and `page`; `page` equal to the page count creates a new page, like
-dragging past the last one. `index` is the position in the page as it is now (0 … item count;
-omitted = end). With `"into":true` an app is dropped onto the item at `index`: onto an app it
-makes a folder (named from the apps' shared Android category, else "Apps"), onto a folder it
-joins it. The result reports `effect` (`moved`, `page-created`, `folder-created`,
+`layout/get` includes Surf websites and shortcuts in `pages[].items[]` with `type: "webApp"`,
+`key: "pwa:<webAppId>"`, `webAppId`, `label`, `page`, and `index`. Website tiles use the same
+drag gestures as app tiles and occupy page slots. Tap to open a site. Long-press and choose
+**Remove Website** to remove it. The corresponding Surf provider methods are `webapps/open`
+and `webapps/remove` at `content://org.taku.surf.open-access`. Both take `{"webAppId":"WEB_APP_ID"}`.
+Surf returns `WEBAPP_NOT_FOUND` when asked to open an unknown installation. `apps/list` lists Android apps.
+
+`layout/move` is the GUI's drag and drop. Give exactly one of `key` (a native app or web app)
+or `folderId`, and `page`. Use the page count to create a new page, as when dragging past
+the last one. `index` is a position in the page before the move, from 0 through its item
+count. Omit it to place the item at the end. With `"into":true`, a native app can be dropped
+onto a native app to create a folder or onto a folder to join it. A web app can move between
+page positions and returns `INVALID_ARGUMENT` if a move attempts to put it into a folder or
+put a native app into it. The result reports `effect` (`moved`, `page-created`, `folder-created`,
 `added-to-folder`, `unchanged`), the item's final `page`/`index`, `folderId` when it is in a
 folder, and the page count. Page 0 holds `firstPageCapacity` (12: three rows under the two
 widget rows), other pages `pageCapacity` (24: six rows). Inserting into a full page pushes its
@@ -456,9 +465,18 @@ item there), `FOLDER_FULL` (12 apps), `UNAVAILABLE` (the app list is still loadi
 1–24 characters), `STATE_WRITE_FAILED`, `TIMEOUT`, `UNKNOWN_METHOD`. `widgets/get` reports
 `media.unavailable` (`NO_MEDIA_SESSION` or `MEDIA_PERMISSION_DENIED`) instead of inventing a
 track; `alarm` is null when no alarm is set; `weather`/`sleep` name the feed card and source
-they come from. The layout and mode persist in `files/home-layout/layout.json` (version 2); a
-version 1 file (the former single extra page) is migrated once: the apps are laid out over pages
-and the former extra page follows as its own page.
+they come from. The layout and mode persist in `files/home-layout/layout.json`. A version 1
+file (the former single extra page) is migrated once. The apps are laid out over pages and the
+former extra page follows as its own page.
+
+Surf submits website placement to Home with `webapps/place {webAppId,label,icon?}` and removal
+with `webapps/unplace {webAppId}`. Only the exact `org.taku.surf` package UID with Home's signing
+certificate can call either method. Home returns `PERMISSION_DENIED` to other callers.
+`icon` is a base64 thumbnail of up to 96 KiB decoded and 256 pixels per edge. If the thumbnail
+is missing or unreadable, the tile shows the first character of the label. Place returns
+`key`, `webAppId`, `page`, and `index` after persistence. Repeating it keeps the current position.
+Unplace returns `webAppId` and `removed`. An already absent website returns `removed: false`.
+Both methods report `STATE_WRITE_FAILED` if Home cannot save the layout.
 
 
 ## AI entry and Dynamic Island

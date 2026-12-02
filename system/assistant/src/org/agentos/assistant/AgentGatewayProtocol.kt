@@ -53,8 +53,9 @@ internal class AgentGatewayProtocol private constructor() {
             "accounts/read", "accounts/refresh", "accounts/login", "accounts/cancel", "accounts/openMagpie", "accounts/keys", "accounts/removeKey", "accounts/saveKey",
             "accounts/agyRead", "accounts/agyRefresh", "accounts/agySignIn", "accounts/agyCancel", "accounts/agyCode", "accounts/agyUse",
             "requests/list", "requests/read", "requests/respond", "requests/submit", "requests/cancel",
-            "decide", "generateUi", "mainReply", "panels", "cardView", "readMatter", "subscribeMatter", "unsubscribeMatter", "dispatchMatter", "analyzeCameraFrame", "audioCapabilities", "audioCommand",
+            "decide", "generateUi", "mainReply", "diningPoll", "panels", "cardView", "readMatter", "subscribeMatter", "unsubscribeMatter", "dispatchMatter", "analyzeCameraFrame", "audioCapabilities", "audioCommand",
             "readSystemAi", "setSystemAi", "bindSystemAi", "bindSystemAiModel", "reorderSystemAi", "restoreSystemAi", "deleteSystemAiGroup", "openMagpieManagement", "pluginManager", "readAccount", "openAssistantConnection",
+            "takuAccountRead", "takuAccountLogin", "takuAccountGoogle", "takuAccountCancel", "takuAccountRefresh", "takuAccountLogout", "takuAccountClearExpired",
             "readAppPermissions", "setAppPermissionMode", "setAppPermissionScope", "resetAppPermission",
             COMPOSER_READ, COMPOSER_WRITE, COMPOSER_IMPORT, COMPOSER_MOVE, COMPOSER_RECEIPT, COMPOSER_ATTACH,
             COMPOSER_REMOVE, COMPOSER_PLUGIN_ADD, COMPOSER_PLUGIN_REMOVE, COMPOSER_OPTIONS_READ, COMPOSER_OPTIONS_WRITE, COMPOSER_SUBMIT, COMPOSER_SETTLE, COMPOSER_RELEASE,
@@ -111,6 +112,17 @@ internal class AgentGatewayProtocol private constructor() {
             if (jsonText.length > limit(action)) throw IOException("REQUEST_TOO_LARGE")
             if (isDraftAction(action)) return draftRequest(action, jsonText)
             val input = JSONObject(jsonText)
+            if (action == "diningPoll") {
+                PanelProtocol.exact(input, setOf("action", "args"))
+                val args = input.getJSONObject("args")
+                requireId(args, "intentId")
+                when (input.opt("action")) {
+                    "register" -> PanelProtocol.exact(args, setOf("intentId", "sourceThreadId", "sourceReply", "groupName", "question", "options"))
+                    "status" -> PanelProtocol.exact(args, setOf("intentId"))
+                    else -> throw IOException("UNSUPPORTED_DINING_ACTION")
+                }
+                return input
+            }
             if (action in setOf(COMPOSER_SUBMIT, COMPOSER_SETTLE, COMPOSER_RELEASE) || action == COMPOSER_RECEIPT && !input.has("action")) {
                 requireId(input, "threadId")
                 requireId(input, "requestId")
@@ -146,6 +158,12 @@ internal class AgentGatewayProtocol private constructor() {
                         "sendMessage" -> Unit
                         else -> throw IOException("INVALID_ARGUMENT")
                     }
+                    if (input.has("pollSendIntentId")) {
+                        if (input.getString("action") != "sendMessage" || ids.length() != 0 ||
+                            input.opt("includeInvocationScreenshot") != false) throw IOException("INVALID_ARGUMENT")
+                        fields.addAll(setOf("pollSendIntentId", "includeInvocationScreenshot"))
+                        requireId(input, "pollSendIntentId")
+                    }
                 }
                 PanelProtocol.exact(input, fields)
                 return input
@@ -161,7 +179,7 @@ internal class AgentGatewayProtocol private constructor() {
                         COMPOSER_HANDOFF -> setOf("threadId", "handoffId", "text")
                         COMPOSER_PRESERVE_DRAFT -> setOf("threadId", "recoveryId", "text")
                         COMPOSER_RESTORE -> setOf("threadId", "expectedRevision", "recoveryId")
-                        COMPOSER_RESTORE_TASK -> setOf("threadId", "expectedRevision", "taskId")
+                        COMPOSER_RESTORE_TASK -> setOf("threadId", "expectedRevision", "taskId", "afresh")
                         else -> setOf("threadId")
                     }
                     PanelProtocol.exact(input, fields)
@@ -186,7 +204,10 @@ internal class AgentGatewayProtocol private constructor() {
                         if ((input.opt("text") as? String ?: throw IOException("INVALID_ARGUMENT")).length > 16_000) throw IOException("INVALID_ARGUMENT")
                     }
                     if (action == COMPOSER_RESTORE) requireId(input, "recoveryId")
-                    if (action == COMPOSER_RESTORE_TASK && !text(input, "taskId", 20).matches(Regex("[0-9]{1,20}"))) throw IOException("INVALID_TASK_ID")
+                    if (action == COMPOSER_RESTORE_TASK) {
+                        if (!text(input, "taskId", 20).matches(Regex("[0-9]{1,20}"))) throw IOException("INVALID_TASK_ID")
+                        if (input.has("afresh") && input.opt("afresh") !is Boolean) throw IOException("INVALID_ARGUMENT")
+                    }
                     return input
                 }
             }
@@ -260,6 +281,8 @@ internal class AgentGatewayProtocol private constructor() {
                 "setAppPermissionScope" -> java.util.Set.of("packageName", "scope", "allowed")
                 "resetAppPermission" -> java.util.Set.of("packageName")
                 "connectJev" -> java.util.Set.of("key")
+                // The password is the secret field's descriptor, never a JSON field.
+                "takuAccountLogin" -> java.util.Set.of("email")
                 else -> java.util.Set.of()
             }
             val keys = input.keys()
@@ -285,6 +308,7 @@ internal class AgentGatewayProtocol private constructor() {
                             input.optString("source") != "home" || !input.has("allocationId")))
                     throw IOException("INVALID_WORKSPACE_ACTION")
             }
+            if (action == "takuAccountLogin") text(input, "email", 320)
             if (action == "decide") decision(input)
             if (action == "generateUi") {
                 text(input, "instructions", 60_000)

@@ -74,7 +74,7 @@ class ArtifactBoundary(unittest.TestCase):
                 if name.endswith('TakuAssistant.apk') and not stale_agent:
                     memory=io.BytesIO()
                     with zipfile.ZipFile(memory,'w') as nested:
-                        for entry in ['assets/native/protocol.json','assets/skills/taku-app-development/SKILL.md','assets/skills/taku-app-development/references/native.md','res/raw/taku_harness.json']:
+                        for entry in ['assets/native/protocol.json','assets/skills/taku-app-development/SKILL.md','assets/skills/taku-app-development/references/native.md','assets/skills/taku-app-development/references/menu-scan.md','res/raw/taku_harness.json']:
                             nested.writestr(entry,(ROOT/'system/assistant'/entry).read_bytes())
                     content=memory.getvalue()
                 if name.endswith('agentos-task-broker.jar'):
@@ -83,8 +83,15 @@ class ArtifactBoundary(unittest.TestCase):
                         nested.writestr('classes.dex',b'fixture strings only\n'+b'\n'.join(('Lorg/agentos/lab/'+c+';').encode() for c in ['TurnProcesses','HarnessContext','SkillCommunity','NativeBridge','PhoneNativeTools','ModelConnection']))
                     content=memory.getvalue()
                 z.writestr('SYSTEM_EXT/'+name,content)
+            assistant_permissions='SYSTEM_EXT/etc/default-permissions/taku-assistant.xml'
+            if omit!=assistant_permissions:
+                z.writestr(assistant_permissions,(ROOT/'system/assistant/default-permissions.xml').read_bytes())
             for name in ['SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk','SYSTEM_EXT/etc/default-permissions/taku-notebook.xml']:
                 if omit!=name:z.writestr(name,b'contract fixture only')
+            for name in (ROOT / 'image/app-kit-files.txt').read_text().splitlines():
+                entry = 'SYSTEM_EXT/etc/taku/app-kit/' + name
+                if entry != omit:
+                    z.write(ROOT / 'tooling/app-kit' / name, entry)
             z.writestr('SYSTEM/etc/resolv.conf','nameserver 127.0.0.1\n')
             if google:z.writestr('PRODUCT/priv-app/NexusLauncher/NexusLauncher.apk',b'forbidden package fixture')
         with zipfile.ZipFile(product/'test-ota.zip','w') as z:
@@ -109,6 +116,19 @@ class ArtifactBoundary(unittest.TestCase):
             result,_=self.invoke(omit=omit)
             self.assertNotEqual(result.returncode,0,omit)
             self.assertIn(message,result.stderr+result.stdout,omit)
+
+    def test_assistant_default_permissions_are_part_of_the_image(self):
+        entry='SYSTEM_EXT/etc/default-permissions/taku-assistant.xml'
+        result,results=self.invoke(omit=entry)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Missing Taku integration: '+entry,result.stderr)
+        self.assertFalse((results/'baseline-receipt.json').exists())
+
+    def test_menu_builder_must_be_in_target_files(self):
+        entry = 'SYSTEM_EXT/etc/taku/app-kit/menu-app/build.sh'
+        result, _ = self.invoke(omit=entry)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing or stale Menu App image file: ' + entry, result.stderr)
 
     def test_notebook_and_default_permissions_are_part_of_the_image(self):
         for entry in ['SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk','SYSTEM_EXT/etc/default-permissions/taku-notebook.xml']:

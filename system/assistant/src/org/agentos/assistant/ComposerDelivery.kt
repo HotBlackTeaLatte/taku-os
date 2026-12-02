@@ -31,11 +31,13 @@ internal object ComposerDelivery {
         val request = try { SourceAdapters.readObject(File(directory, "request.json")) }
             catch (_: Exception) { throw IOException("TASK_FAILURE_CHANGED") }
         if (request.optString("conversationId") != thread || thread.isEmpty()) throw IOException("TASK_FAILURE_CHANGED")
+        if (request.has("diningRideKey")) throw IOException("WORKFLOW_MANAGED_TASK")
         val state = try { SourceAdapters.readObject(File(directory, "state.json")) }
             catch (_: Exception) { throw IOException("TASK_FAILURE_CHANGED") }
         val status = state.optString("state")
         if (status != "failed" && status != "needs_user") throw IOException("TASK_FAILURE_CHANGED")
-        return ComposerState.restoreTask(context.getSharedPreferences("agent-settings", Context.MODE_PRIVATE), thread, input.getString("expectedRevision"), request)
+        val draftThread = if (input.optBoolean("afresh")) "" else thread
+        return ComposerState.restoreTask(context.getSharedPreferences("agent-settings", Context.MODE_PRIVATE), draftThread, input.getString("expectedRevision"), request)
     }
 
     /**
@@ -51,20 +53,23 @@ internal object ComposerDelivery {
     }
 
     @JvmStatic
-    @JvmOverloads
-    fun call(context: Context, method: String, input: JSONObject, allowAutoScreenshot: Boolean = false): JSONObject {
+    fun call(context: Context, method: String, input: JSONObject): JSONObject {
         val prefs = context.getSharedPreferences("agent-settings", Context.MODE_PRIVATE)
         val runtime = MatterRuntime.get(context)
         val id = input.getString("requestId")
         val thread = input.getString("threadId")
         if (method == AgentGatewayProtocol.COMPOSER_SUBMIT) {
             val existing = ComposerState.submission(prefs, id)
+            val pollSendIntent = input.optString("pollSendIntentId")
+            if (existing == null && pollSendIntent.isNotEmpty()) DiningPollSend.checkSubmission(context, pollSendIntent, thread)
             val options = if (existing == null) ComposerOptions.prepareSubmission() else null
             val (request, created) = try {
                 ComposerState.reserveSubmission(prefs, input) { target, output ->
                     checkNotNull(options).apply(prefs, target, output)
-                    AssistantInvocationCapture.reserve(context, id, output, allowAutoScreenshot,
-                        input.optString("invocationId").ifEmpty { null })
+                    if (pollSendIntent.isEmpty()) {
+                        AssistantInvocationCapture.reserve(context, id, output,
+                            input.optString("invocationId").ifEmpty { null })
+                    }
                 }
             } catch (failure: Exception) {
                 synchronized(ComposerPreferences::class.java) {

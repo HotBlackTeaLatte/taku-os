@@ -24,11 +24,41 @@ Taku OS は Android をベースに構築されており、一般的な Android 
 
 ## 自分の使い方に合わせて、自由に形づくる
 
-欲しいものを伝えて、使えるものを残す。
+欲しいものを伝えて、使えるものを残す。動画をクリックすると全編を再生できます。
 
-- **あなたのためのホーム画面。** 「ハーフマラソンの練習を管理して」と伝えると、エージェントが計画、入力欄、ボタンを備えたホーム画面を作ります。会話しながら調整して保存し、あとからいつでも使えます。
-- **欲しいアプリがない？ 自分で作ろう。** 必要なものを説明すると、エージェントがコードを書き、コンパイルし、スマートフォンにインストールして起動します。
-- **設定を探さずに変更。** メニューを探し回る必要はありません。対応しているシステム設定の変更をエージェントに依頼できます。
+### あなたのためのホーム画面
+
+「気分を変えたい」と言えば、Taku が壁紙を描き直し、ちゃんと使えるウィジェットをそろえます。会話しながら調整して保存し、あとからいつでも使えます。
+
+https://github.com/user-attachments/assets/17dd630e-1bea-4340-9280-8a2630877ad0
+
+<p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
+
+### 自分で形づくる Feed
+
+植物日記を頼むと、Taku が水やりリマインダー付きのカードを Feed の一番上に置きます。
+
+https://github.com/user-attachments/assets/bec68954-5b38-4f4f-813b-d6c0a3f7e257
+
+<p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
+
+「Instagram は控えめに、京都旅行をもっと」と言えば、Taku が Instagram の表示を減らし、旅行までのカウントダウンを代わりに置きます。
+
+https://github.com/user-attachments/assets/f94146e8-47ea-4c48-89a7-1bcca74d9b9a
+
+<p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
+
+### 欲しいアプリがない？ 自分で作ろう。
+
+メニューを撮影してアプリを頼むと、エージェントがコードを書き、コンパイルし、インストールして、料理写真、栄養の目安、食事記録を備えた注文アプリを開きます。
+
+https://github.com/user-attachments/assets/5259f48b-9422-4ec7-885e-80bacade1df6
+
+<p align="right"><sub>Pixel 9 · 実機で録画 · カメラとメニューキットはレビュー中：<a href="https://github.com/Taku-OS/taku-os/pull/58">#58</a></sub></p>
+
+### 設定を探さずに変更
+
+メニューを探し回る必要はありません。対応しているシステム設定の変更をエージェントに依頼できます。
 
 ## 見る、聞く、感じ取る
 
@@ -40,10 +70,51 @@ Taku OS では、エージェントがスマートフォンのハードウェア
 
 ## いつでも、どこでも、エージェントと
 
+エージェントは 1 つのアプリに閉じ込められていません。アプリをまたいで動き、頼む前に準備を整え、いつでも呼び出せます。
+
+### アプリをまたいで
+
+4 人で行けるお店を頼むと、Taku が WhatsApp のグループを読み、Google Maps と TableCheck で全員に合うお店を探して、選んだら予約まで済ませます。
+
+https://github.com/user-attachments/assets/b3a4a4d5-6325-4d3f-8904-c79df1dbfa70
+
+<p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
+
+実機では、エージェントがバックグラウンド画面でこれを進めるので、その間もスマートフォンを使い続けられます。グループで投票を取り、予約し、カレンダーに登録して、配車も準備します。
+
+https://github.com/user-attachments/assets/2917a0b2-f791-42c5-bc9c-efa541d0e5e1
+
+<p align="right"><sub>Pixel 9 · 実機で録画</sub></p>
+
+### 頼む前に、準備しておく
+
+京都の投稿をスクリーンショットすると、Taku がフライトのチェックインを済ませ、祇園近くのホテルを探し、旅行全体を 1 つのパネルにまとめます。
+
+https://github.com/user-attachments/assets/1b206f6d-68fb-427c-a6eb-e47d8a5633ff
+
+<p align="right"><sub>ウェブデモ · サンプルデータ</sub></p>
+
+投稿を Notebook に保存しておくと、あとでその場所の近くに来たとき、Taku が投稿を呼び戻して道順を案内します。
+
+https://github.com/user-attachments/assets/38ebb70f-53e5-4d67-9aa1-c3a06513d6c3
+
+<p align="right"><sub>Pixel 9 · 実機で録画</sub></p>
+
+### 作業を見守る
+
+ファイルアップロードのアニメーションを頼むと、エージェントが保存しておいたモーションの参考を見つけ、見守れるバックグラウンド画面で Figma のプロトタイプを作ります。
+
+https://github.com/user-attachments/assets/405f5043-d434-43f2-9cd4-7b5eeee0f415
+
+<p align="right"><sub>Pixel 9 · 実機で録画 · Figma 関連はレビュー中：<a href="https://github.com/Taku-OS/taku-os/pull/82">#82</a>、<a href="https://github.com/Taku-OS/taku-os/pull/75">#75</a></sub></p>
+
+### いつでも呼び出せる
+
 - **タップして話す。** 画面下部の音声入力をタップして、必要なことを伝えます。
 - **サイドボタンを長押し。** 音声モードに入り、そのまま会話を続けられます。
 - **Live を使う。** エージェントとリアルタイムで会話し、タスクを任せながらスマートフォンを使い続けられます。
-- **あなたなら、何を作る？** AI がシステムレベルの機能を使えるようになったら、何ができるでしょうか。私たちもその可能性を探っています。あなたのアイデアを Taku OS で試し、スマートフォンにできることを一緒に広げてください。
+
+**あなたなら、何を作る？** AI がシステムレベルの機能を使えるようになったら、何ができるでしょうか。私たちもその可能性を探っています。あなたのアイデアを Taku OS で試し、スマートフォンにできることを一緒に広げてください。実機動画の裏側のコードは [docs/cases.md](docs/cases.md)（英語）にまとめています。
 
 ## はじめる
 
@@ -88,6 +159,7 @@ Taku OS を試したら、システムのコードを直接変更することも
 | ガイドと API リファレンス | [docs.taku.ai](https://docs.taku.ai) |
 | デバイスごとの現在の状況 | [docs/current-status.md](docs/current-status.md) |
 | プラグイン開発 | [docs/plugins/README.md](docs/plugins/README.md) |
+| 実機デモ | [docs/cases.md](docs/cases.md) |
 | 設計思想 | [PHILOSOPHY.md](PHILOSOPHY.md) |
 
 ## アーキテクチャ

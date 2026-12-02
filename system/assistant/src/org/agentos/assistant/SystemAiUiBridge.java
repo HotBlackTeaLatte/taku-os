@@ -58,6 +58,13 @@ final class SystemAiUiBridge {
         } catch (Exception ignored) {
         }
         if ("openai".equals(assistantMode)) refreshAssistantModel(c);
+        JSONObject takuAccount =
+            new JSONObject().put("authState", "locked_boot").put("providerRegistered", false);
+        try {
+          TakuAccountTokenServer.ensureStarted(c);
+          takuAccount = TakuAuthManager.get(c).status();
+        } catch (Exception ignored) {
+        }
         return new JSONObject()
             .put("assistantModel", "openai".equals(assistantMode) ? assistantModel : "")
             .put("enabled", state.optBoolean("enabled"))
@@ -72,7 +79,8 @@ final class SystemAiUiBridge {
             .put("models", state.optJSONArray("models"))
             .put("groups", new JSONArray(value(c, GROUPS, "[]")))
             .put("bindings", new JSONObject(value(c, SCENES, "{}")))
-            .put("providers", visible);
+            .put("providers", visible)
+            .put("takuAccount", takuAccount);
       }
       case "manageSystemAi":
         return manage(c, input);
@@ -420,7 +428,10 @@ final class SystemAiUiBridge {
               throw new IOException("SETTINGS_WRITE_FAILED");
             }
           }
-          return new JSONObject().put("enabled", prefs.getBoolean("includeScreenshot", false));
+          // The power-key one-shot screenshot attaches to the overlay's next message regardless of
+          // this switch; Android's assist_screenshot_enabled turns it off with every other capture.
+          return new JSONObject().put("enabled", prefs.getBoolean("includeScreenshot", false))
+              .put("invocationScreenshotPending", AssistantInvocationCapture.grantPending(c));
         }
       }
       case "setAssistScreenshots": {

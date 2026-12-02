@@ -22,8 +22,13 @@ class HomeLayoutProvider : ContentProvider() {
     val out = Bundle()
     val callerUid = Binder.getCallingUid()
     val appCtx = context
-    if (appCtx != null && !org.agentos.agent.home.TakuCallerAccess.isAllowed(appCtx, callerUid)) {
-      out.putString("result", JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Home layout access denied by App Permission Center").toString())
+    val surfPlacement = method == "webapps/place" || method == "webapps/unplace"
+    val allowed = if (surfPlacement) {
+      appCtx != null && HomeWebApps.isSurfCaller(appCtx, callingPackage, callerUid)
+    } else appCtx == null || org.agentos.agent.home.TakuCallerAccess.isAllowed(appCtx, callerUid)
+    if (!allowed) {
+      val message = if (surfPlacement) "Web app placement requires the signed Surf package" else "Home layout access denied by App Permission Center"
+      out.putString("result", JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", message).toString())
       return out
     }
     val identity = Binder.clearCallingIdentity()
@@ -35,9 +40,14 @@ class HomeLayoutProvider : ContentProvider() {
         out.putString("result", JSONObject().put("ok", true).put("result", result).toString())
         return out
       }
+      val layout = HomeLayoutRepository.get(ctx)
+      if (method == "webapps/unplace") {
+        val result = layout.unplaceWebApp(HomeWebApps.id(p))
+        out.putString("result", JSONObject().put("ok", true).put("result", result).toString())
+        return out
+      }
       val catalog = AppCatalog.get(ctx)
       awaitApps(catalog)
-      val layout = HomeLayoutRepository.get(ctx)
       // The pages follow the installed apps even while the home screen is not running.
       layout.sync(catalog.apps.value)
       val result: Any = when (method) {
@@ -68,9 +78,10 @@ class HomeLayoutProvider : ContentProvider() {
           catalog.uninstall(app.packageName); JSONObject().put("effect", "uninstall-confirmation-shown")
         }
         "layout/get" -> layout.toJson()
+        "webapps/place" -> layout.placeWebApp(HomeWebApps.slot(p))
         "layout/move" -> {
           val folderId = p.optString("folderId").ifBlank { null }
-          val key = if (p.has("key")) key(p, catalog) else null
+          val key = if (p.has("key")) key(p, catalog, allowWebApp = true) else null
           if (!p.has("page")) throw FeedException("INVALID_ARGUMENT", "page is required (layout/get; the page count = a new page)")
           layout.move(key, folderId, p.getInt("page"), if (p.has("index")) p.getInt("index") else null, p.optBoolean("into"), ORIGIN)
         }
@@ -113,10 +124,12 @@ class HomeLayoutProvider : ContentProvider() {
     return result.getJSONObject("result")
   }
 
-  private fun key(p: JSONObject, catalog: AppCatalog): String {
+  private fun key(p: JSONObject, catalog: AppCatalog, allowWebApp: Boolean = false): String {
     val key = p.optString("key")
-    if (key.isBlank()) throw FeedException("INVALID_ARGUMENT", "key is required (from apps/list)")
-    if (catalog.app(key) == null) throw FeedException("APP_NOT_FOUND", "$key is not an installed launchable app")
+    if (key.isBlank()) throw FeedException("INVALID_ARGUMENT", "key is required (see apps/list or layout/get)")
+    if (!(allowWebApp && Slot.WebApp.isKey(key)) && catalog.app(key) == null) {
+      throw FeedException("APP_NOT_FOUND", "$key is not an installed launchable app")
+    }
     return key
   }
 

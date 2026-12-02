@@ -24,7 +24,12 @@ data class DragItem(val slot: Slot, val label: String, val icon: ImageBitmap?)
 data class IconMenuTarget(val slot: Slot, val label: String, val anchor: Rect, val inFolder: Boolean, val iconBounds: Rect)
 
 /** Stable identity of a page item: an app's key or a folder's id. */
-val Slot.itemKey: String get() = when (this) { is Slot.App -> key; is Slot.Folder -> id; is Slot.Widget -> "widget:$appWidgetId" }
+val Slot.itemKey: String get() = when (this) {
+  is Slot.App -> key
+  is Slot.WebApp -> key
+  is Slot.Folder -> id
+  is Slot.Widget -> "widget:$appWidgetId"
+}
 
 /**
  * Where a drop lands on displayed page [page] (the page count = the new page): the gap at
@@ -186,7 +191,7 @@ class AppDragState {
       // The inner 68 % of the plate makes a folder (it was 56 %, too small to hit while icons move).
       val inset = plate.width * 0.16f
       val core = Rect(plate.left + inset, plate.top + inset, plate.right - inset, plate.bottom - inset)
-      if (dragged is Slot.App && entry !is Slot.Widget && core.contains(at)) return DropTarget(page, keepGap, entry.itemKey)
+      if (dragged is Slot.App && (entry is Slot.App || entry is Slot.Folder) && core.contains(at)) return DropTarget(page, keepGap, entry.itemKey)
       return DropTarget(page, index.coerceAtMost(limit))
     }
   }

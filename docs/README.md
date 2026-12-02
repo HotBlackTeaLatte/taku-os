@@ -10,6 +10,7 @@ These are the engineering docs for this repository. To install Taku OS or learn 
 - [Development](development.md): checks, toolchain and dependencies
 - [Project structure](project-structure.md): what lives where
 - [Current status](current-status.md): which capabilities work on which devices
+- [Real-device cases](cases.md): published demo videos and the code behind each step
 
 ## Reference
 

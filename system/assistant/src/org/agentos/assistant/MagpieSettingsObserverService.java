@@ -1,6 +1,7 @@
 package org.agentos.assistant;
 
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.database.ContentObserver;
 import android.net.Uri;
@@ -19,8 +20,11 @@ public final class MagpieSettingsObserverService extends Service {
  };
  final Runnable notify=new Runnable(){public void run(){try{NativeClient.async(new JSONObject().put("op","magpieSettingsChanged"),new NativeClient.Callback(){public void ready(JSONObject ignored){}public void failed(String ignored){main.postDelayed(notify,5000);}});}catch(Exception e){main.postDelayed(this,5000);}}};
  void notifyBroker(){main.removeCallbacks(notify);main.post(notify);}
- @Override public void onCreate(){super.onCreate();getContentResolver().registerContentObserver(Settings.Global.CONTENT_URI,true,observer);notifyBroker();}
- @Override public int onStartCommand(Intent intent,int flags,int startId){notifyBroker();return START_STICKY;}
+ @Override public void onCreate(){super.onCreate();TakuAccountTokenServer.ensureStarted(this);getContentResolver().registerContentObserver(Settings.Global.CONTENT_URI,true,observer);notifyBroker();}
+ // The broker starts this service every minute: that is also when a Taku Credits registration
+ // change the broker missed (down, restarting, Magpie not ready) is pushed again.
+ @Override public int onStartCommand(Intent intent,int flags,int startId){notifyBroker();syncTakuAccount();return START_STICKY;}
+ void syncTakuAccount(){Context app=getApplicationContext();NativeClient.io.execute(()->{try{TakuAuthManager.get(app).onUserUnlocked();}catch(Exception ignored){}});}
  @Override public void onDestroy(){main.removeCallbacks(notify);getContentResolver().unregisterContentObserver(observer);super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }

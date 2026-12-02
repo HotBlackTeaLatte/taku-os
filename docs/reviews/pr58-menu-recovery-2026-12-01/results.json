@@ -1,0 +1,32 @@
+{
+  "sourceCommit": "c63b38f7e",
+  "baseCommit": "dd0e26c9c",
+  "serial": "emulator-5596",
+  "android": "17",
+  "abi": "arm64-v8a",
+  "target": "unminified release, platform development signed",
+  "transcriptionReplayed": true,
+  "microphoneRecorded": false,
+  "nativeTests": 214,
+  "jsTests": 602,
+  "results": [
+    {
+      "case": "busy-edit",
+      "passed": true,
+      "stage": "complete",
+      "draft": "PR58 menu test. What is the price of Tomato Soup? Reply with the price only. Do not build an app or use tools."
+    },
+    {
+      "case": "busy-retry",
+      "passed": true,
+      "stage": "complete",
+      "reply": "$8.00"
+    },
+    {
+      "case": "photo-missing",
+      "passed": true,
+      "stage": "complete",
+      "draft": "PR58 menu test. What is the price of Tomato Soup? Reply with the price only. Do not build an app or use tools."
+    }
+  ]
+}

@@ -147,6 +147,30 @@ public final class TaskBroker {
         retirePanelCapabilities();
         AccountBridge.start();
         NativeBridge.start();
+        // Taku Credits is optional: its relay must never keep the native socket, Magpie sync or the
+        // task loop from starting, and it re-registers only after Magpie's startup reconcile.
+        TakuProxyRelay.configureRuntime(
+                new TakuProxyRelay.ProviderStoreBridge() {
+                    @Override
+                    public void register(String relayToken) throws Exception {
+                        if (!MagpieSettings.startupReady) throw new IOException("MAGPIE_NOT_READY");
+                        TakuCreditsCatalog.registerProvider(
+                                SystemAi.SETTINGS, MagpieSettings.FILE, MagpieSettings.SECRETS, relayToken);
+                    }
+
+                    @Override
+                    public void unregister() throws Exception {
+                        TakuCreditsCatalog.unregisterProvider(
+                                SystemAi.SETTINGS, MagpieSettings.FILE, MagpieSettings.SECRETS);
+                    }
+                },
+                () -> TakuCreditsCatalog.isPersisted(MagpieSettings.SECRETS));
+        try {
+            TakuProxyRelay.start();
+        } catch (Exception e) {
+            System.err.println("Taku Credits relay: " + e);
+        }
+        MagpieSettings.afterStartup = TakuProxyRelay::restorePersisted;
         MagpieSettings.start();
         for (; ; ) {
             File[] dirs = TASKS.listFiles();

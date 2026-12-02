@@ -571,6 +571,7 @@ public final class DedicatedScreensLifecycleTest {
         openApp(rig, "open", "com.game");
         rig.screens.turnEnded(session(1), "open", true);
 
+        WorkspacePolicy.configure(new JSONObject().put("jevCloseEnabled", false));
         nativeStart(rig, "off");
         rig.screens.turnEnded(session(1), "off", true, close -> {
             throw new AssertionError("Disabled Jev must receive no request");

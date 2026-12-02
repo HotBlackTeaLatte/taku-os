@@ -1,0 +1,14 @@
+build-native.sh
+menu-app/AndroidManifest.xml
+menu-app/build.sh
+menu-app/src/MainActivity.java
+menu-app/src/MenuData.java
+menu-app/src/MenuDishArtwork.java
+menu-app/src/RecommendationLinks.java
+menu-app/template/fonts/HankenGrotesk-OFL.txt
+menu-app/template/fonts/HankenGrotesk.woff2
+menu-app/template/fonts/SpaceGrotesk-OFL.txt
+menu-app/template/fonts/SpaceGrotesk.woff2
+menu-app/template/index.html
+menu-app/template/menu.css
+menu-app/template/menu.js

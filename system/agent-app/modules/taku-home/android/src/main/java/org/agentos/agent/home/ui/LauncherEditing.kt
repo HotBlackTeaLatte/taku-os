@@ -124,6 +124,7 @@ fun LauncherIconMenu(controller: HomeController, scene: GraphicsLayer) {
         add(LauncherAction(stringResource(R.string.home_app_info), LauncherMenuIcons.Info) { controller.appInfo(slot.key) })
         add(LauncherAction(stringResource(R.string.home_remove_app), LauncherMenuIcons.Remove, true) { controller.requestRemove(slot.key) })
       }
+      is Slot.WebApp -> add(LauncherAction(stringResource(R.string.home_remove_website), LauncherMenuIcons.Remove, true) { controller.removeWebApp(slot) })
       is Slot.Folder -> add(LauncherAction(stringResource(R.string.home_ungroup), LauncherMenuIcons.Remove, true) { controller.ungroup(slot.id) })
     }
   }

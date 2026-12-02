@@ -11,18 +11,19 @@ final class WorkspacePolicy {
      * page and agents read the range from workspaces list (limits()).
      */
     static final int MIN_ACTIVE_SCREENS = 1, MAX_ACTIVE_SCREENS = 10, DEFAULT_ACTIVE_SCREENS = 10;
+    private static final boolean DEFAULT_JEV_CLOSE_ENABLED = true;
     static final class Store {
         final File file;
         private final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
         Store(File file){this.file=file;}
         JSONObject defaults()throws Exception{return new JSONObject().put("schemaVersion",1).put("revision",0)
             .put("allowBackground",true).put("maxActiveScreens",DEFAULT_ACTIVE_SCREENS)
-            .put("blockedPackages",new JSONArray()).put("jevCloseEnabled",false);}
+            .put("blockedPackages",new JSONArray()).put("jevCloseEnabled",DEFAULT_JEV_CLOSE_ENABLED);}
         JSONObject read()throws Exception { try (CleanupWork.Held held = CleanupWork.lock(lock)) {
             if(file==null||!file.exists())return defaults();
             JSONObject value=new JSONObject(TaskBroker.read(file));
             if(value.getInt("schemaVersion")!=1)throw new IOException("INVALID_WORKSPACE_POLICY");
-            if(!value.has("jevCloseEnabled"))value.put("jevCloseEnabled",false);
+            if(!value.has("jevCloseEnabled"))value.put("jevCloseEnabled",DEFAULT_JEV_CLOSE_ENABLED);
             validate(value);return value;
         } }
         static void validate(JSONObject value)throws Exception {

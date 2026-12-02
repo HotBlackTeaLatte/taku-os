@@ -53,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import org.agentos.agent.home.R
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -212,6 +213,9 @@ private fun GridIcon(controller: HomeController, slot: Slot, apps: Map<String, o
         val app = apps[slot.key]
         DraggableIcon(controller, slot, app?.label ?: "", page = page, index = index, plate = plate, labelWidth = columnWidth) { AppIcon(app, slot.key, backdrop, plate) }
       }
+      is Slot.WebApp -> DraggableIcon(controller, slot, slot.label, page = page, index = index, plate = plate, labelWidth = columnWidth) {
+        WebAppIcon(slot, backdrop, plate)
+      }
       is Slot.Folder -> DraggableIcon(controller, slot, slot.name, page = page, index = index, plate = plate, labelWidth = columnWidth) { FolderIcon(slot, backdrop, plate) }
     }
   }
@@ -277,10 +281,16 @@ fun DraggableIcon(controller: HomeController, slot: Slot, label: String, page: I
         contentDescription = label
         if (workspaceState != null) {
           stateDescription = workspaceState
+        }
+        if (workspaceState != null || slot is Slot.WebApp) {
           if (!controller.editingHome) onClick {
             controller.openSlot(slot, bounds)
             true
           }
+        }
+        if (slot is Slot.WebApp && !controller.editingHome) onLongClick {
+          drag.menu = IconMenuTarget(slot, label, bounds, inFolder = false, iconBounds = iconBounds)
+          true
         }
       }
       .dragOrMenu(
@@ -325,6 +335,9 @@ fun DraggableIcon(controller: HomeController, slot: Slot, label: String, page: I
       if (controller.editingHome && slot is Slot.App) {
         TakuIconButton(TakuIcons.Minus, stringResource(R.string.home_remove_label, label),
           { controller.requestRemove(slot.key) }, modifier = Modifier.offset((-4).dp, (-4).dp), style = IconButtonStyle.Badge)
+      } else if (controller.editingHome && slot is Slot.WebApp) {
+        TakuIconButton(TakuIcons.Minus, stringResource(R.string.home_remove_label, label),
+          { controller.removeWebApp(slot) }, modifier = Modifier.offset((-4).dp, (-4).dp), style = IconButtonStyle.Badge)
       }
     }
   }

@@ -4,6 +4,14 @@ Versioned, user-facing records. Source-project versions are distinct from ROM re
 
 ## Unreleased
 
+- Restore a failed spoken menu request into the shared input draft, so Edit contains the transcription after a busy rejection or expired photo. Existing user drafts remain intact; a busy menu can still be retried with its photo after the current turn ends.
+
+- Add Taku Surf to development images with a full-width address bar, a bottom navigation bar, and a tab list that opens or closes pages in one tap. Surf keeps tabs across restarts, supports custom User-Agents, and installs websites on Taku Home. The browser and Taku Agent share the same sessions, settings, and site records. Android Settings controls the default browser.
+- Close all open Surf tabs from the tab sheet or `sessions/closeAll`. Website sign-ins and installed sites are preserved (#32).
+- Open Surf settings as a page to compare, edit, or reset the User-Agent. Back returns to the same tab (#33).
+- Open the Surf tabs and menu sheets in the current browser window to reduce tap delay (#34).
+- Show the tab count and mark the current page in Surf's tab list. Keep **New tab** visible while you scroll and find **Close all tabs** under **Tab actions**.
+
 - Preserve explicitly independent display power groups on Android 17. Desktop timeout grouping no longer puts background workspaces back into the main screen group (BUG-0034).
 
 - When a background app needs you to log in or enter a code, Taku keeps that screen open and shows it as a card in the conversation, so you can open it and finish there instead of only being told to go to the app.
@@ -11,12 +19,16 @@ Versioned, user-facing records. Source-project versions are distinct from ROM re
 - Keep each background screen awake while it exists. It no longer turns off after the screen-off timeout while the Agent is working, so observing an app it just opened no longer keeps failing with `SCREEN_OFF`.
 - Reorganize Taku BScreen into active workspaces, settings, and app permissions. Adjust the workspace limit directly with minus and plus buttons.
 - Keep the Taku Home BScreen handle visible while its preview cards open and collapse.
-- Keep ready BScreen workspaces and their Home previews after a read-only follow-up. Taku BScreen settings offer optional automatic closing when the configured Jev route confirms the entire screen is finished. The option respects the Taku AI Jev switch.
+- Keep ready BScreen workspaces and their Home previews after a read-only follow-up. BScreen defaults to asking Jev before automatically closing eligible workspaces. It preserves saved choices and uses a model only when Taku AI Jev is enabled and a route is configured.
 - Put the expand action over the live floating preview and show a green dot for Ready in the full-screen preview.
 - Use **Open With BScreen** in the Taku Home app menu or `workspaces/launch` to launch an app on a background screen.
 - Close an individual BScreen from its Home preview. The expanded sidebar blurs Home behind the preview cards.
 - Home marks apps open on a BScreen. Tap a marked icon to confirm takeover of its screen.
 - In the live viewer, **Stop** releases a BScreen after takeover. Home updates the count after the screen closes.
+- Fade the Home backdrop blur in and out with the BScreen preview cards. The cards and their controls stay sharp (#27).
+- Match the BScreen instruction editor to the Agent chat composer in light and dark appearances (#28).
+- Keep BScreen instruction drafts when model preflight fails and show the connection problem in the viewer (#35).
+- Close long-running BScreen workspaces from Home after sustained rendering. Frame capture releases its graphics fences, and the display host can stop without creating a file (#29).
 
 - Dynamic Island review fixes (PR #50). A third-party app with a `taku.control` grant now reads and operates only the island activities its own UID published: other apps' activities are left out of `state`/`list`, their keys answer `not_found` for `get`, `select`, `expand`, `tap`, `dismiss`, `hide`, `open` and `action` (so no cross-app action or `RemoteInput` reply), `collapse` folds the expanded card only when the caller published it (otherwise `permission_denied`), and `next` joins the settings writes as trusted-only. Agents, ADB and platform-signed callers are unchanged. A notification the island turns away because all 128 slots are taken now always keeps its native heads-up. Unlocking straight to Home no longer drops a reply card that was waiting for the unlock: Home's reset after screen-off used to dismiss it and reset the session. Island host tests pass; the Kotlin changes and their JVM tests were not compiled here, and nothing was run on an emulator.
 

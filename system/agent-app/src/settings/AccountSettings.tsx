@@ -7,6 +7,7 @@ import type {AccountText, AccountTextKey} from '../i18n/accounts';
 import {agyView, type AgyStatus} from '../model/agyGemini';
 import {colors} from '../theme';
 
+export const danger = '#CC2A4A';
 export type AccountPalette = {ink: string; sub: string; line: string; soft: string; card: string};
 type Shared = {palette: AccountPalette; t: AccountText; onChanged?: () => void};
 
@@ -15,7 +16,6 @@ type AccountStatus = {connected: boolean; phase: string; kind: string; plan: str
 type SavedKey = {id: string; ref: string; name: string; masked: string; provider: string};
 type SavedKeys = {keys?: SavedKey[]};
 
-const danger = '#CC2A4A';
 /** Phases in which the runtime is working through a sign-in and its state changes by the second. */
 const signInPhases = ['starting', 'pending', 'verifying'];
 const idlePollMs = 15_000;
@@ -36,6 +36,17 @@ const errorKeys: Record<string, AccountTextKey> = {
   AGY_OPERATION_FAILED: 'errorAgy',
   SIGN_IN_NOT_PENDING: 'errorAgy',
   TASKS_RUNNING: 'errorTasksRunning',
+  // TakuAuthManager, through the Taku Credits card.
+  ERR_INVALID_CREDENTIALS: 'errorTakuCredentials',
+  ERR_INVALID_ARGUMENT: 'errorTakuCredentials',
+  ERR_TRANSIENT_OFFLINE: 'errorTakuOffline',
+  ERR_USER_LOCKED: 'errorTakuLocked',
+  ERR_ALREADY_SIGNED_IN: 'errorTakuSignedIn',
+  ERR_TOKEN_EXPIRED: 'errorTakuExpired',
+  ERR_NOT_SIGNED_IN: 'takuSignedOut',
+  TAKU_PASSWORD_EMPTY: 'takuEnterPassword',
+  TAKU_EMAIL_EMPTY: 'takuEnterEmail',
+  BROWSER_UNAVAILABLE: 'browserRequired',
 };
 
 function failure(problem: unknown, t: AccountText): string {
@@ -49,12 +60,12 @@ function officialPage(url: string): string | null {
 }
 
 /** Holds the secure window flag for as long as [active] stays true. */
-function useSecureScreen(active: boolean) {
+export function useSecureScreen(active: boolean) {
   useEffect(() => (active ? holdSecureScreen() : undefined), [active]);
 }
 
 /** One operation at a time; a second tap while one is running is ignored. */
-function useWork(t: AccountText) {
+export function useWork(t: AccountText) {
   const running = useRef(false);
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
@@ -98,7 +109,7 @@ export function Action({label, onPress, palette, primary = false, destructive = 
   </Pressable>;
 }
 
-function Status({busy, error, notice, palette, t}: {busy: boolean; error: string; notice: string; palette: AccountPalette; t: AccountText}) {
+export function Status({busy, error, notice, palette, t}: {busy: boolean; error: string; notice: string; palette: AccountPalette; t: AccountText}) {
   return <>
     {busy ? <ActivityIndicator accessibilityLabel={t('working')} color={colors.brand}/> : null}
     {error ? <View accessibilityLiveRegion="polite"><Copy color={danger}>{error}</Copy></View> : null}
@@ -398,7 +409,7 @@ export function AgyGeminiAccount({palette, t, onChanged}: Shared) {
   </View>;
 }
 
-const styles = StyleSheet.create({
+export const styles = StyleSheet.create({
   block: {gap: 10},
   action: {minHeight: 48, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center', justifyContent: 'center'},
   code: {borderRadius: 12, paddingVertical: 14, paddingHorizontal: 16, alignItems: 'center', gap: 6},

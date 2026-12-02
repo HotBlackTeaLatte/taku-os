@@ -186,6 +186,10 @@ final class DedicatedScreensOnDevice {
     static DedicatedScreens registry;
     static DedicatedScreens shared() { return registry; }
 }
+final class PhoneSurf {
+    static void pauseAllocation(JSONObject screen) {}
+}
+
 final class NativeBridge {
     private static final java.util.concurrent.locks.ReentrantLock bridgeLock = new java.util.concurrent.locks.ReentrantLock();
     static CleanupWork.Held lock(){return CleanupWork.lock(bridgeLock);}

@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Bundle
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -20,7 +21,7 @@ class AgentGateway(private val resolver: ContentResolver) {
   private val uri = Uri.parse("content://$AUTHORITY")
 
   /** Returns `result` of a `{ok:true,result}` envelope; throws [GatewayException] otherwise. */
-  fun call(action: String, params: JSONObject = JSONObject(), extras: android.os.Bundle? = null): JSONObject {
+  fun call(action: String, params: JSONObject = JSONObject(), extras: Bundle? = null): JSONObject {
     val bundle = try {
       resolver.call(uri, action, params.toString(), extras)
     } catch (e: RuntimeException) {

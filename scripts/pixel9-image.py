@@ -108,6 +108,8 @@ def snapshot():
         p=ROOT/item['path']
         if not p.is_file() or digest(p)!=item['sha256']:raise SystemExit('Runtime asset missing/hash mismatch: '+item['path'])
     listed=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard','-z'],cwd=ROOT).decode().split('\0')
+    app_kit = (ROOT / 'image/app-kit-files.txt').read_text().splitlines()
+    additional_files = SNAPSHOT_ADDITIONAL_FILES.union('tooling/app-kit/' + name for name in app_kit)
     files=[]
     for name in listed:
         p=pathlib.PurePosixPath(name)
@@ -115,7 +117,7 @@ def snapshot():
         # Proprietary extras are opt-in through their reviewed internal profile.
         # A broad fresh snapshot must not silently turn another build internal.
         if name in GOOGLE_APPS_ADDITIONS:continue
-        if name=='Android.bp' or name in SNAPSHOT_ADDITIONAL_FILES or p.parts[0] in ('system','adapters','core','spec','image'):
+        if name=='Android.bp' or name in additional_files or p.parts[0] in ('system','adapters','core','spec','image'):
             if (ROOT/name).is_file() and not (ROOT/name).is_symlink():files.append(name)
     files+=list(audio['sourceInputs'])
     files+= [x['path'] for x in asset_lock['assets']]
@@ -140,6 +142,7 @@ UPDATER_OVERLAYS = (
 UPDATER_ADDITIONS = frozenset(UPDATER_OVERLAYS[3:])
 BRANDING_OVERLAYS = (
     'image/build.sh', 'image/taku.mk', 'image/verify-artifacts.py', 'image/apply-updater-patches.py',
+    'image/branding/updater-v12.patch', 'image/branding/previous-v11-manifest.json',
     'image/branding/updater-v11.patch', 'image/branding/previous-v10-manifest.json',
     'image/branding/updater-v10.patch', 'image/branding/previous-v9-manifest.json',
     'image/apply-product-branding.py', 'image/product_branding.py', 'image/product-branding.json',
@@ -154,6 +157,7 @@ BRANDING_OVERLAYS = (
 )
 BRANDING_ADDITIONS = frozenset(BRANDING_OVERLAYS[4:])
 BRANDING_VERSION_OVERLAYS = (
+    'image/branding/updater-v12.patch', 'image/branding/previous-v11-manifest.json',
     'image/branding/updater-v11.patch', 'image/branding/previous-v10-manifest.json',
     'image/branding/updater-v10.patch', 'image/branding/previous-v9-manifest.json',
     'image/apply-product-branding.py', 'image/apply-updater-patches.py', 'image/product_branding.py',

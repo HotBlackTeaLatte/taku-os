@@ -1,12 +1,15 @@
 package org.agentos.agent.home.assistant
 
 import android.content.Context
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.io.File
 
 internal class HomeComposer(
   context: Context,
@@ -16,6 +19,27 @@ internal class HomeComposer(
   data class Attachment(val id: String, val name: String)
   data class Draft(val threadId: String, val revision: String, val text: String, val attachments: List<Attachment>, val pending: Request?)
 
+  class MenuSubmission(val text: String, private val photo: File, val invocationId: String? = null) {
+    private val handoffId = UUID.randomUUID().toString()
+    var threadId: String? = null
+      private set
+
+    fun canRetryAfter(code: String) = code != "ATTACHMENT_UNAVAILABLE"
+
+    suspend fun prepare(
+      create: suspend () -> String,
+      handoff: suspend (String, String, String) -> Draft,
+      attach: suspend (Draft, File) -> Draft,
+    ): Draft {
+      val id = threadId ?: create().also { threadId = it }
+      val draft = handoff(id, handoffId, text)
+      if (draft.text != text || draft.attachments.isNotEmpty() && draft.attachments.singleOrNull()?.name != MENU_PHOTO_NAME)
+        throw GatewayException("DRAFT_REVISION_CONFLICT", "The menu draft changed")
+      // If attach committed but its reply was lost, the same handoff returns that revision.
+      return if (draft.attachments.isEmpty()) attach(draft, photo) else draft
+    }
+  }
+
   data class Request(
     val threadId: String,
     val revision: String,
@@ -24,25 +48,32 @@ internal class HomeComposer(
     val action: String,
     val turnId: String?,
     val attachmentIds: List<String>,
+    val pollSendIntentId: String? = null,
     /** The system invocation this composer belongs to; the gateway matches its screenshot by it. */
     val invocationId: String? = null,
   ) {
     fun key() = JSONObject().put("threadId", threadId).put("requestId", id)
 
     fun submission(): JSONObject = key().put("revision", revision).put("action", action)
-      .put("attachmentIds", JSONArray(attachmentIds)).apply { turnId?.let { put("expectedTurnId", it) } }
-      .apply { invocationId?.let { put("invocationId", it) } }
+      .put("attachmentIds", JSONArray(attachmentIds)).apply {
+        turnId?.let { put("expectedTurnId", it) }
+        invocationId?.let { put("invocationId", it) }
+        pollSendIntentId?.let {
+          put("pollSendIntentId", it)
+          put("includeInvocationScreenshot", false)
+        }
+      }
 
     companion object {
-      fun new(draft: Draft, turnId: String?, invocationId: String? = null) = Request(draft.threadId, draft.revision,
+      fun new(draft: Draft, turnId: String?, pollSendIntentId: String? = null, invocationId: String? = null) = Request(draft.threadId, draft.revision,
         UUID.randomUUID().toString(), draft.text.trim(), if (turnId == null) "sendMessage" else "steer", turnId,
-        draft.attachments.map(Attachment::id), invocationId)
+        draft.attachments.map(Attachment::id), pollSendIntentId, invocationId)
 
       fun parse(value: JSONObject) = Request(value.getString("threadId"), value.getString("revision"),
         value.getString("requestId"), value.getString("text"), value.getString("action"),
         value.optString("expectedTurnId").ifEmpty { null }, value.getJSONArray("attachmentIds").let { ids ->
           List(ids.length(), ids::getString)
-        }, value.optString("invocationId").ifEmpty { null })
+        }, value.optString("pollSendIntentId").ifEmpty { null }, value.optString("invocationId").ifEmpty { null })
     }
   }
 
@@ -65,6 +96,17 @@ internal class HomeComposer(
       call("composer/handoff", params).draft(threadId)
     }
     return result
+  }
+
+  suspend fun attachMenuPhoto(draft: Draft, file: File): Draft = withContext(worker) {
+    val params = thread(draft.threadId).put("expectedRevision", draft.revision)
+      .put("name", MENU_PHOTO_NAME).put("mime", "image/jpeg")
+    val source = try { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }
+    catch (_: java.io.FileNotFoundException) { throw GatewayException("ATTACHMENT_UNAVAILABLE", "The scanned menu photo expired") }
+    source.use { photo ->
+      val extras = Bundle().apply { putParcelable("attachment", photo) }
+      gateway.call("composer/attach", params, extras).draft(draft.threadId)
+    }
   }
 
   suspend fun restoreTask(draft: Draft, taskId: String): Draft = call("composer/restoreTask",
@@ -127,6 +169,8 @@ internal class HomeComposer(
   }
 
   companion object {
+    internal const val MENU_PHOTO_NAME = "Scanned menu.jpg"
+
     fun deliveryCouldBeUnknown(failure: Exception): Boolean {
       if (failure is CancellationException) throw failure
       return failure !is GatewayException || failure.code in setOf("GATEWAY_UNAVAILABLE", "INVALID_RESPONSE",

@@ -38,6 +38,7 @@ import org.agentos.agent.home.apps.HomePages
 import org.agentos.agent.home.apps.Slot
 import org.agentos.agent.home.apps.HomePagerOrder
 import org.agentos.agent.home.apps.HomeEditSession
+import org.agentos.agent.home.apps.HomeWebApps
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -355,6 +356,10 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
   fun hideApp(key: String) { guard { layout.setHidden(key, true, ORIGIN) }; removingApp = null }
   fun restoreApp(key: String) { guard { layout.setHidden(key, false, ORIGIN) } }
   fun shareApp(key: String) { drag.menu = null; guard { catalog.share(key) } }
+  internal fun removeWebApp(slot: Slot.WebApp) {
+    drag.menu = null
+    callSurf("webapps/remove", slot, R.string.home_web_app_remove_failed)
+  }
   /** Long-press on empty home space: the layout menu at this root position. */
   var homeMenu by mutableStateOf<Offset?>(null)
     private set
@@ -513,8 +518,22 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
           workspaceTakeover = HomeWorkspaceTakeover(screen, label)
         }
       }
+      is Slot.WebApp -> callSurf("webapps/open", slot, R.string.home_web_app_open_failed)
       is org.agentos.agent.home.apps.Slot.Folder -> openFolderId = slot.id
       is Slot.Widget -> Unit
+    }
+  }
+
+  private fun callSurf(method: String, slot: Slot.WebApp, failure: Int) {
+    scope.launch {
+      try {
+        withContext(Dispatchers.IO) { HomeWebApps.callSurf(context, method, slot.webAppId) }
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (e: Exception) {
+        Log.w(TAG, "$method failed for ${slot.webAppId}", e)
+        notice(context.getString(failure, slot.label))
+      }
     }
   }
 
@@ -545,7 +564,11 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
     openFolderId = null
     if (cancelled || target == null) return
     val pages = homeLayout.pages
-    val key = (item.slot as? Slot.App)?.key
+    val key = when (val slot = item.slot) {
+      is Slot.App -> slot.key
+      is Slot.WebApp -> slot.key
+      is Slot.Folder, is Slot.Widget -> null
+    }
     val folderId = (item.slot as? Slot.Folder)?.id
     val widgetId = (item.slot as? Slot.Widget)?.appWidgetId
     guard {

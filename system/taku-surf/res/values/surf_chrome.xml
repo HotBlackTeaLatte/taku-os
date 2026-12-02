@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="surf_chrome_address">Website address</string>
+    <string name="surf_chrome_enter_address">Enter website address</string>
+    <string name="surf_chrome_go">Go</string>
+    <string name="surf_chrome_cancel">Cancel</string>
+    <string name="surf_chrome_back">Back</string>
+    <string name="surf_chrome_forward">Forward</string>
+    <string name="surf_chrome_reload">Reload</string>
+    <string name="surf_chrome_tabs">Tabs</string>
+    <string name="surf_chrome_more">More options</string>
+    <string name="surf_chrome_loading">Loading page</string>
+    <string name="surf_chrome_load_error">Page unavailable</string>
+</resources>

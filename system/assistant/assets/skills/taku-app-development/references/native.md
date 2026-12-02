@@ -1,13 +1,13 @@
 # On-device native Java development
 
-Prepared development toolchain: `/data/local/agentos/light-app-lab/toolchain/`; helper: `/data/local/agentos/light-app-lab/build-native.sh`. Check these exist. This helper is currently experimental and may have been prepared after flashing; its presence is not guaranteed by the image channel.
+The development image includes the build helper. Prepare the compiler and signing files in `/data/local/agentos/light-app-lab/toolchain/` and the native tools and libraries in the adjacent `native/` directory before building.
 
 Write the application's own `AndroidManifest.xml` and `src/<package>/MainActivity.java`. Set `<uses-sdk android:targetSdkVersion="…"/>` to the device's API level (`getprop ro.build.version.sdk`) and follow that level's permission and foreground-service rules: Play Protect blocks apps built for an older Android (`INSTALL_FAILED_VERIFICATION_FAILURE`), and the helper stops before compiling with `BUILD_STATUS=target_sdk_missing` or `BUILD_STATUS=target_sdk_too_old` when the manifest targets less. It reads the value from the manifest as aapt2 linked it, so any valid XML spelling works. The minimal helper uses Android framework classes, Java 16 or earlier, ECJ, D8, aapt2/aapt, zipalign and a dedicated development signature. It does not establish support for arbitrary Gradle/AndroidX dependencies.
 
 Run with the actual background display ID from current Harness context:
 
 ```sh
-TAKU_APP_DISPLAY=<backgroundDisplayId> sh /data/local/agentos/light-app-lab/build-native.sh <project>
+TAKU_APP_DISPLAY=<backgroundDisplayId> sh /system_ext/etc/taku/app-kit/build-native.sh <project>
 ```
 
 The helper reports the install on one `INSTALL_STATUS=` line, and the app is launched only after a confirmed install:

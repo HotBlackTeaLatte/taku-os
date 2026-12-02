@@ -12,6 +12,10 @@ import org.json.JSONObject;
 
 /** Host-only endpoints. NativeBridge and its confirmation validation are production sources. */
 final class PhoneNativeTools {
+    @FunctionalInterface interface Dispatch { JSONObject run() throws Exception; }
+    static Dispatch bindForDispatch(JSONObject call) { return () -> execute(call); }
+    static void bookingTurnStarted(String thread, String turn) {}
+    static void clearBookingTurns() {}
     static final AtomicInteger executions=new AtomicInteger();
     static volatile CountDownLatch entered=new CountDownLatch(1),interrupted=new CountDownLatch(1);
     static JSONArray definitions() { return new JSONArray(); }
@@ -29,6 +33,24 @@ final class PhoneNativeTools {
     }
     static void nextBlockingCall() { entered=new CountDownLatch(1);interrupted=new CountDownLatch(1); }
 }
+final class TakuProxyRelay {
+    static JSONObject control(JSONObject input) {
+        throw new AssertionError("Account relay requires Android");
+    }
+}
+
+final class PhoneSurf {
+    static final class Action { final boolean write = false; }
+    record Request(Action action) {}
+    record Prepared(Request request) {}
+    static Prepared prepare(JSONObject params) { throw new AssertionError("Surf requires Android"); }
+    static JSONObject execute(Prepared prepared, boolean approved) { throw new AssertionError("Surf requires Android"); }
+    static JSONObject failure(Exception error) throws Exception { return PhoneNativeTools.failure(error.getMessage()); }
+    static JSONObject toolResult(JSONObject result) throws Exception { return PhoneNativeTools.failure(result.getString("message")); }
+    static JSONObject error(String code, String message) { return new JSONObject().put("code", code).put("message", message); }
+    static void turnEnded(String thread, String turn) {}
+}
+
 final class PhoneGestures {
     static volatile String badCancellation="";
     static final java.util.List<String> cancellations=new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -70,6 +92,7 @@ final class AppPermissionPolicy {
 }
 final class MatterBridge { static JSONObject control(JSONObject input) { throw new AssertionError("Matter service is outside this routing test"); } }
 final class AudioBridge { static JSONObject control(JSONObject input) { throw new AssertionError("Audio commands are outside this routing test"); } }
+final class DiningPollInput { static JSONObject control(JSONObject input) { throw new AssertionError("Dining input is covered by DiningBrokerTest"); } }
 final class SystemAi {
     static final SystemAiSettings.Store SETTINGS = null;
     static JSONObject config() throws Exception { return new JSONObject().put("revision",1); }

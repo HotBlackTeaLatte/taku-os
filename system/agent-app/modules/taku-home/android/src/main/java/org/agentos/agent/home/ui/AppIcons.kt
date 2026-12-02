@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.agentos.agent.home.apps.AppCatalog
+import org.agentos.agent.home.apps.HomeWebApps
 import org.agentos.agent.home.apps.LaunchableApp
 import org.agentos.agent.home.apps.Slot
 
@@ -82,6 +84,25 @@ fun AppIcon(app: LaunchableApp?, key: String, backdrop: Backdrop?, plate: Dp, mo
     if (icon != null) {
       val fit = if (glyph) Modifier.align(Alignment.Center).size(iconSize) else Modifier.matchParentSize()
       Image(icon, null, contentScale = ContentScale.Fit, modifier = fit)
+    }
+  }
+}
+
+@Composable
+internal fun WebAppIcon(slot: Slot.WebApp, backdrop: Backdrop?, plate: Dp) {
+  val thumbnail = slot.icon
+  val icon by produceState<ImageBitmap?>(null, thumbnail) {
+    value = null
+    value = thumbnail?.let { withContext(Dispatchers.IO) { HomeWebApps.decodeIcon(it)?.asImageBitmap() } }
+  }
+  val shape = iconShape(plate)
+  GlassSurface(backdrop, Modifier.size(plate).border(1.dp, TakuTheme.colors.strokeFrosted, shape), shape = shape, fill = TakuTheme.colors.surfaceGlass) {
+    val image = icon
+    if (image != null) {
+      Image(image, null, contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize())
+    } else {
+      val initial = slot.label.take(Character.charCount(slot.label.codePointAt(0))).uppercase()
+      BasicText(initial, Modifier.align(Alignment.Center), style = TakuTheme.type.headingXl, maxLines = 1)
     }
   }
 }

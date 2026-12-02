@@ -108,8 +108,13 @@ with zipfile.ZipFile(packages[0]) as archive:
     signing_evidence['vbmetaFlags']=vbmeta_flags
     for suffix in ['/TakuAssistant.apk','/agentos-task-broker.jar','/agentos-virtual-display.jar','/agentos-resolver-bridge.jar','/phone-display','/taku-device','/device-probe.sh','/taku-runtime-start','/codex/codex.tar.gz','/bin/magpie','/bin/magpie-runtime','/etc/init/taku-magpie.rc','/etc/magpie-LICENSE']:
         if not any(n.endswith(suffix) for n in names):raise SystemExit('Missing Taku integration: '+suffix)
-    for entry in ['SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk','SYSTEM_EXT/etc/default-permissions/taku-notebook.xml']:
-        if entry not in names:raise SystemExit('Missing Taku integration: '+entry)
+    for entry in (
+        'SYSTEM_EXT/etc/default-permissions/taku-assistant.xml',
+        'SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk',
+        'SYSTEM_EXT/etc/default-permissions/taku-notebook.xml',
+    ):
+        if entry not in names:
+            raise SystemExit('Missing Taku integration: '+entry)
     # Gesture navigation (one bottom handle) is the default mode; TakuGestureOverlay moves the
     # assistant from the corner swipe to the handle's double tap (image/taku-core.mk).
     if 'com.android.internal.systemui.navbar.gestural' not in product_props.get('ro.boot.vendor.overlay.theme','').split(';'):
@@ -125,6 +130,15 @@ with zipfile.ZipFile(packages[0]) as archive:
     agent_ui_declared=(input_manifest.is_file() and any(
         item['path']=='system/agent-app/out/TakuAgent.apk'
         for item in json.loads(input_manifest.read_text())['files']))
+    surf_entries=('SYSTEM_EXT/app/TakuSurf/TakuSurf.apk',
+                  'SYSTEM_EXT/overlay/TakuSurfBrowserOverlay/TakuSurfBrowserOverlay.apk')
+    surf_declared=input_manifest.is_file() and any(
+        item['path']=='system/taku-surf/Android.bp'
+        for item in json.loads(input_manifest.read_text())['files'])
+    if surf_declared or any(entry in names for entry in surf_entries):
+        for entry in surf_entries:
+            if entry not in names or not archive.getinfo(entry).file_size:
+                raise SystemExit('Missing Taku Surf integration: '+entry)
     if agent_ui_declared or run_input.get('agentUi') or 'SYSTEM_EXT/app/TakuAgent/TakuAgent.apk' in names:
         ui_gate=runpy.run_path(str(repository/'image/agent_ui.py'))
         agent_ui_integration=ui_gate['verify_archive'](
@@ -132,17 +146,24 @@ with zipfile.ZipFile(packages[0]) as archive:
         if run_input.get('agentUi')!=ui_gate['input_identity'](ui_gate['load_lock'](repository)):
             raise SystemExit('New Home APK run-input differs from frozen input lock')
     expected_root=repository/'system/assistant'
+    skill_root = 'assets/skills/taku-app-development/'
+    assistant_assets = ['assets/native/protocol.json', skill_root + 'SKILL.md',
+                        skill_root + 'references/native.md', 'res/raw/taku_harness.json']
+    # Historical input snapshots predate the ROM menu kit.
+    kit_manifest = repository / 'image/app-kit-files.txt'
+    if kit_manifest.is_file():
+        assistant_assets.append(skill_root + 'references/menu-scan.md')
+        for name in kit_manifest.read_text().splitlines():
+            entry = 'SYSTEM_EXT/etc/taku/app-kit/' + name
+            if entry not in names or archive.read(entry) != (repository / 'tooling/app-kit' / name).read_bytes():
+                raise SystemExit('Missing or stale Menu App image file: ' + entry)
     asset_hashes={}
     apk_name=next(n for n in names if n.endswith('/TakuAssistant.apk'))
     try:
         with zipfile.ZipFile(io.BytesIO(archive.read(apk_name))) as apk:
-            for source,entry in [
-                ('assets/native/protocol.json','assets/native/protocol.json'),
-                ('assets/skills/taku-app-development/SKILL.md','assets/skills/taku-app-development/SKILL.md'),
-                ('assets/skills/taku-app-development/references/native.md','assets/skills/taku-app-development/references/native.md'),
-                ('res/raw/taku_harness.json','res/raw/taku_harness.json')]:
+            for entry in assistant_assets:
                 actual=apk.read(entry)
-                if actual!=(expected_root/source).read_bytes():raise SystemExit('Agent asset differs from immutable source: '+entry)
+                if actual!=(expected_root/entry).read_bytes():raise SystemExit('Agent asset differs from immutable source: '+entry)
                 asset_hashes[entry]=hashlib.sha256(actual).hexdigest()
         broker_name=next(n for n in names if n.endswith('/agentos-task-broker.jar'))
         with zipfile.ZipFile(io.BytesIO(archive.read(broker_name))) as broker:

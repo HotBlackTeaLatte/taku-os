@@ -1,0 +1,36 @@
+android_library_import {
+    name: "taku-surf-webkit",
+    aars: ["downloads/webkit-1.16.0.aar"],
+    sdk_version: "current",
+}
+
+android_library_import {
+    name: "taku-surf-core",
+    aars: ["downloads/core-1.1.0.aar"],
+    sdk_version: "current",
+}
+
+android_library_import {
+    name: "taku-surf-annotation-experimental",
+    aars: ["downloads/annotation-experimental-1.3.0.aar"],
+    sdk_version: "current",
+}
+
+java_import {
+    name: "taku-surf-annotations",
+    jars: ["downloads/annotation-jvm-1.8.1.jar", "downloads/jspecify-1.0.0.jar"],
+    sdk_version: "current",
+}
+
+android_app {
+    name: "TakuSurf",
+    manifest: "AndroidManifest.xml",
+    srcs: ["src/**/*.kt"],
+    resource_dirs: ["res"],
+    asset_dirs: ["assets"],
+    static_libs: ["taku-surf-webkit", "taku-surf-core", "taku-surf-annotations", "taku-surf-annotation-experimental"],
+    static_kotlin_stdlib: true,
+    sdk_version: "current",
+    certificate: "platform",
+    system_ext_specific: true,
+}

@@ -581,6 +581,15 @@ class TakuAgentModule : Module() {
       callGateway(context.contentResolver, action, params, null)
     }.runOnQueue(appContext.backgroundCoroutineScope)
 
+    AsyncFunction("readMenuApp") { packageName: String ->
+      appContext.reactContext?.let { MenuAppLaunch.read(it.packageManager, packageName) }
+    }.runOnQueue(appContext.backgroundCoroutineScope)
+
+    AsyncFunction("openMenuApp") { packageName: String ->
+      val activity = conversationActivity()?.takeIf { it === appContext.currentActivity }
+      activity != null && MenuAppLaunch.open(activity, packageName)
+    }.runOnQueue(Queues.MAIN)
+
     Function("launchThreadId") {
       latestThreadId ?: conversationActivity()?.intent?.getStringExtra(EXTRA_THREAD_ID) ?: ""
     }
@@ -719,7 +728,7 @@ class TakuAgentModule : Module() {
      * The field is emptied once the gateway accepts it.
      */
     AsyncFunction("submitSecret") { fieldId: String, action: String, params: String, promise: Promise ->
-      if (action != "accounts/saveKey" && action != "accounts/agyCode" && action != "manageAssistant") {
+      if (action != "accounts/saveKey" && action != "accounts/agyCode" && action != "manageAssistant" && action != "takuAccountLogin") {
         promise.reject("INVALID_ARGUMENT", "Unsupported secret action", null); return@AsyncFunction
       }
       submitCredential(action, params, listOf(fieldId), promise) { SecretFields.bytes(fieldId) }

@@ -74,6 +74,7 @@ fun DragOverlay(controller: HomeController, backdrop: Backdrop?) {
     when (val slot = item.slot) {
       is Slot.Widget -> WidgetDragPreview(controller, slot, plate)
       is Slot.App -> AppIcon(catalog.app(slot.key), slot.key, backdrop, plate)
+      is Slot.WebApp -> WebAppIcon(slot, backdrop, plate)
       is Slot.Folder -> FolderIcon(slot, backdrop, plate)
     }
   }

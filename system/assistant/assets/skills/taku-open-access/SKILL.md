@@ -1,6 +1,6 @@
 ---
 name: taku-open-access
-description: Use Android commands to inspect and operate Taku OS conversations, drafts, accounts, approvals, skills, plugins, Notebook, Memory, Audio, workspaces, Panels, Feed, widgets and the Dynamic Island. Also use it whenever the user asks to react to, like or put an emoji on their chat message (a reaction badge on the bubble, such as "add a 🎉 reaction" or "给这条消息点个赞") — reactions/set does that, so never just type the emoji or refuse.
+description: Use Android commands to inspect and operate Taku OS conversations, drafts, accounts, approvals, skills, plugins, Notebook, Memory, Audio, Surf browser, workspaces, Panels, Feed, widgets, automatic Camera Menu Scan and the Dynamic Island. Also use it whenever the user asks to react to, like or put an emoji on their chat message (a reaction badge on the bubble, such as "add a 🎉 reaction" or "给这条消息点个赞") — reactions/set does that, so never just type the emoji or refuse.
 ---
 
 # TakuOS open access
@@ -14,6 +14,7 @@ M=content://org.agentos.memory.open-access
 F=content://org.agentos.agent.home-feed
 L=content://org.agentos.agent.home-layout
 V=content://org.agentos.audio.open-access
+S=content://org.taku.surf.open-access
 Q=content://org.agentos.assistant.permissions
 taku_call() {
     if [ "$#" -eq 3 ]; then
@@ -62,6 +63,78 @@ settings --user 0 get secure voice_interaction_service
 On supported ROMs the read-only product property and both role holders are `org.agentos.agent`. HOME resolves to `org.agentos.agent/.home.HomeActivity`. Both secure settings point to `org.agentos.agent/.home.assistant.SystemAssistantService`. Shell/root can repair with `cmd package set-home-activity --user 0 org.agentos.agent/org.agentos.agent.home.HomeActivity` and `cmd role add-role-holder --user 0 android.app.role.ASSISTANT org.agentos.agent`. Check command errors and re-read holders and the resolved component. Use the target Android user's ID when inspecting another user. An empty property indicates older images without the policy. On policy-enabled ROMs, clearing HOME restores Taku if available, while a missing/disabled Home uses Android recovery. Setup wizard and locked-user FallbackHome remain platform-owned.
 
 Open Home with `am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME`. Use `taku_call "$A" system/open` for system AI input and `assistant/get` to confirm. `UNAVAILABLE` or `TIMEOUT` can indicate a failed handoff. `am start -a android.intent.action.VOICE_ASSIST -n org.agentos.agent/.home.HomeActivity` can activate the microphone. Cancel with `assistant/voice-cancel`.
+
+### Automatic Camera Menu Scan
+
+```sh
+C=content://org.agentos.agent.menu-capture
+taku_call "$C" status
+taku_call "$C" setEnabled '{"enabled":false}'
+```
+
+`status` takes no argument or an empty object. `setEnabled` takes one Boolean `enabled`. Both return `{enabled,lastScan}`. The setting defaults to enabled and persists per Android user. `lastScan` describes this Agent process and can be `idle`, `scanning`, `menu`, `no_menu`, `failed` or `cancelled`. Disabling prevents automatic OCR on subsequent camera captures and discards results from a scan still running. The camera continues to save photos.
+
+Both operations require the ordinary `taku.control` permission. Errors are `PERMISSION_DENIED`, `INVALID_ARGUMENT`, `UNKNOWN_METHOD` and `SETTINGS_UNAVAILABLE`. The separate capture trigger accepts a photo descriptor only from the installed system Aperture camera while the device is unlocked. The settings operations expose no photo, OCR data, or way to trigger a scan.
+
+### Taku Surf
+
+Android Settings owns the default browser. Read `cmd role get-role-holders --user 0 android.app.role.BROWSER`. Open an HTTP or HTTPS link using `am start -a android.intent.action.VIEW -d 'https://example.org/'`. On an unlocked user, shell/root and designated Taku callers can control Surf via `$S`. Other apps go through the App Permission Center: `taku.control` allows `capabilities`, `settings/read` and `webapps/list`; every other method needs `taku.root`; `agent/execute` and `agent/revoke` are for the Broker only. Otherwise the call returns `PERMISSION_DENIED`.
+
+```sh
+taku_call "$S" capabilities '{}'
+taku_call "$S" settings/read '{}'
+taku_call "$S" settings/set '{"userAgentOverride":"Taku Surf QA"}'
+taku_call "$S" settings/set '{"userAgentOverride":null}'
+taku_call "$S" sessions/create '{"url":"https://example.org/"}'
+taku_call "$S" sessions/show '{"sessionId":"SESSION_ID"}'
+taku_call "$S" sessions/list '{}'
+taku_call "$S" sessions/closeAll '{}'
+taku_call "$S" cdp/send '{"request":{"id":1,"method":"Target.getTargets"}}'
+taku_call "$S" cdp/send '{"targetId":"TARGET_ID","documentId":"DOCUMENT_ID","request":{"id":2,"method":"Runtime.evaluate","params":{"expression":"document.title","returnByValue":true}}}'
+taku_call "$S" webapps/inspect '{"sessionId":"SESSION_ID","documentId":"DOCUMENT_ID"}'
+taku_call "$S" webapps/install '{"candidateId":"CANDIDATE_ID"}'
+taku_call "$S" webapps/list '{}'
+taku_call "$L" layout/get '{}'
+taku_call "$L" layout/move '{"key":"pwa:WEBAPP_ID","page":1,"index":0}'
+```
+
+The **Tabs** sheet shows the sessions in `sessions/list` and their count. The current tab appears first if the browser window has a selected session. Tap a row to run `sessions/show` or its close button to run `sessions/close`. **New tab** calls `sessions/create` without `url` and shows the returned session. Choose **Tab actions > Close all tabs** and confirm to run `sessions/closeAll {}`. The command closes the sessions visible to the caller and returns `{status:"closed",closedCount}`. Affected browser views show the start page. An empty scope returns `closedCount:0`. Website sign-ins and installed websites are preserved. Read `sessions/list` to confirm. `STORAGE_UNAVAILABLE` means Surf could not save the change. `INVALID_ARGUMENT` rejects unexpected fields.
+
+The error card uses `sessions/reload`. Read `status` and `error` from the session after navigation. **More options > Developer tools > Diagnostics** shows `capabilities {}`. In a standalone web app, **Open in browser** uses `sessions/showBrowserChrome`.
+
+**More options > Settings** shows the WebView default, the effective User-Agent from `settings/read`, and the current tab's `appliedUserAgent` from `sessions/list`. Save calls `settings/set` with `userAgentOverride`. Restore passes `null`. Values must be 1–512 printable ASCII characters after trimming spaces. Other values return `INVALID_ARGUMENT`. Existing tabs keep their applied value until reload. Back returns to the same tab.
+
+Close or reload a session with `sessions/close` or `sessions/reload` and `{sessionId}`. `sessions/back`, `sessions/forward`, and `sessions/showBrowserChrome` take the same parameter. `sessions/navigate` adds `url`. Omit `url` from `sessions/create` for an empty session. When a session is dormant, use `sessions/show` to restore it from its last confirmed GET.
+
+For CDP, `Target.getTargets` needs no target. `Page.navigate {url}`, `Page.reload {}`, `Page.getNavigationHistory {}` and `Page.removeScriptToEvaluateOnNewDocument {identifier}` need `targetId`. `Runtime.evaluate {expression,returnByValue:true}` and `Page.addScriptToEvaluateOnNewDocument {source}` also need the current `documentId`. Read registrations with `scripts/list {targetId}`. Inspect both the outer `ok` and inner CDP `error`. Surf advertises `taku.surf.cdp/1`, a device-only subset. Discover the installed WebView's capabilities before using scripts. A provider without isolated-world, document-bound execution returns `NO_WEBVIEW_FEATURE` for evaluation. Evaluation returns only synchronous JSON values or `undefined`; promises, page globals, remote handles and iframe contexts are unavailable. Script bodies and evaluation results are limited to 32 KiB. Start scripts apply to top-level same-origin documents for the lifetime of that target. After `TIMEOUT`, read state before further operations and do not automatically resubmit a script.
+
+An install preview binds to the current document and lasts 60 seconds. Follow `kind` and the preview metadata to distinguish a PWA from a shortcut. `webapps/open` and `webapps/remove` accept `{webAppId}`. The Home position is in `layout/get` under `pages[].items[]` with `type:"webApp"`, `webAppId`, `key`, `label`, `page` and `index`. `layout/move` accepts an optional `index`. Missing placement returns `NOT_ON_HOME` and folder moves for web apps return `INVALID_ARGUMENT`. Repeat installs preserve the existing position. After `HOME_UNAVAILABLE`, inspect Surf sync state and Home layout before repeating an operation. Closing or removing a web app keeps its website data.
+
+Common errors include `INVALID_ARGUMENT`, `UNKNOWN_METHOD`, `USER_LOCKED`, `PERMISSION_DENIED`, `SESSION_NOT_FOUND`, `SESSION_LIMIT`, `TARGET_LIMIT`, `TARGET_GONE`, `STALE_DOCUMENT`, `DOCUMENT_NOT_READY`, `TARGET_BUSY`, `NO_HISTORY`, `DISPLAY_REQUIRED`, `RESULT_TOO_LARGE`, `CANDIDATE_EXPIRED` and `WEBAPP_NOT_FOUND`. Refresh IDs via their corresponding list after a navigation, eviction, or restart.
+
+#### Native Agent Surf tool
+
+When the active thread advertises `taku_phone.surf`, send `{action,...fields}`. Threads retain the tools they received at creation. Start a new thread if an older one lacks Surf. Results use the same `ok`, `result`, `code` and `message` envelope as the device methods. `SCRIPT_EXCEPTION` includes bounded exception details. `SURF_UNAVAILABLE` means the Surf provider could not be reached.
+
+| Actions | Additional fields |
+| --- | --- |
+| `capabilities`, `settings_read`, `sessions_list`, `sessions_close_all`, `targets_list`, `webapps_list`, `webapps_layout` | None |
+| `settings_set` | `userAgentOverride` (string or null) |
+| `session_create` | Optional `url` |
+| `session_show`, `session_close`, `back`, `forward`, `reload`, `show_browser_chrome` | `sessionId` |
+| `navigate` | `sessionId`, `url` |
+| `navigation_history`, `scripts_list` | `targetId` |
+| `evaluate` | `targetId`, `documentId`, `expression` |
+| `script_add` | `targetId`, `documentId`, `source` |
+| `script_remove` | `targetId`, `identifier` |
+| `webapp_inspect` | `sessionId`, `documentId` |
+| `webapp_install` | `candidateId` |
+| `webapp_open`, `webapp_remove` | `webAppId` |
+| `webapp_move` | `webAppId`, `page`, optional `index` |
+
+For session, target, script, inspect, install and web app open operations, request and open Surf with the current thread's `request_apps` and `open_app` tools. The Broker supplies the BScreen lease and scopes all resulting IDs to that allocation. Sessions the agent creates belong to that allocation: they are listed again after Surf restarts or is reopened on the screen, and they are closed when the allocation ends, except one the user is viewing on the main display, which becomes an ordinary tab. `readOnly` permits read actions, including `webapp_inspect`. Evaluation is a write. In `ask` mode, approve the exact action and target before it runs. A screen under user control or a changed allocation can return `SCREEN_AGENT_PAUSED` or `SCREEN_CHANGED`. After `DISPLAY_REQUIRED`, open Surf on the allocated screen and read its current sessions. For example, use `{"action":"session_create","url":"https://example.org/"}` after opening Surf, then `session_show` with the returned ID and `sessions_list` to read the committed document.
+
+`sessions_close_all` is a write and obeys the same lease and approval rules as `session_close`. It closes only the sessions returned by `sessions_list` for that allocation.
 
 ### Taku recent tasks (Quickstep presentation)
 
@@ -153,6 +226,20 @@ content call --user "$U" --uri "$N" --method openSource --arg '{"id":"ENTRY_ID"}
 ```
 
 `queryEntries` accepts `query`, `source`, `listId`, `from`, `to`, `sort`, `limit` and `offset`. Times are epoch milliseconds with `from` inclusive and `to` exclusive. `createList` accepts `name` and optional `rule`. `updateList` accepts `id` and requested `name` or `rule` changes. `editEntry` accepts `id` and requested `title`, `appendDescription` or `listId` changes. `batchEntries` accepts `ids`, `operation` (`move` or `delete`) and `listId` for moves. Use IDs returned by the provider. `Bundle.result` reports `ok` and `result` or an error such as `INVALID_ARGUMENT`, `ENTRY_NOT_FOUND` or `NOTEBOOK_SOURCE_UNAVAILABLE`.
+
+Use the same `content call` form with the following methods and JSON arguments. Omit `--arg` for an empty object.
+
+| Method | Arguments | Result and method-specific errors |
+| --- | --- | --- |
+| `status`, `setEnabled` | `{}` to read or `{"enabled":true}` / `{"enabled":false}` to change screenshot actions | Reports `enabled`, `accessibilityConnected`, `imageAccess`, `observing`, `state` and available capture/actions. Observation requires the accessibility service and photo permission. Read `status` again after changing the switch to confirm observation. |
+| `save` | `{}` | Saves the pending screenshot and returns the entry. `NO_PENDING_SCREENSHOT` or `NOTEBOOK_SCREENSHOT_SERVICE_UNAVAILABLE` if there is no actionable capture or service. |
+| `runAction` | `{"action":"save"}`, `send`, `edit`, `preview` or `go_to_notebook` in the same field | Returns `action`. Send opens the share UI. `go_to_notebook` requires a saved capture. Errors include `NO_PENDING_SCREENSHOT`, `NO_SAVED_SCREENSHOT`, `NOTEBOOK_ACTION_UNAVAILABLE` and `NOTEBOOK_SCREENSHOT_SERVICE_UNAVAILABLE`. |
+| `attachSource`, `retrySource` | `{"id":"ENTRY_ID","url":"https://..."}` to attach or `{"id":"ENTRY_ID"}` to retry | Returns the entry. Errors include `SOURCE_ALREADY_SET`, `SOURCE_AUTOMATIC_ONLY` for platforms with automatic lookup, `INVALID_SOURCE_URL` and `SOURCE_RETRY_UNAVAILABLE`. |
+| `open`, `openSource`, `copySource` | `{"id":"ENTRY_ID"}` | Returns the entry and opens the detail, opens the saved original, or copies its URL. Errors include `ENTRY_NOT_FOUND`, `NOTEBOOK_OPEN_UNAVAILABLE`, `NOTEBOOK_SOURCE_UNAVAILABLE` and `NOTEBOOK_SOURCE_OPEN_UNAVAILABLE`. |
+| `openPose` | `{"id":"ENTRY_ID"}` | Returns `launched` if the camera accepted the handoff. Errors include `POSE_ELIGIBILITY_UNAVAILABLE`, `POSE_NOT_ELIGIBLE` and `CAMERA_OPEN_UNAVAILABLE`. |
+| `getAppearance`, `setAppearance` | `{}` to read or `{"theme":"system"}`, `light` or `dark` in the same field | Returns `theme` and `effectiveTheme`. Errors include `INVALID_ARGUMENT` and `NOTEBOOK_APPEARANCE_UNAVAILABLE`. |
+| `list` | Optional `limit` and nonnegative `offset` | Returns a page of entries in `items` with `limit` and `offset`. An out-of-range page argument gives `INVALID_PAGE`. |
+| `refreshPlaceReminderIntent` | `{"id":"ENTRY_ID"}` | Reanalyzes the saved screenshot and returns the same fields as `placeReminderIntent`. Errors include `ENTRY_NOT_FOUND` and `PLACE_INTENT_UNAVAILABLE`. |
 
 For arrival reminders, `placeReminderStatus` takes `{}` and reports the saved switch, host status, watch count, system location, and notification availability. `setPlaceRemindersEnabled` takes `{"enabled":true}` or `{"enabled":false}`. Change it when the user asks. `PLACE_NOTIFICATIONS_REQUIRED` means the system must allow Notebook notifications before enabling. `placeReminderIntent` takes `{"id":"ENTRY_ID"}` and reports the detected place and resolution status for the item. A resolved place has coordinates and a radius. `offline`, `geocoder_unavailable`, `ambiguous`, and `not_found` keep the item saved and leave it unregistered. Coordinates come from a resolved place record.
 
@@ -250,6 +337,7 @@ taku_call "$D" composer/settle '{"threadId":"THREAD_UUID","requestId":"REQUEST_U
 taku_call "$D" composer/release '{"threadId":"THREAD_UUID","requestId":"REQUEST_UUID"}'
 taku_call "$D" composer/restore '{"threadId":"THREAD_UUID","expectedRevision":"REVISION","recoveryId":"RECOVERY_UUID"}'
 taku_call "$D" composer/restoreTask '{"threadId":"THREAD_UUID","expectedRevision":"REVISION","taskId":"TASK_ID"}'
+taku_call "$D" composer/restoreTask '{"threadId":"THREAD_UUID","expectedRevision":"SCRATCH_REVISION","taskId":"TASK_ID","afresh":true}'
 taku_call "$D" composer/preserveDraft '{"threadId":"THREAD_UUID","recoveryId":"RECOVERY_UUID","text":"An edit to keep"}'
 taku_call "$D" composer/handoff '{"threadId":"THREAD_UUID","handoffId":"HANDOFF_UUID","text":"A draft to review"}'
 taku_call "$D" interrupt '{"threadId":"THREAD_UUID","turnId":"ACTIVE_TURN_ID"}'
@@ -269,7 +357,9 @@ Use a lowercase conversation UUID or `threadId:""` for the new-chat slot. Locked
 
 Submit attachment IDs in order; attachment-only messages are valid. For follow-ups use `action:"steer",expectedTurnId`; for Panel updates use `action:"continue",panelId,expectedSourceVersion`. Request IDs are replayable only for identical input (`REQUEST_ID_REUSED`). Check `composer/receipt` after IPC loss: queued/accepted means published, notSent means rejected, missing/deliveryUnknown require review. Settle applies a confirmed receipt to its original revision; release preserves content and unlocks editing. Handoff saves a displaced draft and deduplicates identical handoff IDs. Restore into empty drafts using a recovery entry or a same-thread failed/needs_user task. Re-read after `DRAFT_NOT_EMPTY`, `RECOVERY_UNAVAILABLE` or `TASK_FAILURE_CHANGED`.
 
-Options accept `model,effort,serviceTier,multiAgentMode,permissionMode,responseStyle`; null clears the override. Read `options,effective,models` for available values. Errors: `MODEL_UNAVAILABLE`, `EFFORT_UNSUPPORTED`, `SERVICE_TIER_UNSUPPORTED`. The composer screenshot switch is distinct from Android privacy. Its read/write return `{enabled}`; setter needs boolean `enabled`, errors `INVALID_ARGUMENT/SETTINGS_WRITE_FAILED`. Authorized invocation images last two minutes; `SCREENSHOT_UNAVAILABLE` returns notSent and retains the draft. Reinvoke or turn the preference off. Receipt reads perform no capture or send.
+`composer/restoreTask` with optional `afresh:true` restores the same request and attachments into the empty new-conversation draft. Read its current revision with `composer/read {"threadId":""}` and keep `threadId` set to the conversation that owns the failed task.
+
+Options accept `model,effort,serviceTier,multiAgentMode,permissionMode,responseStyle`; null clears the override. Read `options,effective,models` for available values. Errors: `MODEL_UNAVAILABLE`, `EFFORT_UNSUPPORTED`, `SERVICE_TIER_UNSUPPORTED`. The composer screenshot switch is distinct from Android privacy. Its read/write return `{enabled,invocationScreenshotPending}`; setter needs boolean `enabled`, errors `INVALID_ARGUMENT/SETTINGS_WRITE_FAILED`. `invocationScreenshotPending:true` means the user just long-pressed the power key: the next message the user sends from the assistant overlay that opened then carries that screenshot once, even with the switch off. Only that overlay's own messages (which name its invocation) claim it, so `composer/submit` from the agent or any other conversation never attaches it. It is returned if that message is not sent, spent once it is accepted or queued, and expires with the image after two minutes. Navigation-handle gestures and `cmd voiceinteraction show` do not grant it. `settings --user 0 put secure assist_screenshot_enabled 0` (or `setAssistScreenshots` `false`) turns it off together with every other assistant screenshot. Authorized invocation images last two minutes; `SCREENSHOT_UNAVAILABLE` returns notSent and retains the draft. Reinvoke or turn the preference off. Receipt reads perform no capture or send.
 
 Interrupt targets the exact active turn, pauses its goal, and returns `TURN_CHANGED` if stale. `cancelQueued` returns `cancellationRequested:true`; re-read task state. Errors: `TASK_THREAD_MISMATCH`, `TASK_FINISHED`, `TURN_STARTED`.
 
@@ -374,7 +464,7 @@ taku_call "$D" workspaces/configure '{"patch":{"jevCloseEnabled":true}}'
 
 The Taku BScreen limit control shows `policy.maxActiveScreens` and uses `limits.maxActiveScreens.min` and `.max` from `workspaces/list`. To set the same value, pass an integer in `workspaces/configure` as shown above. Lowering the limit applies when another workspace is requested and keeps existing workspaces open.
 
-Read `policy.jevCloseEnabled` from `workspaces/list`. This boolean defaults to `false`. `workspaces/configure` rejects any other type with `INVALID_JEV_CLOSE_SETTING`. When both the workspace switch and the Taku AI Jev switch are on, the configured Jev route can evaluate the latest user text from the current turn. The broker skips turns that carry generated handback or status messages. A keep decision, insufficient evidence, missing text, or unavailable Jev leaves the workspace open. An admitted newer turn or workspace policy change invalidates a pending close. Only a successful turn is kept for a Jev decision: a failed or stopped turn, a turn with no Jev decision to ask (generated handback or status text), or an unreadable workspace policy releases the screen as with the switch off. Decisions run one at a time, in order; none is dropped. Manual `workspaces/release` works in either setting. A successful read-only follow-up preserves a ready workspace when the workspace switch is off.
+Read `policy.jevCloseEnabled` from `workspaces/list`. It defaults to `true` on a fresh profile and in older policy files that omit the field. An explicitly saved choice is preserved. Write `false` to opt out or `true` to opt back in. `workspaces/configure` rejects any other type with `INVALID_JEV_CLOSE_SETTING`. When both the workspace switch and the Taku AI Jev switch are on, the configured Jev route can evaluate the latest user text from the current turn. The broker skips turns that carry generated handback or status messages. A keep decision, insufficient evidence, missing text, or unavailable Jev leaves an eligible workspace open. An admitted newer turn or workspace policy change invalidates a pending close. Only a successful turn is kept for a Jev decision: a failed or stopped turn, a turn with no Jev decision to ask (generated handback or status text), or an unreadable workspace policy releases the screen as with the switch off. Decisions run one at a time, in order, with none dropped. Manual `workspaces/release` works in either setting. A successful read-only follow-up preserves a ready workspace when the workspace switch is off.
 
 To launch an app on a new BScreen, use a launcher component from `workspaces/apps` (`apps[].appIds[]`) or the selected row’s `key` from the Home apps provider (`$L`):
 
@@ -424,7 +514,11 @@ Use the exact lease tuple for every call and the current integer `controlRevisio
 Home's app icon confirmation uses `workspaces/takeControl`. To open the live viewer after taking control, call `workspaces/preview` with the same tuple and `allocationId`. The preview reflects the confirmed owner. Cancel leaves the existing owner in place. Preview, pause, and takeControl accept an optional `allocationId` for the same exact-selection check as release. Pause also accepts an optional `controlRevision`.
 After a release, the viewer disables live operations and offers a visible exit. The activity history remains available. Refresh `workspaces/list` before opening a new preview.
 
+The BScreen instruction editor follows Taku Agent's chat appearance. `settings --user 0 get secure taku_chat_appearance` reports `light`, `dark`, or an unset value that defaults to dark. The editor sends the same `workspaces/addRequirement` operation described above.
+
 Use a fresh lowercase UUID `requestId` for new `returnAndResume/addRequirement`; reuse only for identical parameters. Requirements are nonblank, max 4,000 characters. `executionStatus` reads the receipt even after the screen disappears; inspect `status,requiresReconciliation,screenAvailable` before retrying. Errors: `WORKSPACE_REQUEST_ID_CONFLICT`, `WORKSPACE_REQUEST_NOT_FOUND`, `WORKSPACE_EXECUTION_BUSY`, `SCREEN_CONTROL_CHANGED`.
+
+An instruction rejected during model preflight stays in the viewer draft. The receipt reports `status:"failed"` and `phase:"preparation_failed"`. Read `account/status` if the error is `WORKSPACE_MODEL_DISCONNECTED`. Check the configured model if the receipt reports `WORKSPACE_MODEL_UNAVAILABLE`. A `WORKSPACE_MODEL_CHECK_TIMEOUT` can be retried. `WORKSPACE_IMAGE_MODEL_REQUIRED` means the operation needs a model that accepts images. After fixing the problem, submit explicitly with a fresh `requestId`.
 
 ### Delete or archive a session and track cleanup
 
@@ -643,6 +737,22 @@ Read events after publication to receive choices. Finite replay ends with a chec
 The host reader accepts repeated `--card-id`, `--card-prefix`, `--adb` and `--help`. Android callers use a worker thread and a reliable `ContentResolver.openFileDescriptor(uri,"r")` pipe; check its error after EOF. NDJSON frames: `ready`, flat `event`, `checkpoint`. Action event fields include `cursor,cardId,actionId,actionSource,intentType,phase:"accepted",values`; JSON value types are preserved. Acceptance is persisted before the action runs; use the operation result for success. Successful action replies include `eventCursor`. New values/events are bounded to 64/128 KiB.
 
 Persist each opaque cursor with the business result or use it for idempotency. Advance to `checkpoint.through` only after all earlier matching events complete. `ready.through` and pipe output are not acknowledgments. Store progress per device, database UUID and filter. Reconnect from processed progress, discard incomplete lines and dedupe replay. To follow a snapshot, use its `eventCursor`. Idle checkpoints arrive every 10 s; leases expire at 300 s (`STREAM_LEASE_EXPIRED`); backpressure may cause `STREAM_SLOW_CONSUMER`. Follow EOF is a disconnect even with a zero Android exit code. Feed cannot wake a stopped Agent.
+
+The OpenTable reservation card's `share` action uses `share-text` with
+`package:"com.whatsapp"` and `text`. `feed/action` launches WhatsApp's picker
+and returns `dispatchCursor` and `requiresUserConfirmation:true` when the
+launch succeeds. The matching `phase:"dispatched"` event includes the
+original `acceptedCursor`, package and SHA-256 of the UTF-8 share text.
+Recipient choice and message delivery happen in WhatsApp. After the user sends,
+call `feed/action {"id":"…","actionId":"confirm-dining-share"}` with no values
+to ask the user if they sent this reservation to the original group. The reply
+includes `requiresUserConfirmation:true` and the request's `eventCursor`. Read
+the same card's Feed events after that cursor. A prompt response has
+`origin:"gui"`, `phase:"accepted"` or `"declined"`, and the matching
+`requestedCursor`. The card's own confirmation button also emits a GUI
+acceptance. Check `dining/poll/calendar-state` to see whether the follow-up is
+available. A changed or unavailable reservation card can return `CARD_CHANGED`
+or `NOT_FOUND`.
 
 No history count/time cap. A one-time SQLite import retains available legacy actions as `legacy`, with `phase:"legacy-recorded"`; `ready.legacyImportedCount/legacyHistoryMayBeIncomplete` describe the import. Legacy events may exceed new limits. Clearing app data invalidates cursors. Storage errors do not fabricate an empty Feed.
 
@@ -1202,3 +1312,117 @@ taku_call "$D" jev/status '{}'
 taku_call "$D" jev/enable '{}'
 taku_call "$D" jev/connect '{"key":"apikey_..."}'
 ```
+
+## Share dining options as a WhatsApp poll
+
+With the group chat visible, use the existing bottom Assistant entry. Enable
+the Assistant's screenshot option and Android's assist screenshot access
+when the request relies on chat context that the user has not typed.
+
+When asked to find restaurants, verify the query and area in Yelp and return
+the observed restaurant names and branch addresses in the completed reply.
+Use the actual Yelp listing or observed facts as the source for each candidate.
+If the native form cannot settle, `taku_phone.open_yelp_search` accepts
+`{query,location}` after the task holds Yelp on its own execution display. The
+result carries `requiresObservation:true` and `resultVerified:false`. Inspect
+the resulting app screen and listing before reporting facts.
+
+On Home, read `options` and `share` with `taku_call "$A" assistant/get '{}'`.
+Pass the current `replyId` to `options/open`, `options/dismiss` and
+`options/share/open`. Add `itemId` for `options/select`. In the share
+editor, `options/share/pick-group` opens WhatsApp's own chooser and
+`options/share/set-poll` takes `{replyId,question}`. After the user confirms
+the destination and previewed question, `options/share/send-poll` takes
+`{replyId}`. The preview includes the short Taku reference sent in the
+WhatsApp question and used to verify this exact poll.
+`options/share/cancel` takes `{replyId}`. The `options/share/continue-poll`
+and `options/share/check-poll` actions take `{}` for the current poll task.
+Share actions require `taku.root`. A stale reply or editor fails with
+`REQUEST_EXPIRED`.
+
+Use the poll flow after an explicit user decision to send the displayed
+question and selected options to a specific WhatsApp group. The following
+actions on `content://org.agentos.assistant.open-access` require `taku.root`
+and use the same send journal as the share UI.
+
+| Method | Arguments | Result |
+| --- | --- | --- |
+| `dining/poll/send-register` | `{intentId,sourceThreadId,sourceReply,groupName,question,options}` | Records the exact intent before execution. Use UUIDs for the intent and source thread, `{kind:"primary",replyId,turnId,revision,contractHash}` for the canonical completed reply, and two or more distinct option labels from that reply. |
+| `dining/poll/send-status` | `{intentId}` | Reads the durable state, including any native send receipt. This read has no WhatsApp effect. |
+| `dining/poll/send-bind` | `{intentId,executionThreadId?}` | Verifies the exact group in the owning WhatsApp task, prepares a single-choice poll and returns `prepared:true` and the bound execution thread. |
+| `dining/poll/send` | `{intentId,executionThreadId?}` | Makes the one authorized send attempt in the prepared editor. |
+| `dining/poll/send-inspect` | `{intentId,executionThreadId?}` | Reconciles the original message in the owning task after an uncertain attempt. |
+
+On the owning execution task, acquire WhatsApp with `taku_phone.request_apps`,
+open it if needed and navigate to the confirmed group. Keep any existing
+unrelated draft and stop if the group or editor cannot be verified. Bind,
+send and inspection require the same `pollSendIntentId` on the current task
+and its `full` phone permission.
+The share UI submits that task through the native composer using
+`action:"sendMessage"`, `includeInvocationScreenshot:false` and
+`attachmentIds:[]`.
+
+Check `send-status` before resuming a prior intent. Report success only when
+`status:"sent"`, `sent:true` and an observed message `anchor` are present. If
+the send result is `unknown`, inspect that intent without retrying the send.
+An unavailable or ambiguous group, unmatched reply or different task returns
+an error and leaves the action unverified.
+
+If `send` or `send-inspect` returns a confirmed receipt with
+`cleanupConfirmed:false` and `cleanupCode:"DINING_POLL_CLEANUP_UNVERIFIED"`, the poll
+was sent. Assistant recovers its input connection, and the broker blocks further
+automation until it can confirm cleanup. Use `send-status` to read the saved receipt.
+
+### Book from the poll result
+
+The native watcher reads votes for the original sent poll. It offers a
+booking only when the observed votes have one leader. OpenTable submission
+requires the user's decision for the current leader and the confirmed branch,
+date, restaurant-local time, IANA zone and party size.
+
+| Method on `content://org.agentos.assistant.open-access` | Arguments and result |
+| --- | --- |
+| `dining/poll/state` | `{}` reads the watches, current offer keys and booking state. |
+| `dining/poll/watch` | `{intentId}` opens or reuses the watcher for an already confirmed send. The native poll receipt supplies its group and options. |
+| `dining/poll/respond` | `{id,key,accepted}` records the user's decision after rechecking the current poll. |
+| `dining/poll/booking-form`, `dining/poll/submit-booking-form` | `{id,key,revision}` reads the active form. Add `values` to submit the exact missing fields shown by the form. Dates use `YYYY-MM-DD`, times use `HH:mm`, zones use IANA names and party size is an integer. |
+| `dining/poll/retry-confirmation`, `dining/poll/dismiss-confirmation` | `{id,key}` retries a known pre-submission failure after a user decision, or dismisses the current offer. |
+| `dining/poll/verify-date`, `dining/poll/begin-submit`, `dining/poll/inspect` | `{id}`. On the bound OpenTable task, verify the full date, validate and perform the one native checkout attempt, and inspect the app's actual receipt. |
+| `dining/poll/reconcile-date`, `dining/poll/reconcile` | `{id}`. After the booking task ends, read the full date or verified receipt from its retained OpenTable screen or the single OpenTable view already opened by the user. These calls do not send input. |
+
+Keep the verified restaurant and exact request on that task's OpenTable
+screen. Generic phone input is limited to supported navigation and form fields
+in the booking task. Use `begin-submit` for final confirmation. Stop for changed
+terms, a deposit, a payment prompt or an ambiguous target. `REQUEST_EXPIRED`
+means the offer or form revision has changed. An equivalent reservation for
+the same branch, time and party may already be confirmed or have an uncertain
+checkout. Inspect or reconcile the existing attempt in either case. A verified
+native receipt publishes or reuses one card in the existing Home Feed.
+
+### Add the meal to Calendar and prepare a ride
+
+After sharing from the reservation card, the user selects **I sent it to the
+original group** on the card or answers the Agent's Feed confirmation prompt.
+The Calendar offer uses the verified reservation after that confirmation. Confirm the
+writable calendar and meal details. An existing matching event is reused.
+The resulting Feed card opens the exact saved Calendar event. The Uber
+offer waits until Taku verifies that exact event's details and observes the user
+leave them.
+
+| Method on `content://org.agentos.assistant.open-access` | Arguments and result |
+| --- | --- |
+| `dining/poll/calendar-state`, `dining/poll/ride-state` | `{}` reads the authoritative continuation entries, including their phases and current keys. |
+| `dining/poll/calendar-open`, `dining/poll/ride-open` | `{id}` opens the available offer for the reservation watch. Missing share or event-view evidence returns `DINING_CALENDAR_SHARE_REQUIRED` or `DINING_RIDE_EVENT_DETAILS_REQUIRED`. |
+| `dining/poll/calendar-respond` | `{id,key,action}` where `action` is `confirm`, `edit`, `select` or `dismiss`. `select` additionally takes the numeric `calendarId`. |
+| `dining/poll/ride-respond` | `{id,key,action}` where `action` is `confirm`, `edit` or `dismiss`. Confirm and edit open the native ride details form. |
+| `dining/poll/ride-input-read`, `dining/poll/ride-input-cancel` | `{id,key}` reads the current form or cancels its draft. |
+| `dining/poll/ride-input-save`, `dining/poll/ride-input-submit` | `{id,key,pickup,departureLocal}`. Use a real pickup address and local `YYYY-MM-DDTHH:mm` departure before the meal. Submit the actual user-approved form. |
+| `dining/poll/ride-validate-plan` | `{id,pickup,departureLocal}` validates the proposed route and local departure without publishing a task. |
+| `dining/poll/ride-resume-input` | `{id,taskId,turnId,requestId}` recovers the form only for the matching earlier choice-only task with verified terminal evidence. |
+
+On the owned Uber screen, `taku_phone.inspect_uber_upcoming({})` checks the
+visible Upcoming view before changing the draft. If it cannot establish
+the state, ask the user to verify it. After preparing the ride, call
+`taku_phone.handoff_for_review({title,summary})` to keep the same Uber
+screen and draft for user control. The user verifies the live quote and
+performs the final reservation and any payment in Uber.

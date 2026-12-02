@@ -2,6 +2,9 @@
   <string name="home_edit_screen">Edit Home Screen</string>
   <string name="home_share_app">Share App</string>
   <string name="home_remove_app">Remove App</string>
+  <string name="home_remove_website">Remove Website</string>
+  <string name="home_web_app_open_failed">Could not open %1$s.</string>
+  <string name="home_web_app_remove_failed">Could not remove %1$s.</string>
   <string name="home_app_info">App Info</string>
   <string name="home_edit">Edit</string>
   <string name="home_done">Done</string>
@@ -53,4 +56,8 @@
   <string name="home_workspace_user_control">Your control</string>
   <string name="home_workspace_switching">Switching</string>
   <string name="home_workspace_unavailable">Unavailable</string>
+  <string name="home_dining_share_title">Confirm WhatsApp share</string>
+  <string name="home_dining_share_message">%1$s\n\nDid you send this reservation to the original WhatsApp group?</string>
+  <string name="home_dining_share_confirm">I sent it</string>
+  <string name="home_dining_share_unavailable">Could not record the share confirmation</string>
 </resources>
