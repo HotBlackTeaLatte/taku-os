@@ -5,9 +5,11 @@ import org.json.JSONObject
 
 /** Two-level Live Talk standby: hot keeps the provider connection, cold closes it and listens locally. */
 internal data class AudioLiveStandby(val enabled: Boolean = true, val hotTimeoutSec: Int = 15, val coldTimeoutSec: Int = 60,
-    val lockScreenWakeEnabled: Boolean = true) {
+    val lockScreenWakeEnabled: Boolean = true, val alwaysOnWake: Boolean = false, val wakeMode: String = "keyword",
+    val keywords: List<String> = WakeKeywords.defaults) {
     fun toJson(): JSONObject = JSONObject().put("enabled", enabled).put("hotTimeoutSec", hotTimeoutSec)
         .put("coldTimeoutSec", coldTimeoutSec).put("lockScreenWakeEnabled", lockScreenWakeEnabled)
+        .put("alwaysOnWake", alwaysOnWake).put("wakeMode", wakeMode).put("keywords", org.json.JSONArray(keywords))
     companion object {
         val HOT_RANGE = 5..120
         val COLD_RANGE = 15..600
@@ -18,7 +20,9 @@ internal data class AudioLiveStandby(val enabled: Boolean = true, val hotTimeout
             val enabled = value.opt("enabled") as? Boolean
             val lock = value.opt("lockScreenWakeEnabled") as? Boolean
             if (hot == null || cold == null || enabled == null || lock == null || hot !in HOT_RANGE || cold !in COLD_RANGE) return AudioLiveStandby()
-            return AudioLiveStandby(enabled, hot, cold, lock)
+            return AudioLiveStandby(enabled, hot, cold, lock, value.opt("alwaysOnWake") as? Boolean ?: false,
+                value.optString("wakeMode", "keyword").takeIf { it in setOf("keyword", "speech") } ?: "keyword",
+                WakeKeywords.parse(value.optJSONArray("keywords")) ?: WakeKeywords.defaults)
         }
     }
 }
@@ -112,4 +116,59 @@ internal object LiveStandbyPolicy {
             const val NEAR_FIELD_RMS = 300.0
         }
     }
+}
+
+/** Supported pronunciation presets, not arbitrary text interpreted as model tokens. */
+internal object WakeKeywords {
+    val defaults = listOf("Hey Taku", "嘿 Taku")
+    private val tokens = mapOf(
+        "Hey Taku" to listOf("HH EY1 T AA1 K UW0","HH EY1 T AA1 K UW1"),
+        "嘿 Taku" to listOf("h ēi T AA1 K UW0","h ēi T AA1 K UW1","h ēi T AE1 K UW1"))
+    fun parse(value: org.json.JSONArray?): List<String>? {
+        if(value == null || value.length() !in 1..defaults.size) return null
+        val words = List(value.length()) { value.opt(it) as? String ?: return null }
+        return words.takeIf { it.distinct().size == it.size && it.all(defaults::contains) }
+    }
+    fun encoded(words: List<String>) = words.flatMap { word -> tokens.getValue(word).map { it + " @" + defaults.indexOf(word) } }.joinToString("\n")
+}
+
+/** Decode only during near-field speech and a bounded tail (KWS needs trailing blanks). */
+internal class KeywordWindow(private val tailWindows: Int = 32) {
+    private var remaining = 0
+    enum class Feed { Skip, Start, Continue, Reset }
+    fun next(speech: Boolean): Feed {
+        if(speech) {
+            val first = remaining == 0
+            remaining = tailWindows
+            return if(first) Feed.Start else Feed.Continue
+        }
+        if(remaining == 0) return Feed.Skip
+        remaining--
+        return if(remaining == 0) Feed.Reset else Feed.Continue
+    }
+    fun reset() { remaining = 0 }
+}
+
+/** Admission decisions shared by the service's polling and final wake-token claim. */
+internal object AlwaysOnWakePolicy {
+    fun block(paused: Boolean, visible: Boolean, configured: Boolean, enabled: Boolean, providerReady: Boolean,
+        lockAllowed: Boolean, locked: Boolean, batteryPercent: Int, charging: Boolean, saver: Boolean,
+        leaseBusy: Boolean, call: Boolean, media: Boolean, aec: Boolean): String? = when {
+        paused -> "paused"
+        !visible -> "permission_unavailable"
+        !configured -> "configuration_unavailable"
+        !enabled -> "disabled"
+        !providerReady -> "provider_unavailable"
+        !lockAllowed && locked -> "locked"
+        LiveStandbyPolicy.mustEnd(batteryPercent, charging, saver) -> "battery"
+        leaseBusy -> "audio_busy"
+        call -> "call"
+        media -> "media"
+        !aec -> "aec_unavailable"
+        else -> null
+    }
+
+    fun claim(token: String, expected: String?, expires: Long, now: Long, armed: Boolean,
+        blocked: Boolean, agent: Boolean, freshLive: Boolean): Boolean =
+        armed && !blocked && agent && freshLive && expected!=null && token==expected && now<expires
 }

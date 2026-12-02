@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReference
  * `response.audio.stop` does, and the driver answers with `playback.stopped`. Every chunk and turn
  * that actually played is acknowledged so the provider's context matches what the user heard.
  */
-internal class MossLiveDriver(private val context: Context, request: AudioRequest) : AudioDriver {
+internal class MossLiveDriver(private val context: Context, request: AudioRequest, initialPreroll: ByteArray? = null) : AudioDriver {
     private sealed interface Work {
         data class Open(val generation: Long, val socket: WebSocket) : Work
         data class Message(val generation: Long, val json: String) : Work
@@ -125,7 +125,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     private var batteryCheckedAt = 0L
     private var standbyVad: StandbyVadEngine? = null
     /** Speech that woke cold standby, replayed to the provider before live capture. */
-    private var preroll: ByteArray? = null
+    private var preroll: ByteArray? = initialPreroll
     /** Video paused by hot standby (not by privacy masking); resumes when the conversation does. */
     private var videoStandby = false
     /** The passive listener failed once in this lease; cold standby is not tried again. */
@@ -781,7 +781,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         }
     }
 
-    private fun coldAvailable(): Boolean = !coldUnavailable && ModelResources.vadReady(ModelResources.root(context))
+    private fun coldAvailable(): Boolean = !coldUnavailable && ModelResources.vadReady(ModelResources.root(context)) &&
+        (LiveStandbyPolicy.current.wakeMode == "speech" || ModelResources.kwsReady(ModelResources.root(context)))
 
     /**
      * Changes standby on request. With [callId] (the model asked through its tool) the receipt is sent
@@ -880,7 +881,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         input = null; output = null; audioContext = null; turns.clear(); calls.clear(); seenCalls.clear(); lastFinalInput = null
         backpressure.resetVideo()
         val engine = StandbyVadEngine(context, ModelResources.vadModel(ModelResources.root(context)),
-            onWake = { pcm -> offer(Work.Wake("speech_wake", pcm)) }, onPaused = { why -> offer(Work.StandbyPaused(why)) })
+            onWake = { pcm -> offer(Work.Wake("speech_wake", pcm)) }, onPaused = { why -> offer(Work.StandbyPaused(why)) },
+            keywords = LiveStandbyPolicy.current.takeIf { it.wakeMode == "keyword" }?.keywords)
         standbyVad = engine
         engine.start()
         sink.live(LiveAudioEvent.Standby(LiveStandbyPolicy.COLD, reason))

@@ -87,4 +87,12 @@
     <string name="audio_home_remove_key_title">移除 fal Key？</string>
     <string name="audio_home_remove_key_summary">移除 Key 会停止正在使用 fal 的会话。Grok Voice 和 fal 翻译都需要 Key 才能启动。默认翻译模型将保留。</string>
     <string name="audio_home_remove">移除</string>
+ <string name="audio_home_always_wake">常駐關鍵詞喚起</string>
+ <string name="audio_home_always_wake_summary">在本機監聽並顯示通知，可隨時暫停或關閉。僅適用 MOSS Live；重新開機後請關閉再開啟。</string>
+ <string name="audio_home_wake_mode">冷待機喚醒模式</string>
+ <string name="audio_home_wake_speech">人聲</string>
+ <string name="audio_home_wake_keyword">關鍵詞</string>
+ <string name="audio_home_wake_words">喚醒詞</string>
+ <string name="audio_home_wake_pause">暫停關鍵詞監聽</string>
+ <string name="audio_home_wake_resume">恢復關鍵詞監聽</string>
 </resources>

@@ -39,7 +39,7 @@ internal object EngineConfig { class Control(value: JSONObject): AutoCloseable {
   fun execute(): JSONObject = error("No credentials or network are used by this harness")
   override fun close() {}
 } }
-internal object ModelResources { var ready = true; fun vadReady(root: String) = ready; fun root(context: Context) = ""; fun vadModel(root: String) = "" }
-internal class StandbyVadEngine(context: Context, model: String, onWake: (ByteArray) -> Unit, onPaused: (String?) -> Unit) {
+internal object ModelResources { var ready = true; fun kwsReady(root: String) = ready; fun vadReady(root: String) = ready; fun root(context: Context) = ""; fun vadModel(root: String) = "" }
+internal class StandbyVadEngine(context: Context, model: String, onWake: (ByteArray) -> Unit, onPaused: (String?) -> Unit, keywords: List<String>? = null) {
   fun start() {}; fun stop() {}
 }

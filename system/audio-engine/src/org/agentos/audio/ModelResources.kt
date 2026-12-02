@@ -19,6 +19,14 @@ object ModelResources {
         required.all { path -> val file=File(base,path);file.isFile && file.length()==sizes[path] } && File(base,"tts/espeak-ng-data").isDirectory && File(base,"tts/dict").isDirectory
     }.getOrDefault(false)
     /** Silero VAD for Live Talk's cold standby; present and matching its manifest size. */
+    fun kwsReady(base: File): Boolean = runCatching {
+        val files=JSONObject(File(base,"manifest.json").readText()).getJSONArray("files")
+        val required=setOf("kws/encoder.onnx","kws/decoder.onnx","kws/joiner.onnx","kws/tokens.txt")
+        (0 until files.length()).map(files::getJSONObject).filter { entry ->
+            val path=entry.getString("path")
+            path in required && File(base,path).let { it.isFile && it.length()==entry.getLong("size") }
+        }.map { it.getString("path") }.toSet()==required
+    }.getOrDefault(false)
     fun vadModel(base: File): File = File(base, "vad/silero_vad.onnx")
     fun vadReady(base: File): Boolean = runCatching {
         val files=JSONObject(File(base,"manifest.json").readText()).getJSONArray("files")

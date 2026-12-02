@@ -87,4 +87,12 @@
     <string name="audio_home_remove_key_title">Remove fal Key?</string>
     <string name="audio_home_remove_key_summary">Removing the Key stops active fal sessions. Grok Voice and fal translation need a Key to start. Your default translation model stays saved.</string>
     <string name="audio_home_remove">Remove</string>
+ <string name="audio_home_always_wake">Always-on wake word</string>
+ <string name="audio_home_always_wake_summary">Listens locally with a visible notification; stop or pause anytime. MOSS Live only. After reboot, turn off and on to resume.</string>
+ <string name="audio_home_wake_mode">Cold standby wake</string>
+ <string name="audio_home_wake_speech">Speech</string>
+ <string name="audio_home_wake_keyword">Keyword</string>
+ <string name="audio_home_wake_words">Wake words</string>
+ <string name="audio_home_wake_pause">Pause wake listening</string>
+ <string name="audio_home_wake_resume">Resume wake listening</string>
 </resources>

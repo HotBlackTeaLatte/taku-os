@@ -38,6 +38,19 @@ fun main() {
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
   val talk = LiveTalk(Context(), scope, LiveTalkDelivery(), {}, {})
 
+  // Always-on wake opens a new conversation without history or video, even locked.
+  org.agentos.agent.home.ScreenState.isUsable=false
+  talk.begin(null)
+  talk.refreshLock()
+  talk.connect(talk.snapshot!!.sessionId,"wake-00000000-0000-0000-0000-000000000000")
+  AudioClient.latest.listener.connected()
+  val wake=AudioClient.latest.calls.last { it.method=="audio.session.open" }
+  check(wake.params.getString("requestKey").startsWith("wake-") && wake.params.getString("video")=="none")
+  check(wake.params.getJSONArray("history").length()==0 && talk.snapshot!!.lockScreenMode)
+  talk.close()
+  org.agentos.agent.home.ScreenState.isUsable=true
+  println("PASS keyword wake: fresh headless session has no history or video in locked mode")
+
   // M2: quick handshake-then-drop cycles share one budget and end in an actionable terminal state.
   talk.begin(null)
   open(talk)

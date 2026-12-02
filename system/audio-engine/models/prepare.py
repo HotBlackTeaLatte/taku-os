@@ -36,13 +36,17 @@ for role,entry in lock.items():
         if not target.exists() or target.read_bytes()!=path.read_bytes():shutil.copyfile(path,target)
     else:
         directory=pack/role
-        if not (directory/'tokens.txt').exists():
+        if not (directory/'tokens.txt').exists() or role=='kws' and not all((directory/name).is_file() for name in ('encoder.onnx','decoder.onnx','joiner.onnx')):
             directory.mkdir(exist_ok=True)
             with tarfile.open(path,'r:bz2') as archive:
                 for member in archive:
                     parts=Path(member.name).parts[1:]
                     if not member.isfile() or not parts or '..' in parts:continue
-                    if role!='tts' and not (len(parts)==1 and (parts[0].endswith('.int8.onnx') or parts[0] in ('tokens.txt','LICENSE','README.md','bpe.vocab'))):continue
+                    if role=='kws':
+                        names={'encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx':'encoder.onnx','decoder-epoch-13-avg-2-chunk-16-left-64.onnx':'decoder.onnx','joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx':'joiner.onnx','tokens.txt':'tokens.txt'}
+                        if len(parts)!=1 or parts[0] not in names:continue
+                        parts=[names[parts[0]]]
+                    elif role!='tts' and not (len(parts)==1 and (parts[0].endswith('.int8.onnx') or parts[0] in ('tokens.txt','LICENSE','README.md','bpe.vocab'))):continue
                     target=directory.joinpath(*parts)
                     target.parent.mkdir(parents=True,exist_ok=True)
                     target.write_bytes(archive.extractfile(member).read())
@@ -56,6 +60,7 @@ print('Verified SDK and separate speech pack:',sum(x['size'] for x in files),'by
 
 notices=root/'out/assets/licenses'
 notices.mkdir(parents=True,exist_ok=True)
+shutil.copyfile(root/"models/KWS-NOTICE.md", notices/"KWS-NOTICE.md")
 for entry in json.loads((root/'models/notices.lock.json').read_text()):
     path=notices/entry['file']
     old=repo/'system/call-translation/downloads/assets/licenses/local-speech'/entry['file']

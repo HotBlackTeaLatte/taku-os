@@ -535,6 +535,23 @@ class AssistantSession private constructor(private val context: Context, private
     connectLiveTalk()
   }
 
+  /** A fresh local wake starts without a chat or history. Only the signed audio engine may call it. */
+  private var wakeSession: String? = null
+  fun wakeLiveTalk(token: String) {
+    if (!token.matches(Regex("wake-[0-9a-f-]{36}"))) throw AssistantException("INVALID_ARGUMENT", "Invalid wake token")
+    if (live.snapshot?.let { it.open && it.lifecycle !in setOf("failed","disconnected") } == true || voice.state.value.listening)
+      throw AssistantException("VOICE_BUSY", "Voice is already active")
+    live.close()
+    revokeVoice(cancelCapture = false)
+    flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
+    live.begin(null)
+    val current = live.snapshot ?: throw AssistantException("SESSION_CHANGED", "Wake session unavailable")
+    wakeSession=current.sessionId
+    live.refreshLock()
+    // No activity launch or video capture. The existing engine FGS owns the microphone.
+    live.connect(current.sessionId, token)
+  }
+
   fun stopLiveTalk(threadId: String? = null, sessionId: String? = null) {
     requireLiveSession(threadId, sessionId)
     endLiveTalk()
@@ -663,7 +680,7 @@ class AssistantSession private constructor(private val context: Context, private
   private fun liveDetached(): Boolean {
     val current = live.snapshot ?: return false
     return current.open && current.generation > 0L && !live.handingOff &&
-      (current.lifecycle in DETACHABLE || current.lifecycle == "connecting" && current.connection.phase == "reconnecting")
+      (current.lifecycle in DETACHABLE || current.lifecycle == "connecting" && (current.connection.phase == "reconnecting" || wakeSession==current.sessionId))
   }
 
   private fun releaseLiveHost() { if (!liveDetached()) endLiveTalk() }

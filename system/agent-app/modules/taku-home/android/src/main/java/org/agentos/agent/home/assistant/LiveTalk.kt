@@ -243,9 +243,10 @@ internal class LiveTalk(
     s.handoffText = text?.takeIf(String::isNotBlank)
   }
 
-  fun connect(sessionId: String) {
+  fun connect(sessionId: String, wakeToken: String? = null) {
     val s = session?.takeIf { it.view.sessionId == sessionId && it.view.lifecycle == "connecting" && !it.handoff && it.client == null } ?: return
     s.reconnectJob?.cancel(); s.reconnectJob = null
+    if(wakeToken!=null) s.videoIntent="none"
     val generation = s.view.generation + 1
     val connPhase = if (s.reconnecting) "reconnecting" else "connecting"
     update(s) { it.copy(generation = generation, error = if (s.reconnecting) it.error else null, setup = null,
@@ -265,7 +266,7 @@ internal class LiveTalk(
         s.openMuted = s.view.muted
         // A replacement connection restores the conversation's video choice before any capture starts.
         s.openId = send(s, "audio.session.open", JSONObject().put("purpose", "LIVE_TALK")
-          .put("requestKey", UUID.randomUUID().toString()).put("muted", s.view.muted).put("history", history)
+          .put("requestKey", wakeToken ?: UUID.randomUUID().toString()).put("muted", s.view.muted).put("history", history)
           .apply { s.videoIntent?.let { put("video", it) } })
       }
 
@@ -289,7 +290,7 @@ internal class LiveTalk(
     }
     try {
       // Promote AudioEngineService from our foreground process before binding so Android grants WIU mic/camera access.
-      client.promoteForeground(camera = s.videoIntent == "camera")
+      if(wakeToken==null) client.promoteForeground(camera = s.videoIntent == "camera")
       client.connect()
     } catch (_: Exception) {
       disconnect(s, "ENGINE_UNAVAILABLE")

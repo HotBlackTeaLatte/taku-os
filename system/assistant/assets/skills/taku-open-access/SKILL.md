@@ -1457,3 +1457,15 @@ into long-term Memory automatically. Do not attempt to work around the
 device's lock or user confirmation; local playback is in Taku Audio.
 
 Recording status includes `lastStopReason` for unexpected stops. Temporary configuration broker unavailability pauses capture without granting new consent; explicit policy disable stops it. VAD segments are sealed after 30 seconds of silence or the configured wall-clock interval, whichever comes first. A stopped service posts a non-content reason notification when notifications are available.
+
+**Always-on wake (MOSS Live):** use the same audio settings provider:
+```sh
+taku_call "$V" settings '{"action":"configureWake","alwaysOnWake":true,"wakeMode":"keyword","keywords":["Hey Taku","嘿 Taku"]}'
+```
+Use `alwaysOnWake:false` to stop; `{"action":"wakeControl","mode":"pause"}` or `"resume"` controls an armed listener; `wakeMode` is `keyword` or `speech` (cold standby only).
+Keywords are a unique nonempty subset of the two shown presets. Read `result.live.standby`
+and `alwaysOnState` for preference and actual state. Enable only unlocked with microphone FGS
+access; no reboot auto-start. A missing model, provider, permission or hardware AEC prevents
+listening. Calls/media, low battery/saver and active audio leases pause passive capture.
+`assistant/live-wake` is an internal signed Audio Engine handoff, not a public Agent command;
+use the normal Live controls for manual conversations. Lock-screen D3 restrictions still apply.

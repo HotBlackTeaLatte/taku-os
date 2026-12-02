@@ -28,6 +28,8 @@ internal class StandbyVadEngine(
     private val model: File,
     private val onWake: (preroll: ByteArray) -> Unit,
     private val onPaused: (reason: String?) -> Unit,
+    private val keywords: List<String>? = null,
+    private val additionalYield: () -> String? = { null },
 ) {
     private val running = AtomicBoolean()
     private var thread: Thread? = null
@@ -45,16 +47,16 @@ internal class StandbyVadEngine(
 
     /** Stops listening and releases the microphone, the model and the wake lock before returning. */
     fun stop() {
-        if(!running.compareAndSet(true, false)) return
+        running.set(false)
         // AudioRecord.read() ignores interrupts; stopping the recorder returns it at once.
         runCatching { activeRecorder?.stop() }
-        thread?.let { it.interrupt(); runCatching { it.join(1000) } }
+        thread?.let { if(it!==Thread.currentThread()) { it.interrupt(); runCatching { it.join(1000) } } }
         thread = null
         runCatching { if(lock.isHeld) lock.release() }
     }
 
     /** Why the microphone must be left alone right now, or null when passive listening may run. */
-    private fun yieldReason(): String? = when {
+    private fun yieldReason(): String? = additionalYield() ?: when {
         manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_RINGTONE -> "CALL"
         manager.mode == AudioManager.MODE_IN_COMMUNICATION -> "CALL"
         manager.isMusicActive -> "MEDIA"
@@ -66,28 +68,31 @@ internal class StandbyVadEngine(
             Vad(null, VadModelConfig(SileroVadModelConfig(model.path, 0.5f, 0.25f, 0.25f, WINDOW, 10f), TenVadModelConfig(), 16000, 1, "cpu", false))
         } catch(error: Throwable) {
             Log.w("AudioLive", "standby vad unavailable ${error.javaClass.simpleName}")
-            running.set(false); onPaused("VAD_UNAVAILABLE"); return
+            running.set(false); runCatching { if(lock.isHeld) lock.release() }; onPaused("VAD_UNAVAILABLE"); return
         }
         val ring = PcmRingBuffer()
         val detector = LiveStandbyPolicy.WakeDetector(WINDOW * 1000 / 16000)
+        val keywordGate = KeywordWindow()
+        var kws: StandbyKeywordSpotter? = null
         val bytes = ByteArray(WINDOW * 2)
         val samples = FloatArray(WINDOW)
         var recorder: AudioRecord? = null
         var paused: String? = null
         var renewed = System.currentTimeMillis()
         try {
+            if(keywords != null) kws = StandbyKeywordSpotter(ModelResources.root(context), keywords, context.cacheDir)
             while(running.get()) {
-                if(System.currentTimeMillis() - renewed >= RENEW_MS) { renewed = System.currentTimeMillis(); lock.acquire(MAX_WAKE_LOCK_MS) }
                 val reason = yieldReason()
                 if(reason != null) {
                     if(paused != reason) { recorder?.let { runCatching { it.stop() }; it.release() }; recorder = null; activeRecorder = null; paused = reason; onPaused(reason) }
-                    Thread.sleep(POLL_MS); continue
+                    runCatching { if(lock.isHeld) lock.release() }; Thread.sleep(POLL_MS); continue
                 }
+                if(!lock.isHeld || System.currentTimeMillis() - renewed >= RENEW_MS) { renewed = System.currentTimeMillis(); lock.acquire(MAX_WAKE_LOCK_MS) }
                 if(paused != null) { paused = null; onPaused(null) }
                 val capture = recorder ?: AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, maxOf(WINDOW * 8, AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT))).also {
                     if(it.state != AudioRecord.STATE_INITIALIZED) { it.release(); throw AudioFailure("CAPTURE_FAILED", "Standby microphone could not start") }
-                    it.startRecording(); recorder = it; activeRecorder = it; ring.clear(); detector.reset(); vad.reset()
+                    recorder = it; activeRecorder = it; if(!running.get()) throw InterruptedException(); it.startRecording(); ring.clear(); detector.reset(); vad.reset(); keywordGate.reset(); kws?.reset()
                 }
                 var read = 0
                 while(read < bytes.size && running.get()) {
@@ -103,7 +108,18 @@ internal class StandbyVadEngine(
                     val sample = ((bytes[i * 2].toInt() and 255) or (bytes[i * 2 + 1].toInt() shl 8)).toShort().toInt()
                     samples[i] = sample / 32768f; sum += sample.toDouble() * sample
                 }
-                if(detector.accept(vad.compute(samples), sqrt(sum / WINDOW))) {
+                val probability = vad.compute(samples)
+                val rms = sqrt(sum / WINDOW)
+                val hit = if(kws == null) detector.accept(probability, rms) else {
+                    when(keywordGate.next(probability >= LiveStandbyPolicy.WakeDetector.SPEECH_PROBABILITY &&
+                            rms >= LiveStandbyPolicy.WakeDetector.NEAR_FIELD_RMS)) {
+                        KeywordWindow.Feed.Skip -> false
+                        KeywordWindow.Feed.Start -> kws.accept(ring.snapshot().let { it.copyOfRange(maxOf(0,it.size-20_480),it.size) }.toSamples())
+                        KeywordWindow.Feed.Continue -> kws.accept(samples)
+                        KeywordWindow.Feed.Reset -> kws.accept(samples).also { kws.reset() }
+                    }
+                }
+                if(hit && running.get() && yieldReason() == null) {
                     // Release the passive microphone first; the live route and AEC start only after.
                     runCatching { capture.stop() }; capture.release(); recorder = null; activeRecorder = null
                     running.set(false)
@@ -112,15 +128,20 @@ internal class StandbyVadEngine(
                 }
             }
         } catch(_: InterruptedException) {
-        } catch(error: Exception) {
+        } catch(error: Throwable) {
             Log.w("AudioLive", "standby listen failure=${(error as? AudioFailure)?.code ?: error.javaClass.simpleName}")
             running.set(false); onPaused((error as? AudioFailure)?.code ?: "CAPTURE_FAILED")
         } finally {
             recorder?.let { runCatching { it.stop() }; it.release() }
             activeRecorder = null
+            runCatching { kws?.close() }
             runCatching { vad.release() }
             runCatching { if(lock.isHeld) lock.release() }
         }
+    }
+
+    private fun ByteArray.toSamples(): FloatArray = FloatArray(size / 2) { i ->
+        ((this[i*2].toInt() and 255) or (this[i*2+1].toInt() shl 8)).toShort() / 32768f
     }
 
     companion object {
