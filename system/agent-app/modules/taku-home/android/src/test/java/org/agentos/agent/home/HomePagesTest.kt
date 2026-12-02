@@ -89,6 +89,38 @@ class HomePagesTest {
     assertEquals(listOf(listOf(a("x"))), HomePages.reconcile(emptyList(), listOf("x")))
   }
 
+  @Test fun webAppPlacementSurvivesReorderAndCatalogRefresh() {
+    val webApp = Slot.WebApp("school", "School")
+    val original = listOf(listOf(a("a"), a("b")))
+    val placed = HomePages.placeWebApp(original, webApp)
+    assertEquals(0 to 2, placed.page to placed.index)
+    assertEquals("pwa:school", webApp.key)
+    val moved = move(placed.pages, webApp.key, page = 1)
+    val synced = HomePages.reconcile(moved.pages, listOf("b", "c"))
+    assertEquals(listOf(listOf(a("b")), listOf(webApp, a("c"))), synced)
+    val repeated = HomePages.placeWebApp(synced, webApp)
+    assertEquals("unchanged", repeated.effect)
+    assertEquals(synced, repeated.pages)
+    val updated = HomePages.placeWebApp(repeated.pages, webApp.copy(label = "New School"))
+    assertEquals(1 to 0, updated.page to updated.index)
+    assertEquals(listOf(listOf(a("b")), listOf(webApp.copy(label = "New School"), a("c"))), updated.pages)
+    val removed = HomePages.unplaceWebApp(updated.pages, webApp.webAppId)
+    assertEquals(listOf(listOf(a("b")), listOf(a("c"))), removed)
+    assertEquals(removed, HomePages.unplaceWebApp(removed, webApp.webAppId))
+  }
+
+  @Test fun webAppsReorderButCannotParticipateInFolders() {
+    val webApp = Slot.WebApp("school", "School")
+    val items = listOf(a("a"), webApp)
+    val pages = listOf(items)
+    assertEquals(listOf(listOf(webApp, a("a"))), move(pages, webApp.key, page = 0, index = 0).pages)
+    assertCode("INVALID_ARGUMENT") { move(pages, webApp.key, page = 0, index = 0, into = true) }
+    assertCode("INVALID_ARGUMENT") { move(pages, "a", page = 0, index = 1, into = true) }
+    val grid = GridGeometry(Offset.Zero, 100f, 100f, 20f, 20f, 100f)
+    assertEquals(DropTarget(0, 1), AppDragState.candidate(0, grid.plateRect(1).center, grid, items, listOf(webApp), a("a"), null, 1))
+    assertEquals(DropTarget(0, 0), AppDragState.candidate(0, grid.plateRect(0).center, grid, items, listOf(a("a")), webApp, null, 1))
+  }
+
   @Test fun ungroupAndRename() {
     val pages = listOf(listOf(a("z"), Slot.Folder("f", "Apps", listOf("a", "b")), a("c")))
     assertEquals(listOf(listOf(a("z"), a("a"), a("b"), a("c"))), HomePages.ungroup(pages, "f").pages)

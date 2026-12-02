@@ -77,3 +77,9 @@ Taku Audio Engine (system/audio-engine) uses Apache-2.0 for original Taku code.
 When built or distributed with local TTS/ASR resources (sherpa-onnx, Zipformer,
 Kokoro, and espeak-ng phoneme data/libraries), sherpa-onnx retains Apache-2.0
 and espeak-ng retains GPL-3.0-or-later; see system/audio-engine/models/notices.lock.json.
+
+Taku Surf packages AndroidX WebKit 1.16.0, Core 1.1.0, Annotation 1.8.1,
+Annotation Experimental 1.3.0, and JSpecify 1.0.0 under Apache-2.0.
+The Maven artifact URLs and hashes are recorded in image/runtime-assets.lock.json.
+AndroidX source: https://android.googlesource.com/platform/frameworks/support/
+JSpecify source: https://github.com/jspecify/jspecify/tree/v1.0.0

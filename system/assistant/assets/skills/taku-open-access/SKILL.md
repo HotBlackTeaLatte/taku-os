@@ -1,6 +1,6 @@
 ---
 name: taku-open-access
-description: Use Android commands to inspect and operate Taku OS conversations, drafts, accounts, approvals, skills, plugins, Notebook, Memory, Audio, workspaces, Panels, Feed, widgets, automatic Camera Menu Scan and the Dynamic Island. Also use it whenever the user asks to react to, like or put an emoji on their chat message (a reaction badge on the bubble, such as "add a 🎉 reaction" or "给这条消息点个赞") — reactions/set does that, so never just type the emoji or refuse.
+description: Use Android commands to inspect and operate Taku OS conversations, drafts, accounts, approvals, skills, plugins, Notebook, Memory, Audio, Surf browser, workspaces, Panels, Feed, widgets, automatic Camera Menu Scan and the Dynamic Island. Also use it whenever the user asks to react to, like or put an emoji on their chat message (a reaction badge on the bubble, such as "add a 🎉 reaction" or "给这条消息点个赞") — reactions/set does that, so never just type the emoji or refuse.
 ---
 
 # TakuOS open access
@@ -14,6 +14,7 @@ M=content://org.agentos.memory.open-access
 F=content://org.agentos.agent.home-feed
 L=content://org.agentos.agent.home-layout
 V=content://org.agentos.audio.open-access
+S=content://org.taku.surf.open-access
 Q=content://org.agentos.assistant.permissions
 taku_call() {
     if [ "$#" -eq 3 ]; then
@@ -74,6 +75,66 @@ taku_call "$C" setEnabled '{"enabled":false}'
 `status` takes no argument or an empty object. `setEnabled` takes one Boolean `enabled`. Both return `{enabled,lastScan}`. The setting defaults to enabled and persists per Android user. `lastScan` describes this Agent process and can be `idle`, `scanning`, `menu`, `no_menu`, `failed` or `cancelled`. Disabling prevents automatic OCR on subsequent camera captures and discards results from a scan still running. The camera continues to save photos.
 
 Both operations require the ordinary `taku.control` permission. Errors are `PERMISSION_DENIED`, `INVALID_ARGUMENT`, `UNKNOWN_METHOD` and `SETTINGS_UNAVAILABLE`. The separate capture trigger accepts a photo descriptor only from the installed system Aperture camera while the device is unlocked. The settings operations expose no photo, OCR data, or way to trigger a scan.
+
+### Taku Surf
+
+Android Settings owns the default browser. Read `cmd role get-role-holders --user 0 android.app.role.BROWSER`. Open an HTTP or HTTPS link using `am start -a android.intent.action.VIEW -d 'https://example.org/'`. On an unlocked user, shell/root and designated Taku callers can control Surf via `$S`. Other apps go through the App Permission Center: `taku.control` allows `capabilities`, `settings/read` and `webapps/list`; every other method needs `taku.root`; `agent/execute` and `agent/revoke` are for the Broker only. Otherwise the call returns `PERMISSION_DENIED`.
+
+```sh
+taku_call "$S" capabilities '{}'
+taku_call "$S" settings/read '{}'
+taku_call "$S" settings/set '{"userAgentOverride":"Taku Surf QA"}'
+taku_call "$S" settings/set '{"userAgentOverride":null}'
+taku_call "$S" sessions/create '{"url":"https://example.org/"}'
+taku_call "$S" sessions/show '{"sessionId":"SESSION_ID"}'
+taku_call "$S" sessions/list '{}'
+taku_call "$S" sessions/closeAll '{}'
+taku_call "$S" cdp/send '{"request":{"id":1,"method":"Target.getTargets"}}'
+taku_call "$S" cdp/send '{"targetId":"TARGET_ID","documentId":"DOCUMENT_ID","request":{"id":2,"method":"Runtime.evaluate","params":{"expression":"document.title","returnByValue":true}}}'
+taku_call "$S" webapps/inspect '{"sessionId":"SESSION_ID","documentId":"DOCUMENT_ID"}'
+taku_call "$S" webapps/install '{"candidateId":"CANDIDATE_ID"}'
+taku_call "$S" webapps/list '{}'
+taku_call "$L" layout/get '{}'
+taku_call "$L" layout/move '{"key":"pwa:WEBAPP_ID","page":1,"index":0}'
+```
+
+The **Tabs** sheet shows the sessions in `sessions/list` and their count. The current tab appears first if the browser window has a selected session. Tap a row to run `sessions/show` or its close button to run `sessions/close`. **New tab** calls `sessions/create` without `url` and shows the returned session. Choose **Tab actions > Close all tabs** and confirm to run `sessions/closeAll {}`. The command closes the sessions visible to the caller and returns `{status:"closed",closedCount}`. Affected browser views show the start page. An empty scope returns `closedCount:0`. Website sign-ins and installed websites are preserved. Read `sessions/list` to confirm. `STORAGE_UNAVAILABLE` means Surf could not save the change. `INVALID_ARGUMENT` rejects unexpected fields.
+
+The error card uses `sessions/reload`. Read `status` and `error` from the session after navigation. **More options > Developer tools > Diagnostics** shows `capabilities {}`. In a standalone web app, **Open in browser** uses `sessions/showBrowserChrome`.
+
+**More options > Settings** shows the WebView default, the effective User-Agent from `settings/read`, and the current tab's `appliedUserAgent` from `sessions/list`. Save calls `settings/set` with `userAgentOverride`. Restore passes `null`. Values must be 1–512 printable ASCII characters after trimming spaces. Other values return `INVALID_ARGUMENT`. Existing tabs keep their applied value until reload. Back returns to the same tab.
+
+Close or reload a session with `sessions/close` or `sessions/reload` and `{sessionId}`. `sessions/back`, `sessions/forward`, and `sessions/showBrowserChrome` take the same parameter. `sessions/navigate` adds `url`. Omit `url` from `sessions/create` for an empty session. When a session is dormant, use `sessions/show` to restore it from its last confirmed GET.
+
+For CDP, `Target.getTargets` needs no target. `Page.navigate {url}`, `Page.reload {}`, `Page.getNavigationHistory {}` and `Page.removeScriptToEvaluateOnNewDocument {identifier}` need `targetId`. `Runtime.evaluate {expression,returnByValue:true}` and `Page.addScriptToEvaluateOnNewDocument {source}` also need the current `documentId`. Read registrations with `scripts/list {targetId}`. Inspect both the outer `ok` and inner CDP `error`. Surf advertises `taku.surf.cdp/1`, a device-only subset. Discover the installed WebView's capabilities before using scripts. A provider without isolated-world, document-bound execution returns `NO_WEBVIEW_FEATURE` for evaluation. Evaluation returns only synchronous JSON values or `undefined`; promises, page globals, remote handles and iframe contexts are unavailable. Script bodies and evaluation results are limited to 32 KiB. Start scripts apply to top-level same-origin documents for the lifetime of that target. After `TIMEOUT`, read state before further operations and do not automatically resubmit a script.
+
+An install preview binds to the current document and lasts 60 seconds. Follow `kind` and the preview metadata to distinguish a PWA from a shortcut. `webapps/open` and `webapps/remove` accept `{webAppId}`. The Home position is in `layout/get` under `pages[].items[]` with `type:"webApp"`, `webAppId`, `key`, `label`, `page` and `index`. `layout/move` accepts an optional `index`. Missing placement returns `NOT_ON_HOME` and folder moves for web apps return `INVALID_ARGUMENT`. Repeat installs preserve the existing position. After `HOME_UNAVAILABLE`, inspect Surf sync state and Home layout before repeating an operation. Closing or removing a web app keeps its website data.
+
+Common errors include `INVALID_ARGUMENT`, `UNKNOWN_METHOD`, `USER_LOCKED`, `PERMISSION_DENIED`, `SESSION_NOT_FOUND`, `SESSION_LIMIT`, `TARGET_LIMIT`, `TARGET_GONE`, `STALE_DOCUMENT`, `DOCUMENT_NOT_READY`, `TARGET_BUSY`, `NO_HISTORY`, `DISPLAY_REQUIRED`, `RESULT_TOO_LARGE`, `CANDIDATE_EXPIRED` and `WEBAPP_NOT_FOUND`. Refresh IDs via their corresponding list after a navigation, eviction, or restart.
+
+#### Native Agent Surf tool
+
+When the active thread advertises `taku_phone.surf`, send `{action,...fields}`. Threads retain the tools they received at creation. Start a new thread if an older one lacks Surf. Results use the same `ok`, `result`, `code` and `message` envelope as the device methods. `SCRIPT_EXCEPTION` includes bounded exception details. `SURF_UNAVAILABLE` means the Surf provider could not be reached.
+
+| Actions | Additional fields |
+| --- | --- |
+| `capabilities`, `settings_read`, `sessions_list`, `sessions_close_all`, `targets_list`, `webapps_list`, `webapps_layout` | None |
+| `settings_set` | `userAgentOverride` (string or null) |
+| `session_create` | Optional `url` |
+| `session_show`, `session_close`, `back`, `forward`, `reload`, `show_browser_chrome` | `sessionId` |
+| `navigate` | `sessionId`, `url` |
+| `navigation_history`, `scripts_list` | `targetId` |
+| `evaluate` | `targetId`, `documentId`, `expression` |
+| `script_add` | `targetId`, `documentId`, `source` |
+| `script_remove` | `targetId`, `identifier` |
+| `webapp_inspect` | `sessionId`, `documentId` |
+| `webapp_install` | `candidateId` |
+| `webapp_open`, `webapp_remove` | `webAppId` |
+| `webapp_move` | `webAppId`, `page`, optional `index` |
+
+For session, target, script, inspect, install and web app open operations, request and open Surf with the current thread's `request_apps` and `open_app` tools. The Broker supplies the BScreen lease and scopes all resulting IDs to that allocation. Sessions the agent creates belong to that allocation: they are listed again after Surf restarts or is reopened on the screen, and they are closed when the allocation ends, except one the user is viewing on the main display, which becomes an ordinary tab. `readOnly` permits read actions, including `webapp_inspect`. Evaluation is a write. In `ask` mode, approve the exact action and target before it runs. A screen under user control or a changed allocation can return `SCREEN_AGENT_PAUSED` or `SCREEN_CHANGED`. After `DISPLAY_REQUIRED`, open Surf on the allocated screen and read its current sessions. For example, use `{"action":"session_create","url":"https://example.org/"}` after opening Surf, then `session_show` with the returned ID and `sessions_list` to read the committed document.
+
+`sessions_close_all` is a write and obeys the same lease and approval rules as `session_close`. It closes only the sessions returned by `sessions_list` for that allocation.
 
 ### Taku recent tasks (Quickstep presentation)
 
@@ -398,7 +459,7 @@ taku_call "$D" workspaces/configure '{"patch":{"jevCloseEnabled":true}}'
 
 The Taku BScreen limit control shows `policy.maxActiveScreens` and uses `limits.maxActiveScreens.min` and `.max` from `workspaces/list`. To set the same value, pass an integer in `workspaces/configure` as shown above. Lowering the limit applies when another workspace is requested and keeps existing workspaces open.
 
-Read `policy.jevCloseEnabled` from `workspaces/list`. This boolean defaults to `false`. `workspaces/configure` rejects any other type with `INVALID_JEV_CLOSE_SETTING`. When both the workspace switch and the Taku AI Jev switch are on, the configured Jev route can evaluate the latest user text from the current turn. The broker skips turns that carry generated handback or status messages. A keep decision, insufficient evidence, missing text, or unavailable Jev leaves the workspace open. An admitted newer turn or workspace policy change invalidates a pending close. Only a successful turn is kept for a Jev decision: a failed or stopped turn, a turn with no Jev decision to ask (generated handback or status text), or an unreadable workspace policy releases the screen as with the switch off. Decisions run one at a time, in order; none is dropped. Manual `workspaces/release` works in either setting. A successful read-only follow-up preserves a ready workspace when the workspace switch is off.
+Read `policy.jevCloseEnabled` from `workspaces/list`. It defaults to `true` on a fresh profile and in older policy files that omit the field. An explicitly saved choice is preserved. Write `false` to opt out or `true` to opt back in. `workspaces/configure` rejects any other type with `INVALID_JEV_CLOSE_SETTING`. When both the workspace switch and the Taku AI Jev switch are on, the configured Jev route can evaluate the latest user text from the current turn. The broker skips turns that carry generated handback or status messages. A keep decision, insufficient evidence, missing text, or unavailable Jev leaves an eligible workspace open. An admitted newer turn or workspace policy change invalidates a pending close. Only a successful turn is kept for a Jev decision: a failed or stopped turn, a turn with no Jev decision to ask (generated handback or status text), or an unreadable workspace policy releases the screen as with the switch off. Decisions run one at a time, in order, with none dropped. Manual `workspaces/release` works in either setting. A successful read-only follow-up preserves a ready workspace when the workspace switch is off.
 
 To launch an app on a new BScreen, use a launcher component from `workspaces/apps` (`apps[].appIds[]`) or the selected row’s `key` from the Home apps provider (`$L`):
 
@@ -448,7 +509,11 @@ Use the exact lease tuple for every call and the current integer `controlRevisio
 Home's app icon confirmation uses `workspaces/takeControl`. To open the live viewer after taking control, call `workspaces/preview` with the same tuple and `allocationId`. The preview reflects the confirmed owner. Cancel leaves the existing owner in place. Preview, pause, and takeControl accept an optional `allocationId` for the same exact-selection check as release. Pause also accepts an optional `controlRevision`.
 After a release, the viewer disables live operations and offers a visible exit. The activity history remains available. Refresh `workspaces/list` before opening a new preview.
 
+The BScreen instruction editor follows Taku Agent's chat appearance. `settings --user 0 get secure taku_chat_appearance` reports `light`, `dark`, or an unset value that defaults to dark. The editor sends the same `workspaces/addRequirement` operation described above.
+
 Use a fresh lowercase UUID `requestId` for new `returnAndResume/addRequirement`; reuse only for identical parameters. Requirements are nonblank, max 4,000 characters. `executionStatus` reads the receipt even after the screen disappears; inspect `status,requiresReconciliation,screenAvailable` before retrying. Errors: `WORKSPACE_REQUEST_ID_CONFLICT`, `WORKSPACE_REQUEST_NOT_FOUND`, `WORKSPACE_EXECUTION_BUSY`, `SCREEN_CONTROL_CHANGED`.
+
+An instruction rejected during model preflight stays in the viewer draft. The receipt reports `status:"failed"` and `phase:"preparation_failed"`. Read `account/status` if the error is `WORKSPACE_MODEL_DISCONNECTED`. Check the configured model if the receipt reports `WORKSPACE_MODEL_UNAVAILABLE`. A `WORKSPACE_MODEL_CHECK_TIMEOUT` can be retried. `WORKSPACE_IMAGE_MODEL_REQUIRED` means the operation needs a model that accepts images. After fixing the problem, submit explicitly with a fresh `requestId`.
 
 ### Delete or archive a session and track cleanup
 

@@ -30,5 +30,9 @@
     <string name="workspace_interaction_changed">Screen changed. Reopen the preview.</string>
     <string name="workspace_interaction_draft_changed">This note changed in another view. Reopen it to use the latest version.</string>
     <string name="workspace_interaction_failed">Couldn’t continue</string>
+    <string name="workspace_interaction_model_disconnected">Connect a model in Taku AI, then try again.</string>
+    <string name="workspace_interaction_model_unavailable">Choose an available model in Taku AI, then try again.</string>
+    <string name="workspace_interaction_model_timeout">Checking the model connection timed out. Try again.</string>
+    <string name="workspace_interaction_image_model_required">Choose a model that accepts images in Taku AI, then try again.</string>
     <string name="workspace_interaction_paused">Agent paused</string>
 </resources>

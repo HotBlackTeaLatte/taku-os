@@ -21,7 +21,7 @@ class LauncherPresentationTest {
     assertEquals("My Taku", folder.name)
     assertEquals(LauncherPresentation.TAKU_FOLDER_ID, folder.id)
     assertEquals(3, folder.apps.size)
-    val keys = grid.flatMap { when (it) { is Slot.Widget -> emptyList(); is Slot.App -> listOf(it.key); is Slot.Folder -> it.apps } }
+    val keys = grid.flatMap { when (it) { is Slot.WebApp, is Slot.Widget -> emptyList(); is Slot.App -> listOf(it.key); is Slot.Folder -> it.apps } }
     assertEquals(apps.map { it.key }.sorted(), keys.sorted())
     assertEquals(keys.size, keys.toSet().size)
     assertTrue(grid.contains(Slot.App("org.agentos.memorytests/.Main")))

@@ -25,7 +25,9 @@ class SecretScanAllowlist(unittest.TestCase):
         for digest in (
                 '56d2d3c9a73137ca1d84d335e355f83b5acebe2db26e72517b66ce216255aad7',
                 '4a3cd2d45986a0b63081ad4c9eee63ca3e3cecfe9adcfa470cbfb9f83543ebb2',
-                '78882e1d0704ea3b41acabd85821b2bdb42bcc0040f7132a95e932484a540c81'):
+                '78882e1d0704ea3b41acabd85821b2bdb42bcc0040f7132a95e932484a540c81',
+                '1775f09d44951b8875bae7c509bb769763f5e6d7656035f73a973a6d0ef8c485',
+                'f35ce69c73c1f6f55275c439d13277722e4c2f0185116c1b0aaf86d52f101a61'):
             with self.subTest(digest=digest):
                 self.assert_path_bound_allowlist('image/runtime-assets.lock.json', digest)
 

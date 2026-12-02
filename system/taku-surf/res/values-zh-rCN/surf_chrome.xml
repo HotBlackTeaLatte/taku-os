@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="surf_chrome_address">网站地址</string>
+    <string name="surf_chrome_enter_address">输入网站地址</string>
+    <string name="surf_chrome_go">打开</string>
+    <string name="surf_chrome_cancel">取消</string>
+    <string name="surf_chrome_back">返回</string>
+    <string name="surf_chrome_forward">前进</string>
+    <string name="surf_chrome_reload">重新加载</string>
+    <string name="surf_chrome_tabs">标签页</string>
+    <string name="surf_chrome_more">更多选项</string>
+    <string name="surf_chrome_loading">正在加载页面</string>
+    <string name="surf_chrome_load_error">无法打开页面</string>
+</resources>

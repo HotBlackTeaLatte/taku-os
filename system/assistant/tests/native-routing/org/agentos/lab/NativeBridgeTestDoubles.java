@@ -33,6 +33,24 @@ final class PhoneNativeTools {
     }
     static void nextBlockingCall() { entered=new CountDownLatch(1);interrupted=new CountDownLatch(1); }
 }
+final class TakuProxyRelay {
+    static JSONObject control(JSONObject input) {
+        throw new AssertionError("Account relay requires Android");
+    }
+}
+
+final class PhoneSurf {
+    static final class Action { final boolean write = false; }
+    record Request(Action action) {}
+    record Prepared(Request request) {}
+    static Prepared prepare(JSONObject params) { throw new AssertionError("Surf requires Android"); }
+    static JSONObject execute(Prepared prepared, boolean approved) { throw new AssertionError("Surf requires Android"); }
+    static JSONObject failure(Exception error) throws Exception { return PhoneNativeTools.failure(error.getMessage()); }
+    static JSONObject toolResult(JSONObject result) throws Exception { return PhoneNativeTools.failure(result.getString("message")); }
+    static JSONObject error(String code, String message) { return new JSONObject().put("code", code).put("message", message); }
+    static void turnEnded(String thread, String turn) {}
+}
+
 final class PhoneGestures {
     static volatile String badCancellation="";
     static final java.util.List<String> cancellations=new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -188,12 +206,6 @@ final class MagpieSettings {
 /** These tests route phone tools; unrelated credential endpoints must not execute. */
 final class ByokProviders {
     JSONObject control(JSONObject input) {throw new AssertionError("BYOK is outside this routing test");}
-}
-
-final class TakuProxyRelay {
-    static JSONObject control(JSONObject input) {
-        throw new AssertionError("Taku Account is outside this routing test");
-    }
 }
 
 final class TurnProcesses {

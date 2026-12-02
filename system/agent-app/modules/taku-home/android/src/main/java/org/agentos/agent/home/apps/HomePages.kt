@@ -48,7 +48,13 @@ object HomePages {
 
   /** Keys of every app on the pages, including folder members. */
   fun keys(pages: List<List<Slot>>): Set<String> =
-    pages.flatten().flatMapTo(LinkedHashSet()) { when (it) { is Slot.App -> listOf(it.key); is Slot.Folder -> it.apps; is Slot.Widget -> emptyList() } }
+    pages.flatten().flatMapTo(LinkedHashSet()) {
+      when (it) {
+        is Slot.App -> listOf(it.key)
+        is Slot.Folder -> it.apps
+        is Slot.WebApp, is Slot.Widget -> emptyList()
+      }
+    }
 
   fun locate(pages: List<List<Slot>>, key: String): AppLocation? {
     pages.forEachIndexed { p, page ->
@@ -56,6 +62,7 @@ object HomePages {
         when (slot) {
           is Slot.Widget -> Unit
           is Slot.App -> if (slot.key == key) return AppLocation(p, i)
+          is Slot.WebApp -> if (slot.key == key) return AppLocation(p, i)
           is Slot.Folder -> if (key in slot.apps) return AppLocation(p, i, slot.id)
         }
       }
@@ -83,7 +90,7 @@ object HomePages {
     val kept = pages.map { page ->
       page.mapNotNull { slot ->
         when (slot) {
-          is Slot.Widget -> slot
+          is Slot.WebApp, is Slot.Widget -> slot
           is Slot.App -> slot.takeIf { it.key in present }
           is Slot.Folder -> {
             val apps = slot.apps.filter { it in present }.distinct()
@@ -97,6 +104,24 @@ object HomePages {
     val result = (if (kept.isEmpty()) listOf(emptyList()) else kept).toMutableList()
     if (added.isNotEmpty()) result[result.lastIndex] = result.last() + added
     return paginate(result)
+  }
+
+  fun placeWebApp(pages: List<List<Slot>>, webApp: Slot.WebApp): PagesChange {
+    val at = locate(pages, webApp.key)
+    if (at != null) {
+      if (pages[at.page][at.index] == webApp) return PagesChange(pages, "unchanged", at.page, at.index)
+      val updatedPage = pages[at.page].toMutableList().apply { this[at.index] = webApp }
+      return PagesChange(pages.toMutableList().apply { this[at.page] = updatedPage }, "updated", at.page, at.index)
+    }
+    val appended = paginate(pages.dropLast(1) + listOf(pages.last() + webApp))
+    val placed = checkNotNull(locate(appended, webApp.key))
+    return PagesChange(appended, "placed", placed.page, placed.index)
+  }
+
+  fun unplaceWebApp(pages: List<List<Slot>>, webAppId: String): List<List<Slot>> {
+    val at = locate(pages, Slot.WebApp.keyFor(webAppId)) ?: return pages
+    val updatedPage = pages[at.page].toMutableList().apply { removeAt(at.index) }
+    return compact(pages.toMutableList().apply { this[at.page] = updatedPage })
   }
 
   /**
@@ -117,6 +142,7 @@ object HomePages {
     val targetLength = pages.getOrNull(page)?.size ?: 0
     if (into) {
       if (key == null) throw FeedException("INVALID_ARGUMENT", "only an app can be dropped into another item")
+      if (pages[source.page][source.index] is Slot.WebApp) throw FeedException("INVALID_ARGUMENT", "web apps cannot be moved into folders")
       if (index == null || index !in 0 until targetLength) throw FeedException("EMPTY_CELL", "page $page has no item at ${index ?: "null"}")
     } else if (index != null && index !in 0..targetLength) throw FeedException("INVALID_ARGUMENT", "index must be 0..$targetLength on page $page")
 
@@ -124,6 +150,7 @@ object HomePages {
     if (target != null) {
       when (target) {
         is Slot.Widget -> throw FeedException("INVALID_ARGUMENT", "widgets cannot contain apps")
+        is Slot.WebApp -> throw FeedException("INVALID_ARGUMENT", "web apps cannot contain apps")
         is Slot.App -> if (target.key == key) return PagesChange(pages, "unchanged", source.page, source.index, source.folderId)
         is Slot.Folder -> {
           if (key in target.apps) return PagesChange(pages, "unchanged", page, index!!, target.id)
@@ -157,6 +184,7 @@ object HomePages {
       val occupant = work[targetPage][targetIndex]
       val joined = when (occupant) {
         is Slot.Widget -> throw FeedException("INVALID_ARGUMENT", "widgets cannot contain apps")
+        is Slot.WebApp -> throw FeedException("INVALID_ARGUMENT", "web apps cannot contain apps")
         is Slot.App -> Slot.Folder(newFolderId(), folderName(listOf(occupant.key, key!!)), listOf(occupant.key, key))
         is Slot.Folder -> occupant.copy(apps = occupant.apps + key!!)
       }
@@ -201,7 +229,7 @@ object HomePages {
     val moved = keys(listOf(extraPage))
     val first = defaultGrid.mapNotNull { slot ->
       when (slot) {
-        is Slot.Widget -> slot
+          is Slot.WebApp, is Slot.Widget -> slot
           is Slot.App -> slot.takeIf { it.key !in moved }
         is Slot.Folder -> {
           val apps = slot.apps.filter { it !in moved }

@@ -18,7 +18,7 @@ final class DedicatedScreensOnDevice {
     private static DedicatedScreens shared;
 
     static synchronized DedicatedScreens shared() {
-        if (shared == null)
+        if (shared == null) {
             shared =
                     new DedicatedScreens(
                             PhoneExecutionScreens.DEVICE_HOST,
@@ -27,6 +27,8 @@ final class DedicatedScreensOnDevice {
                             NativeBridge::askCodex,
                             DedicatedScreensOnDevice::systemLanguage,
                             message -> Log.w(LOG_TAG, message));
+            shared.appRelease(PhoneSurf::releaseAllocation);
+        }
         return shared;
     }
 

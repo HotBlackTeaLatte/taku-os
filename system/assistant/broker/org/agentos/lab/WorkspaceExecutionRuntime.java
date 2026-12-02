@@ -34,7 +34,7 @@ final class WorkspaceExecutionRuntime implements WorkspaceExecution.Backend {
                 .put("threadId",target).put("image",request.action.equals("returnAndResume")));
         if(!NativeBridge.enqueue(call))throw new IOException("WORKSPACE_RUNTIME_BUSY");
         try{return call.result.get(25,TimeUnit.SECONDS);}
-        catch(Exception unavailable){throw new IOException("WORKSPACE_MODEL_UNAVAILABLE",unavailable);}
+        catch(TimeoutException unavailable){throw new IOException("WORKSPACE_MODEL_CHECK_TIMEOUT");}
     }
 
     /**

@@ -660,6 +660,41 @@ public final class DedicatedScreensTest {
                 "C1: the screen stays for the turn");
     }
 
+    /**
+     * Releasing Surf fences its browser leases (a revision of their own, not a control change)
+     * and never keeps the screen's tasks when Surf cannot confirm the revocation.
+     */
+    static void surfRelease() throws Exception {
+        Rig rig = new Rig();
+        List<Long> fenced = new ArrayList<>();
+        rig.screens.appRelease((allocation, user, revision, packages) -> {
+            fenced.add(revision);
+            throw new java.io.IOException("SURF_REVOCATION_UNCONFIRMED");
+        });
+        String surf = DedicatedScreens.SURF_PACKAGE;
+        int d = rig.request(1, "t", surf, "com.y").getInt("displayId");
+        rig.tasks.open(surf, d);
+        int y = rig.tasks.open("com.y", d);
+        long control = rig.screens.describe(session(1)).getLong("controlRevision");
+        long browser = rig.screens.browserFence(session(1)).getLong("controlRevision");
+        JSONObject r = release(rig, 1, surf);
+        check(r.getJSONArray("released").toList().equals(List.of(surf)) && held(r).equals(List.of("com.y")),
+                "Surf released although it did not confirm: " + r);
+        check(tasksOf(rig, surf, d).isEmpty() && tasksOn(rig, d).equals(List.of(y)),
+                "its task is removed anyway: " + rig.tasks.list());
+        check(fenced.equals(List.of(browser)), "the leases issued so far are fenced: " + fenced);
+        check(rig.screens.describe(session(1)).getLong("controlRevision") == control,
+                "releasing Surf is not a control change");
+        check(rig.screens.browserFence(session(1)).getLong("controlRevision") == browser + 1,
+                "the next Surf lease is above the fence");
+        // Turn end with Surf held and Surf still failing: the screen is released all the same.
+        rig.request(1, "t", surf);
+        rig.tasks.open(surf, d);
+        Thread cleanup = rig.screens.turnEnded(session(1));
+        if (cleanup != null) cleanup.join(5_000);
+        check(tasksOf(rig, surf, d).isEmpty(), "turn-end cleanup is not stopped by Surf: " + rig.tasks.list());
+    }
+
     static List<Integer> tasksOn(Rig rig, int display) {
         List<Integer> out = new ArrayList<>();
         for (PhoneTasks.Task t : rig.tasks.list()) if (t.displayId() == display) out.add(t.id());
@@ -2878,6 +2913,7 @@ public final class DedicatedScreensTest {
         topApp();
         takesOverAnyTime();
         releaseApps();
+        surfRelease();
         turnEnds();
         listRows();
         queue();

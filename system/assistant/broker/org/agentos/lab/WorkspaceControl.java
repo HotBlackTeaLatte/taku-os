@@ -148,6 +148,7 @@ final class WorkspaceControl {
             Thread.sleep(50);
         }
         PhoneExecutionScreens.Screen screen = registry.exact(thread, key, generation, allocation).screenHandle();
+        PhoneSurf.pauseAllocation(registry.browserFence(thread));
         PhoneGestures.cancelThread(thread);
         PhoneGestures.prepare(screen);PhoneGestures.requireIdle(screen.displayId);
         requireQuiescent(thread);

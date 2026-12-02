@@ -3,7 +3,7 @@ package org.agentos.agent.home.ui
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -33,9 +33,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -80,13 +82,16 @@ private val PreviewActionsHeight = 48.dp
 @Composable
 internal fun BoxScope.HomeWorkspacePreviews(
   controller: HomeController,
-  visibility: MutableTransitionState<Boolean>,
-  showing: Boolean,
+  visibility: Transition<Boolean>,
+  onExpandedChange: (Boolean) -> Unit,
 ) {
   val screens = controller.workspaceScreens
-  var opening by remember { mutableIntStateOf(0) }
   val expanded = visibility.targetState
-  val close = { visibility.targetState = false }
+  val showing = expanded || visibility.currentState || visibility.isRunning
+  if (screens.isEmpty() && !showing) return
+
+  var opening by remember { mutableIntStateOf(0) }
+  val close = { onExpandedChange(false) }
   BackHandler(enabled = showing, onBack = close)
 
   if (showing) {
@@ -113,14 +118,16 @@ internal fun BoxScope.HomeWorkspacePreviews(
     val gap = TakuSpacing.xs
     val margin = TakuSpacing.sm
     val edge = TransformOrigin(pivotFractionX = 1f, pivotFractionY = 0.5f)
-    AnimatedVisibility(
-      visibleState = visibility,
+    visibility.AnimatedVisibility(
+      visible = { it },
       modifier = Modifier.absolutePadding(right = BookmarkTapWidth).clipToBounds(),
       enter = slideInHorizontally(TakuMotion.settle()) { it / 3 } +
         scaleIn(TakuMotion.settle(), initialScale = 0.55f, transformOrigin = edge) + fadeIn(TakuMotion.scrim()),
       exit = slideOutHorizontally(TakuMotion.settle()) { it / 3 } +
         scaleOut(TakuMotion.settle(), targetScale = 0.55f, transformOrigin = edge) + fadeOut(TakuMotion.scrim()),
     ) {
+      var lastPreviewScreens by remember { mutableStateOf(screens) }
+      if (screens.isNotEmpty()) SideEffect { lastPreviewScreens = screens }
       val listState = remember(opening) { LazyListState() }
       val frames = remember(opening) { mutableStateMapOf<String, Bitmap?>() }
       if (expanded) {
@@ -158,7 +165,7 @@ internal fun BoxScope.HomeWorkspacePreviews(
         // Keep taps between cards inside the preview strip.
         modifier = Modifier.absolutePadding(right = margin).pointerInput(Unit) { detectTapGestures {} },
       ) {
-        items(screens, key = { it.allocationId }) { screen ->
+        items(screens.ifEmpty { lastPreviewScreens }, key = { it.allocationId }) { screen ->
           val closing = controller.isClosingWorkspace(screen)
           val enabled = expanded && !screen.stopping && !closing
           val label = screen.appLabel?.let { stringResource(R.string.home_workspace_close_named_screen, it, screen.displayId) }
@@ -189,13 +196,15 @@ internal fun BoxScope.HomeWorkspacePreviews(
       }
     }
 
-    Box(Modifier.height(PreviewHeight), contentAlignment = AbsoluteAlignment.CenterRight) {
-      WorkspaceBookmark(screens.size, expanded) {
-        if (visibility.targetState) {
-          close()
-        } else {
-          opening++
-          visibility.targetState = true
+    if (screens.isNotEmpty()) {
+      Box(Modifier.height(PreviewHeight), contentAlignment = AbsoluteAlignment.CenterRight) {
+        WorkspaceBookmark(screens.size, expanded) {
+          if (expanded) {
+            close()
+          } else {
+            opening++
+            onExpandedChange(true)
+          }
         }
       }
     }

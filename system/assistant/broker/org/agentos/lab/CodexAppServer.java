@@ -323,7 +323,7 @@ public final class CodexAppServer implements AutoCloseable {
     /** Readiness of this native thread's selected model; no inference or ownership change. */
     private JSONObject workspacePreflight(JSONObject params) throws Exception {
         SystemAi.requireEnabled();
-        if (!signedIn()) throw new IOException("WORKSPACE_MODEL_UNAVAILABLE");
+        if (!signedIn()) throw new IOException("WORKSPACE_MODEL_DISCONNECTED");
         String thread = params.getString("threadId");
         String selected = threadModels.getOrDefault(thread,
                 magpie ? ModelConnection.settings().optString("model") : defaultModel);

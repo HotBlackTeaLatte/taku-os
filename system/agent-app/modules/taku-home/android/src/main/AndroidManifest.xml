@@ -19,6 +19,7 @@
     <!-- Discover the native ROM island host; the app never draws an island card. -->
     <provider android:authorities="com.android.systemui.island" />
     <provider android:authorities="org.agentos.assistant.permissions" />
+    <package android:name="org.taku.surf" />
     <!-- Onboarding reads and saves the user's name in Memory (same open-access API as Agents). -->
     <provider android:authorities="org.agentos.memory.open-access" />
     <!-- Onboarding reads and saves the fal key through Taku Audio's settings API. -->

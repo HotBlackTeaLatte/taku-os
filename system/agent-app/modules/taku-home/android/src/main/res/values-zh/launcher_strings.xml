@@ -2,6 +2,9 @@
   <string name="home_edit_screen">编辑主屏幕</string>
   <string name="home_share_app">分享 App</string>
   <string name="home_remove_app">移除 App</string>
+  <string name="home_remove_website">移除网站</string>
+  <string name="home_web_app_open_failed">无法打开 %1$s。</string>
+  <string name="home_web_app_remove_failed">无法移除 %1$s。</string>
   <string name="home_app_info">应用信息</string>
   <string name="home_edit">编辑</string>
   <string name="home_done">完成</string>

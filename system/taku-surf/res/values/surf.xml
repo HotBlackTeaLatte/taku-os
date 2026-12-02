@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Taku Surf</string>
+    <style name="SurfTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/taku_surface_page</item>
+        <item name="android:colorBackground">@color/taku_surface_page</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">@color/taku_action_neutral</item>
+        <item name="android:textColorPrimary">@color/taku_text_primary</item>
+        <item name="android:textColorSecondary">@color/taku_text_secondary</item>
+        <item name="android:fontFamily">@font/hanken_grotesk_regular</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

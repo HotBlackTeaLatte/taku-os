@@ -48,7 +48,7 @@ case "${1:-}" in
                 while cmd display get-displays --ids-only | grep -qx "$existing"; do sleep 3; done
             fi
         fi
-        rm -f "$directory/display.id" "$directory/stop.request" "$directory/capture.request"
+        rm -f "$directory/display.id" "$directory/capture.request"
         export CLASSPATH=/system_ext/framework/agentos-virtual-display.jar
         exec /system/bin/app_process /system/bin org.agentos.lab.VirtualDisplayHost
         ;;

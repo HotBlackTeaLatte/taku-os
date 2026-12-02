@@ -47,5 +47,6 @@ userdata*
 # Raw model event streams are local diagnostic data, not curated acceptance proof.
 evidence/**/*.jsonl
 /system/memory/downloads/
+/system/taku-surf/downloads/
 # Local UI review screenshots; never synced by Git.
 /screenshots/

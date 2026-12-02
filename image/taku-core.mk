@@ -16,6 +16,8 @@ PRODUCT_PACKAGES_DEBUG += \
     TakuSurfaces \
     TakuArrival \
     TakuNotebook \
+    TakuSurf \
+    TakuSurfBrowserOverlay \
     TakuMemory \
     TakuInputMethod \
     TakuAssistant \

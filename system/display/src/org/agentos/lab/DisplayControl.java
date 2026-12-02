@@ -126,7 +126,10 @@ public final class DisplayControl {
                         throw new IOException("Host did not acknowledge this generation's stop");
                     File process = new File("/proc/" + connection.identity.getInt("pid"));
                     long deadline = SystemClock.elapsedRealtime() + 6000;
-                    while (process.exists()) {
+                    int displayId = connection.identity.getInt("displayId");
+                    while (true) {
+                        Display display = displayManager().getDisplay(displayId);
+                        if (!process.exists() && (display == null || !slot.name.equals(display.getName()))) break;
                         if (SystemClock.elapsedRealtime() >= deadline) throw new IOException("Host stop timed out");
                         Thread.sleep(50);
                     }

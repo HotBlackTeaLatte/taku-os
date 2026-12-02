@@ -192,6 +192,8 @@ def main():
     publication.add_argument('--release-tag')
     publication.add_argument('--local', action='store_true',
                              help='pin a locally built candidate with no published release asset')
+    parser.add_argument('--release-repo', default='Taku-OS/taku-os',
+                        help='owner/repository serving the component release asset')
     parser.add_argument('--tools', type=pathlib.Path)
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[1]
@@ -201,6 +203,8 @@ def main():
         return
     require(args.tools is not None and (args.local or re.fullmatch(r'[A-Za-z0-9._-]+', args.release_tag or '')),
             'pin requires --tools and either an immutable --release-tag or --local')
+    require(re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', args.release_repo),
+            'release repository must be owner/name')
     inputs = source_inputs(root)
     for name, digest in inputs.items():
         committed = subprocess.check_output(['git', 'show', 'HEAD:' + name], cwd=root)
@@ -214,8 +218,8 @@ def main():
         lock['publication'] = LOCAL_PUBLICATION
     else:
         asset_name = f"TakuAgent-{identity['versionName']}-code{identity['versionCode']}-arm64.apk"
-        lock['url'] = f'https://github.com/Taku-OS/taku-os/releases/download/{args.release_tag}/{asset_name}'
-        lock['githubRelease'] = {'repo': 'Taku-OS/taku-os', 'tag': args.release_tag, 'asset': asset_name}
+        lock['url'] = f'https://github.com/{args.release_repo}/releases/download/{args.release_tag}/{asset_name}'
+        lock['githubRelease'] = {'repo': args.release_repo, 'tag': args.release_tag, 'asset': asset_name}
     validate_inputs(root, lock)
     path = root / 'image/runtime-assets.lock.json'
     data = json.loads(path.read_text())

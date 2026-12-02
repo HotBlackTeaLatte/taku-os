@@ -2,9 +2,10 @@ package org.agentos.agent.home.ui
 
 import org.agentos.agent.home.design.*
 import android.os.Build
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -155,18 +156,13 @@ internal fun HomeScreen(controller: HomeController, backdrop: Backdrop?, pager: 
   // empty Home and the card is composed. "You’re all set" (Figma 1341:782) puts the card over the
   // real Feed, pinned to the Feed page; the AI entry shows its usual hint once to introduce it.
   val takeover = OnboardingRules.takesOverHome(onboarding.step)
-  val workspaceSidebar = if (!takeover && controller.workspaceScreens.isNotEmpty()) {
-    remember { MutableTransitionState(false) }
-  } else null
-  val showingWorkspaceSidebar = workspaceSidebar != null && (
-    workspaceSidebar.targetState || workspaceSidebar.currentState || !workspaceSidebar.isIdle
-  )
-  val workspaceBlur = if (showingWorkspaceSidebar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-    remember(density) {
-      val radius = with(density) { 12.dp.toPx() }
-      BlurEffect(radius, radius)
-    }
-  } else null
+  val workspaceSidebarAvailable = !takeover && controller.workspaceScreens.isNotEmpty()
+  var workspaceSidebarExpanded by remember(workspaceSidebarAvailable) { mutableStateOf(false) }
+  val workspaceSidebar = updateTransition(workspaceSidebarExpanded, label = "workspace sidebar")
+  val workspaceBlur by workspaceSidebar.animateFloat(
+    transitionSpec = { TakuMotion.scrim() },
+    label = "workspace blur",
+  ) { expanded -> if (expanded) 1f else 0f }
   val allSet = onboarding.step == OnboardingStep.ALL_SET
   // Continue composes the pager for the first time, still at its initial Home page. Ask for the
   // Feed in the apply phase, before that first layout, so Home never flashes before the Feed.
@@ -189,9 +185,14 @@ internal fun HomeScreen(controller: HomeController, backdrop: Backdrop?, pager: 
           Modifier
             .fillMaxSize()
             .graphicsLayer {
-              renderEffect = workspaceBlur ?: if (scrim > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Shaders.gaussian(4.dp.toPx() * scrim).asComposeRenderEffect()
-              } else null
+              val workspaceBlurRadius = TakuBlur.md.toPx() * workspaceBlur
+              renderEffect = when {
+                workspaceBlurRadius > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                  BlurEffect(workspaceBlurRadius, workspaceBlurRadius)
+                scrim > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                  Shaders.gaussian(4.dp.toPx() * scrim).asComposeRenderEffect()
+                else -> null
+              }
             },
         ) {
           Box(
@@ -251,7 +252,8 @@ internal fun HomeScreen(controller: HomeController, backdrop: Backdrop?, pager: 
           } else AssistantEntry(scene, controller, pager.pageCount, pager.currentPage, navInset, gestures)
           if (controller.editingHome) HomeEditingToolbar(controller, scene, statusInset)
         }
-        if (workspaceSidebar != null) HomeWorkspacePreviews(controller, workspaceSidebar, showingWorkspaceSidebar)
+        // Onboarding's takeover owns Home: no workspace bookmark or previews over its card.
+        if (!takeover) HomeWorkspacePreviews(controller, workspaceSidebar) { workspaceSidebarExpanded = it }
         FolderSheet(controller, backdrop)
         LauncherHomeMenu(controller, scene)
         DragOverlay(controller, backdrop)

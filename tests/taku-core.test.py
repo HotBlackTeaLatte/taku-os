@@ -94,9 +94,20 @@ class TakuCoreTest(unittest.TestCase):
             debug_packages = config['PRODUCT_PACKAGES_DEBUG'].split()
             self.assertEqual(debug_packages.count('TakuNotebook'), 1)
             debug_packages.remove('TakuNotebook')
+            for package in ('TakuSurf', 'TakuSurfBrowserOverlay'):
+                self.assertEqual(debug_packages.count(package), 1)
+                debug_packages.remove(package)
             config['PRODUCT_PACKAGES_DEBUG'] = ' '.join(debug_packages)
         self.assertEqual(hashlib.sha256(json.dumps(pixel, sort_keys=True).encode()).hexdigest(),
                          PIXEL_BASELINE)
+
+    def test_surf_browser_and_role_overlay_ship_together(self):
+        for product_path, is_emulator in (('image/taku.mk', False), (EMU, True)):
+            [config] = expand((ROOT / product_path).read_text(), [('userdebug', '', '', '')],
+                              emulator=is_emulator)
+            packages = config['PRODUCT_PACKAGES_DEBUG'].split()
+            self.assertIn('TakuSurf', packages, product_path)
+            self.assertIn('TakuSurfBrowserOverlay', packages, product_path)
 
     def test_emulator_core_has_no_extra_entries(self):
         profiles = [('userdebug', google, 'false', '') for google in ('', 'false', 'true')]

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="surf_new_tab">新建标签页</string>
+    <plurals name="surf_tab_count">
+        <item quantity="other">%1$d 个标签页</item>
+    </plurals>
+    <string name="surf_tab_actions">标签页操作</string>
+    <string name="surf_no_tabs">没有打开的标签页</string>
+    <string name="surf_blank_page">空白页</string>
+    <string name="surf_duplicate_tab">%1$s（%2$d）</string>
+    <string name="surf_current_tab">当前标签页</string>
+    <string name="surf_close_tab">关闭标签页：%1$s</string>
+    <string name="surf_close_all_tabs">关闭所有标签页</string>
+    <string name="surf_close_all_tabs_confirm">关闭所有标签页？</string>
+    <string name="surf_open_in_browser">在浏览器中打开</string>
+    <string name="surf_add_to_home">添加到主屏幕</string>
+    <string name="surf_installed_websites">已安装的网站</string>
+    <string name="surf_settings">设置</string>
+    <string name="surf_developer_tools">开发者工具</string>
+    <string name="surf_page_tools">页面工具</string>
+    <string name="surf_diagnostics">诊断</string>
+    <string name="surf_webview_diagnostics">WebView 诊断</string>
+    <string name="surf_page_closed">页面意外关闭。重新加载即可再次打开。</string>
+    <string name="surf_operation_failed">Surf 操作失败</string>
+    <string name="surf_user_agent">用户代理（User-Agent）</string>
+    <string name="surf_ua_default">系统默认值</string>
+    <string name="surf_ua_effective">当前生效值</string>
+    <string name="surf_ua_applied">此标签页使用的值</string>
+    <string name="surf_ua_no_tab">没有活跃页面</string>
+    <string name="surf_ua_reload_hint">重新加载标签页以应用更改。</string>
+    <string name="surf_custom_ua">自定义用户代理</string>
+    <string name="surf_ua_restore">恢复系统默认值</string>
+    <string name="surf_ua_save">保存用户代理</string>
+    <string name="surf_done">完成</string>
+    <string name="surf_evaluate_js">执行 JavaScript</string>
+    <string name="surf_add_start_script">添加文档启动脚本</string>
+    <string name="surf_registered_scripts">已注册的脚本</string>
+    <string name="surf_wait_for_page">请等待页面加载完成</string>
+    <string name="surf_evaluation_result">执行结果</string>
+    <string name="surf_remove">移除</string>
+    <string name="surf_page_operation_failed">页面操作失败</string>
+    <string name="surf_install_web_app">安装网页应用</string>
+    <string name="surf_add_shortcut">添加网页快捷方式</string>
+    <string name="surf_added_to_home">已添加到主屏幕</string>
+    <string name="surf_open">打开</string>
+    <string name="surf_remove_from_home">从主屏幕移除</string>
+    <string name="surf_submit">提交</string>
+</resources>

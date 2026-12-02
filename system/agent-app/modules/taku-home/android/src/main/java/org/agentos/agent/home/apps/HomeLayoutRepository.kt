@@ -2,6 +2,7 @@ package org.agentos.agent.home.apps
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.system.Os
 import android.util.AtomicFile
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,12 +12,22 @@ import org.agentos.agent.home.feed.FeedException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
-/** An item on a home page: one app or a folder of apps. */
+/** An item on a home page: an app, web app, folder or widget. */
 sealed interface Slot {
   data class Widget(val appWidgetId: Int, val provider: String, val spanX: Int, val spanY: Int) : Slot
   data class App(val key: String) : Slot
+  data class WebApp(val webAppId: String, val label: String, val icon: String? = null) : Slot {
+    val key = keyFor(webAppId)
+
+    companion object {
+      private const val KEY_PREFIX = "pwa:"
+      fun keyFor(webAppId: String) = KEY_PREFIX + webAppId
+      internal fun isKey(key: String) = key.startsWith(KEY_PREFIX)
+    }
+  }
   data class Folder(val id: String, val name: String, val apps: List<String>) : Slot
 }
 
@@ -44,7 +55,8 @@ data class HomeLayout(val pages: List<List<Slot>> = listOf(emptyList()), val rev
  */
 class HomeLayoutRepository private constructor(private val context: Context) {
   private val lock = Any()
-  private val file = AtomicFile(File(File(context.filesDir, "home-layout").apply { mkdirs() }, "layout.json"))
+  private val file = File(File(context.filesDir, "home-layout").apply { mkdirs() }, "layout.json")
+  private val pending = File(file.parentFile, "layout.pending")
   private var pages: List<List<Slot>> = listOf(emptyList())
   private var revision = 0L
   private var mode = HomeMode.PAGES
@@ -79,7 +91,7 @@ class HomeLayoutRepository private constructor(private val context: Context) {
 
   /** Drag and drop: see [HomePages.move]. */
   fun move(key: String?, folderId: String?, page: Int, index: Int?, into: Boolean, origin: String, widgetId: Int? = null): JSONObject {
-    key?.let(::requireApp)
+    key?.let { if (!Slot.WebApp.isKey(it)) requireApp(it) }
     synchronized(lock) {
       requireReady()
       if (key in hidden) throw FeedException("APP_HIDDEN", "restore this app with apps/show before moving it")
@@ -92,6 +104,23 @@ class HomeLayoutRepository private constructor(private val context: Context) {
       if (change.pages != pages) commit(origin, "move", result, change.pages)
       return result
     }
+  }
+
+  internal fun placeWebApp(slot: Slot.WebApp): JSONObject = synchronized(lock) {
+    requireReady()
+    val change = HomePages.placeWebApp(pages, slot)
+    val result = JSONObject().put("key", slot.key).put("webAppId", slot.webAppId)
+      .put("page", change.page).put("index", change.index)
+    if (change.pages !== pages) commit("surf", "place-webapp", result, change.pages)
+    result
+  }
+
+  internal fun unplaceWebApp(webAppId: String): JSONObject = synchronized(lock) {
+    val next = HomePages.unplaceWebApp(pages, webAppId)
+    val removed = next !== pages
+    val result = JSONObject().put("webAppId", webAppId).put("removed", removed)
+    if (removed) commit("surf", "unplace-webapp", result, next)
+    result
   }
 
   /** Removal from Home never uninstalls. Hidden entries remain discoverable in apps/list. */
@@ -146,7 +175,9 @@ class HomeLayoutRepository private constructor(private val context: Context) {
     val apps = AppCatalog.get(context).apps.value
     synchronized(lock) {
       requireReady()
-      commit(origin, "reset", JSONObject(), HomePages.reconcile(listOf(pages.flatten().filterIsInstance<Slot.Widget>() + LauncherPresentation.grid(apps)), apps.map { it.key }), nextHidden = emptySet())
+      val slots = pages.flatten()
+      val defaults = slots.filterIsInstance<Slot.Widget>() + LauncherPresentation.grid(apps) + slots.filterIsInstance<Slot.WebApp>()
+      commit(origin, "reset", JSONObject(), HomePages.reconcile(listOf(defaults), apps.map { it.key }), nextHidden = emptySet())
     }
     return JSONObject().put("reset", true).put("pages", pages.size)
   }
@@ -157,8 +188,15 @@ class HomeLayoutRepository private constructor(private val context: Context) {
       .put("firstPageCapacity", HomePages.FIRST_PAGE_CAPACITY).put("pageCapacity", HomePages.PAGE_CAPACITY)
       .put("widgetsSeeded", widgetsSeeded)
       .put("pages", JSONArray(pages.mapIndexed { p, page ->
+        val cells = HomeGrid.place(page)
         JSONObject().put("page", p).put("widgets", page.any { it is Slot.Widget })
-          .put("items", JSONArray(page.mapIndexed { i, s -> slotJson(s).put("index", i).put("cellX", HomeGrid.place(page)[i].x).put("cellY", HomeGrid.place(page)[i].y) }))
+          .put("items", JSONArray(page.mapIndexed { i, slot ->
+            val cell = cells[i]
+            slotJson(slot, includeIcon = false).apply {
+              if (slot is Slot.WebApp) put("page", p)
+              put("index", i).put("cellX", cell.x).put("cellY", cell.y)
+            }
+          }))
       }))
   }
 
@@ -208,9 +246,11 @@ class HomeLayoutRepository private constructor(private val context: Context) {
 
   // ---- internals -------------------------------------------------------------------
 
-  private fun slotJson(s: Slot): JSONObject = when (s) {
+  private fun slotJson(s: Slot, includeIcon: Boolean = false): JSONObject = when (s) {
     is Slot.Widget -> JSONObject().put("type", "widget").put("appWidgetId", s.appWidgetId).put("provider", s.provider).put("spanX", s.spanX).put("spanY", s.spanY)
     is Slot.App -> JSONObject().put("type", "app").put("key", s.key)
+    is Slot.WebApp -> JSONObject().put("type", "webApp").put("key", s.key).put("webAppId", s.webAppId)
+      .put("label", s.label).apply { if (includeIcon) s.icon?.let { put("icon", it) } }
     is Slot.Folder -> JSONObject().put("type", "folder").put("id", s.id).put("name", s.name).put("apps", JSONArray(s.apps))
   }
 
@@ -244,27 +284,32 @@ class HomeLayoutRepository private constructor(private val context: Context) {
   private fun publish() { _layout.value = synchronized(lock) { HomeLayout(pages, revision, seeded, mode, hidden) } }
 
   private fun persist(pages: List<List<Slot>>, mode: HomeMode, revision: Long, hidden: Set<String>) {
-    val out = try { file.startWrite() } catch (e: Exception) { throw FeedException("STATE_WRITE_FAILED", e.message ?: "write failed") }
     try {
       val json = JSONObject().put("version", VERSION).put("revision", revision).put("mode", mode.id)
         .put("hidden", JSONArray(hidden.toList())).put("widgetsSeeded", widgetsSeeded)
-        .put("pages", JSONArray(pages.map { page -> JSONArray(page.map(::slotJson)) }))
-      out.write(json.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(out)
+        .put("pages", JSONArray(pages.map { page -> JSONArray(page.map { slotJson(it, includeIcon = true) }) }))
+      FileOutputStream(pending).use { out ->
+        out.write(json.toString().toByteArray(Charsets.UTF_8))
+        out.fd.sync()
+      }
+      Os.rename(pending.path, file.path)
     } catch (e: Exception) {
-      file.failWrite(out); throw FeedException("STATE_WRITE_FAILED", e.message ?: "write failed")
+      pending.delete()
+      throw FeedException("STATE_WRITE_FAILED", e.message ?: "write failed")
     }
   }
 
   private fun parseSlot(c: JSONObject): Slot = when (c.optString("type")) {
     "widget" -> Slot.Widget(c.getInt("appWidgetId"), c.getString("provider"), c.getInt("spanX").coerceIn(1, 4), c.getInt("spanY").coerceIn(1, 6))
+    "webApp" -> Slot.WebApp(c.getString("webAppId"), c.getString("label"), c.opt("icon") as? String)
     "folder" -> c.getJSONArray("apps").let { a -> Slot.Folder(c.getString("id"), c.optString("name", "Apps"), (0 until a.length()).map { a.getString(it) }) }
     else -> Slot.App(c.getString("key"))
   }
 
   private fun restore() {
     try {
-      if (!file.baseFile.exists()) return
-      val o = JSONObject(String(file.readFully(), Charsets.UTF_8))
+      if (!file.exists() && !File(file.path + ".bak").exists()) return
+      val o = JSONObject(String(AtomicFile(file).readFully(), Charsets.UTF_8))
       revision = o.optLong("revision")
       widgetsSeeded = o.optBoolean("widgetsSeeded")
       if (o.optInt("version") >= 2) {
@@ -290,7 +335,7 @@ class HomeLayoutRepository private constructor(private val context: Context) {
 
   companion object {
     private const val TAG = "TakuHomeLayout"
-    private const val VERSION = 4
+    private const val VERSION = 5
     @Volatile private var instance: HomeLayoutRepository? = null
     fun get(context: Context): HomeLayoutRepository = instance ?: synchronized(this) {
       instance ?: HomeLayoutRepository(context.applicationContext).also { instance = it }

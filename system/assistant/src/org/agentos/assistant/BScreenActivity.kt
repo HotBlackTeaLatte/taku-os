@@ -582,7 +582,7 @@ class BScreenActivity : Activity() {
         policy.getBoolean("allowBackground"),
         policy.getInt("maxActiveScreens"),
         policy.getJSONArray("blockedPackages").read(JSONArray::getString).toSet(),
-        policy.optBoolean("jevCloseEnabled"),
+        policy.getBoolean("jevCloseEnabled"),
     )
 
     private fun <T> attempt(operation: () -> T): Result<T> = try {

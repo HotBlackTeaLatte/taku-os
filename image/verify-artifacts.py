@@ -130,6 +130,15 @@ with zipfile.ZipFile(packages[0]) as archive:
     agent_ui_declared=(input_manifest.is_file() and any(
         item['path']=='system/agent-app/out/TakuAgent.apk'
         for item in json.loads(input_manifest.read_text())['files']))
+    surf_entries=('SYSTEM_EXT/app/TakuSurf/TakuSurf.apk',
+                  'SYSTEM_EXT/overlay/TakuSurfBrowserOverlay/TakuSurfBrowserOverlay.apk')
+    surf_declared=input_manifest.is_file() and any(
+        item['path']=='system/taku-surf/Android.bp'
+        for item in json.loads(input_manifest.read_text())['files'])
+    if surf_declared or any(entry in names for entry in surf_entries):
+        for entry in surf_entries:
+            if entry not in names or not archive.getinfo(entry).file_size:
+                raise SystemExit('Missing Taku Surf integration: '+entry)
     if agent_ui_declared or run_input.get('agentUi') or 'SYSTEM_EXT/app/TakuAgent/TakuAgent.apk' in names:
         ui_gate=runpy.run_path(str(repository/'image/agent_ui.py'))
         agent_ui_integration=ui_gate['verify_archive'](
