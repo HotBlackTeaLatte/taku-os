@@ -250,7 +250,8 @@ internal class GeminiLiveDriver(context: Context, request: AudioRequest) : Audio
     private fun setup(): JSONObject {
         val properties = JSONObject().put("action", JSONObject().put("type", "STRING")
             .put("enum", JSONArray(listOf("submit", "correct", "cancel"))))
-            .put("text", JSONObject().put("type", "STRING").put("description", "The user's complete request or correction, faithfully transcribed."))
+            .put("text", JSONObject().put("type", "STRING").put("description",
+                "Clear, self-contained task instruction or correction for Taku Agent, synthesizing the user's intent and conversation context."))
         val function = JSONObject().put("name", "taku_agent").put("behavior", "NON_BLOCKING")
             .put("description", "Delegate an external lookup or phone action to the existing Taku Agent. Correct or cancel only this Live Talk session's task. The receipt is authoritative; it does not grant user confirmation.")
             .put("parameters", JSONObject().put("type", "OBJECT").put("properties", properties)

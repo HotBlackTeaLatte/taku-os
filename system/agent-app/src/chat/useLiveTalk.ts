@@ -31,9 +31,9 @@ export type LiveTalkState = {
   input: (Caption & {itemId: string}) | null;
   output: (Caption & {responseId: string; source: 'generated'}) | null;
   levels: number[];
-  task: {requestId: string | null; taskId: string | null; turnId: string | null; state: string; version: number; error: string | null} | null;
+  task: {requestId: string | null; taskId: string | null; turnId: string | null; state: string; version: number; error: string | null; progress?: string | null} | null;
   /** All tasks this session tracks (older ones keep running beside the newest, at most 8). */
-  tasks?: {requestId: string | null; taskId: string | null; turnId: string | null; state: string; version: number; error: string | null}[];
+  tasks?: {requestId: string | null; taskId: string | null; turnId: string | null; state: string; version: number; error: string | null; progress?: string | null}[];
   /** Shared screen or camera; `masked` means frames are withheld for privacy. */
   video?: LiveVideoState;
   /** Connection phase, auto-reconnect attempts, RTT and signal quality. */

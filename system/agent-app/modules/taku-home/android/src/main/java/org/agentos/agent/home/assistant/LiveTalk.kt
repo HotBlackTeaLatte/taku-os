@@ -18,9 +18,10 @@ internal data class LiveCaption(val id: String, val text: String, val final: Boo
   fun json(idKey: String) = JSONObject().put(idKey, id).put("text", text).put("final", final)
 }
 
-internal data class LiveTaskView(val requestId: String?, val taskId: String?, val turnId: String?, val state: String, val version: Long, val error: String? = null) {
+internal data class LiveTaskView(val requestId: String?, val taskId: String?, val turnId: String?, val state: String, val version: Long, val error: String? = null, val progress: String? = null) {
   fun json() = JSONObject().put("requestId", requestId ?: JSONObject.NULL).put("taskId", taskId ?: JSONObject.NULL)
     .put("turnId", turnId ?: JSONObject.NULL).put("state", state).put("version", version).put("error", error ?: JSONObject.NULL)
+    .put("progress", progress ?: JSONObject.NULL)
 }
 
 /** Shared screen or camera state reported by the Audio Engine; `masked` means frames are withheld for privacy. */
@@ -118,11 +119,17 @@ internal class LiveTalk(
     var state = "submitting"
     var terminal = false
     var replacementRequested = false
-    var cancellationVersion: Long? = null
+    /** Latest session command version that still owns this task (submit, cancel, steer, confirm). */
+    var activeVersion: Long = request.version
     var result: String? = null
     var announcedState: String? = null
+    /** Latest bounded real-time step/activity summary reported by `live/task-read` while running. */
+    var progress: String? = null
     /** Last state shared with the model as silent context. */
     var notedState: String? = null
+    /** Last live step progress shared with the model as silent context. */
+    var notedProgress: String? = null
+    var lastProgressNotedAt: Long = 0L
     /** State already announced without details while the phone was locked. */
     var lockedNoticeState: String? = null
   }
@@ -163,6 +170,7 @@ internal class LiveTalk(
     var task: Task? = null
     var command: Command? = null
     var work: Job? = null
+    var workWake: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     var connecting: Job? = null
     var input: LiveInput? = null
     var afterInput = ""
@@ -436,7 +444,7 @@ internal class LiveTalk(
           s.handoffText = null
           s.handoffTextId = null
         }
-        s.announcement?.ipcId -> if (!ok) s.announcement = null
+        s.announcement?.ipcId -> if (!ok) { s.announcement = null; ensureWork(s) }
         in s.snapshots.keys -> if (!ok) s.snapshots.remove(id)?.complete(null)
         in s.textReplies.keys -> s.textReplies.remove(id)?.complete(if (ok) null else code)
         in s.standbyCalls.keys -> s.standbyCalls.remove(id)?.let { call ->
@@ -484,7 +492,11 @@ internal class LiveTalk(
     if (kind == "TaskResult") {
       val offer = s.announcement?.takeIf { it.offerId == value.getString("offerId") } ?: return
       s.announcement = null
-      if (value.getBoolean("sent")) { if (offer.private) offer.task.announcedState = offer.outcome else offer.task.lockedNoticeState = offer.outcome }
+      if (value.getBoolean("sent")) {
+        if (offer.private) offer.task.announcedState = offer.outcome else offer.task.lockedNoticeState = offer.outcome
+      } else {
+        ensureWork(s)
+      }
       return
     }
     if (kind == "Standby") {
@@ -561,7 +573,6 @@ internal class LiveTalk(
       "Speech" -> {
         val active = value.getBoolean("active")
         if (active) {
-          s.input = null
           s.awaitingResponse = true
         }
         update(s) { it.copy(speech = active) }
@@ -589,7 +600,7 @@ internal class LiveTalk(
         update(s) { it.copy(responseId = id, playback = state) }
         if (state == "stopped") {
           s.view.output?.takeIf { it.id == id && it.final }?.let { remember(s, "model", it.text) }
-          if (!s.view.speech && s.view.output?.id == id) {
+          if (!s.view.speech && (s.view.output == null || s.view.output?.id == id)) {
             s.awaitingResponse = false
             maybeAnnounce(s)
           }
@@ -640,14 +651,21 @@ internal class LiveTalk(
     // The confirmed input stays usable for every call of its turn; repeats are refused below.
     val input = s.input?.takeIf { it.itemId == "${s.view.generation}:$item" }
     val action = value.getString("action")
+    val toolText = value.optString("text").trim()
+    // Live AI fully owns the structured delegated instruction for submit/correct/steer, falling back
+    // to the confirmed spoken transcript only if the model omitted text.
+    val delegatedText = toolText.ifBlank { input?.text.orEmpty() }
     val args = runCatching { JSONObject(value.optString("args", "{}")) }.getOrDefault(JSONObject())
     val requested = (args.opt("taskId") as? String)?.takeIf(String::isNotBlank)
     val videoSource = (args.opt("videoSource") as? String)?.takeIf(String::isNotBlank)
     val standbyMode = (args.opt("standbyMode") as? String)?.takeIf(String::isNotBlank)
     val owned = target(s, requested)
     val prior = s.command
+    val textChecked = action in setOf("submit", "correct", "steer")
     when {
-      input == null || s.view.speech || input.text.length > AssistantSession.MAX_TEXT -> toolReply(s, call, "notSent", "No confirmed user input belongs to this call.")
+      input == null || s.view.speech || (textChecked && (delegatedText.isBlank() || delegatedText.length > AssistantSession.MAX_TEXT)) ||
+        (!textChecked && input.text.length > AssistantSession.MAX_TEXT) ->
+        toolReply(s, call, "notSent", "No confirmed user input belongs to this call.")
       // Keyguard Action Gate: nothing that acts on the phone or reads private data while it is locked.
       LiveVoiceAnswer.lockedGate(locked(), action, videoSource) != null -> {
         if (!s.view.lockScreenMode) update(s) { it.copy(lockScreenMode = true) }
@@ -672,8 +690,8 @@ internal class LiveTalk(
       action in setOf("correct", "steer", "confirm") && owned == null -> toolReply(s, call, "notSent", "There is no owned task to change or answer.")
       action == "cancel" && (owned == null || !explicitCancel(input.text)) -> toolReply(s, call, "notSent", "Use Stop in chat to cancel the task.")
       action !in COMMANDS -> toolReply(s, call, "notSent", "Unsupported voice action.")
-      // One utterance is one request per action and task: a provider repeating the same call is refused.
-      !s.inputActions.add("${input.itemId}\u0000$action\u0000${requested.orEmpty()}\u0000${args.optInt("optionIndex", -1)}") ->
+      // Deduplicate exact repeated calls for the same utterance.
+      !s.inputActions.add("${input.itemId}\u0000$action\u0000${requested.orEmpty()}\u0000${args.optInt("optionIndex", -1)}\u0000${if (textChecked) delegatedText else ""}") ->
         toolReply(s, call, "notSent", "This exact request was already handled for this input.")
       else -> {
         if (prior != null) {
@@ -681,7 +699,8 @@ internal class LiveTalk(
           toolReply(s, prior.callId, "notSent", "A newer user request superseded this one.")
         }
         val version = ++s.version
-        val additions = if (action == "correct" && prior?.action == "correct") prior.inputs + input else listOf(input)
+        val effectiveInput = if (textChecked) LiveInput(input.itemId, delegatedText) else input
+        val additions = if (action == "correct" && prior?.action == "correct") prior.inputs + effectiveInput else listOf(effectiveInput)
         s.command = Command(call, action, additions, version, Permit(), if (action == "submit") null else owned, args)
         s.awaitingResponse = false
         when (action) {
@@ -689,13 +708,16 @@ internal class LiveTalk(
           "confirm" -> Unit
           else -> if (owned === s.task) showTask(s, owned, if (action == "cancel") "cancelling" else "correcting")
         }
-        ensureWork(s)
+        ensureWork(s, immediate = true)
       }
     }
   }
 
-  private fun ensureWork(s: Session) {
-    if (s.work?.isActive == true) return
+  private fun ensureWork(s: Session, immediate: Boolean = false) {
+    if (s.work?.isActive == true) {
+      if (immediate) s.workWake?.complete(Unit)
+      return
+    }
     s.work = scope.launch {
       while (isActive && s.view.open) {
         val command = s.command
@@ -714,12 +736,15 @@ internal class LiveTalk(
             s.command = null
             showTask(s, s.task, if (code == "LIVE_TASK_NEEDS_USER") "needs_user" else "blocked", code)
             if (current(s, command)) toolReply(s, command.callId, "notSent", "Continue in the original chat. ($code)")
-          } else if (command == null && s.task?.request?.version == s.version) {
+          } else if (command == null && s.task?.activeVersion == s.version) {
             showTask(s, s.task, "unverified", code)
           }
         }
         if (!s.view.open || s.command == null && s.task == null && s.background.isEmpty()) break
-        delay(900)
+        val wake = kotlinx.coroutines.CompletableDeferred<Unit>()
+        s.workWake = wake
+        kotlinx.coroutines.withTimeoutOrNull(900) { wake.await() }
+        if (s.workWake === wake) s.workWake = null
       }
     }
   }
@@ -747,7 +772,7 @@ internal class LiveTalk(
         if (command.action == "cancel") {
           val permit = s.permit
           val status = delivery.task("live/task-cancel", old.request, id) { permit.valid && command.permit.valid && !locked() }
-          old.cancellationVersion = command.version
+          retainTaskVersion(s, old, command.version)
           if (current(s, command)) {
             s.command = null
             if (status.optBoolean("terminal")) {
@@ -824,11 +849,18 @@ internal class LiveTalk(
     }
   }
 
+  private fun retainTaskVersion(s: Session, target: Task, version: Long) {
+    target.activeVersion = version
+    if (target !== s.task) {
+      s.task?.takeIf { it.activeVersion == version - 1 }?.let { it.activeVersion = version }
+    }
+  }
+
   private suspend fun observe(s: Session): Boolean {
     val task = s.task ?: return false
     val receipt = task.receipt?.takeUnless { it.pending } ?: delivery.reconcile(task.request).also { task.receipt = it }
     if (!s.view.open || session !== s || s.command != null || s.task !== task) return false
-    val current = task.request.version == s.version || task.cancellationVersion == s.version
+    val current = task.activeVersion == s.version
     if (!receipt.accepted) {
       task.terminal = receipt.state == "notSent"
       if (current) showTask(s, task, receipt.state, receipt.code)
@@ -841,12 +873,21 @@ internal class LiveTalk(
       val turn = (status.opt("turnId") as? String)?.takeIf(String::isNotBlank)
       if (task.turnId != null && turn != task.turnId) throw GatewayException("LIVE_TASK_MISMATCH", "The task turn changed")
       val state = if (status.optBoolean("needsUser")) "needs_user" else status.optString("state")
+      val progress = (status.opt("progress") as? String)?.trim()?.take(400)?.takeIf(String::isNotBlank)
       task.turnId = turn
       task.terminal = status.optBoolean("terminal")
       task.state = state
+      task.progress = if (task.terminal) null else progress
+      if (state != "needs_user") {
+        if (task.announcedState == "needs_user") task.announcedState = null
+        if (task.lockedNoticeState == "needs_user") task.lockedNoticeState = null
+      }
       task.result = when (task.state) {
-        "needs_user" -> "The Agent needs your input. Review the request in the original chat."
-        "completed" -> (status.opt("reply") as? String)?.take(2_400)?.takeIf { turn != null && it.isNotBlank() }
+        "needs_user" -> progress?.let { "The Agent needs your input: $it" }
+          ?: "The Agent needs your input. Review the request in the original chat."
+        "completed" -> if (!task.terminal) null else
+          (status.opt("reply") as? String)?.trim()?.take(2_400)?.takeIf { turn != null && it.isNotBlank() }
+            ?: "The Agent task completed."
         "failed" -> "The Agent task failed. See the original chat for details."
         "cancelled" -> "The Agent task was cancelled."
         else -> null
@@ -994,35 +1035,53 @@ internal class LiveTalk(
   }
 
   /**
-   * Background task progress reaches the model as context that never prompts it to speak, so a
-   * running task stays current without interrupting the conversation. Only MOSS-Live supports it.
+   * Background task progress (both state transitions and live execution steps) reaches the model
+   * as silent context that never prompts it to speak, so a running task stays current without
+   * interrupting the conversation. Only MOSS-Live supports it.
    */
   private fun noteProgress(s: Session, task: Task) {
     val engine = s.engineId ?: return
-    if (!s.connected || s.view.muted || s.view.provider !in VIDEO_PROVIDERS || task.notedState == task.state) return
+    if (!s.connected || s.view.muted || s.view.provider !in VIDEO_PROVIDERS) return
     // Cold standby is disconnected on purpose; progress is shared again after it wakes.
     if (s.view.standby == "cold_standby") return
-    task.notedState = task.state
-    val label = when (task.state) {
-      "queued", "submitting" -> "is queued"
-      "running" -> "is running"
-      "needs_user" -> "is waiting for the user in the original chat"
-      "completed" -> "has finished; its result will be announced separately"
-      "failed" -> "has failed"
-      "cancelled" -> "was cancelled"
-      else -> return
+    val locked = s.view.lockScreenMode
+    val stateChanged = task.notedState != task.state
+    val progress = task.progress?.takeIf { !task.terminal && !locked }
+    val now = android.os.SystemClock.elapsedRealtime()
+    val progressChanged = !stateChanged && progress != null && progress != task.notedProgress &&
+      (task.lastProgressNotedAt == 0L || now - task.lastProgressNotedAt >= PROGRESS_NOTE_INTERVAL_MS)
+    if (!stateChanged && !progressChanged) return
+    if (stateChanged) task.notedState = task.state
+    val idLabel = if (locked) "" else " (${task.receipt?.taskId ?: "current"})"
+    val note = if (!locked && progress != null && (progressChanged || task.state == "running" || task.state == "needs_user")) {
+      task.notedProgress = progress
+      task.lastProgressNotedAt = now
+      if (task.state == "needs_user") "Delegated Taku Agent task$idLabel needs user input: $progress"
+      else "Delegated Taku Agent task$idLabel progress: $progress"
+    } else {
+      if (task.terminal) task.notedProgress = null
+      val label = when (task.state) {
+        "queued", "submitting" -> "is queued"
+        "running" -> "is running"
+        "needs_user" -> "is waiting for the user in the original chat"
+        "completed" -> "has finished; its result will be reported separately"
+        "failed" -> "has failed"
+        "cancelled" -> "was cancelled"
+        else -> return
+      }
+      "The delegated Taku Agent task$idLabel $label."
     }
-    send(s, "audio.live.context", JSONObject().put("sessionId", engine).put("text", "The delegated Taku Agent task $label."))
+    send(s, "audio.live.context", JSONObject().put("sessionId", engine).put("text", note))
   }
 
   private fun showTask(s: Session, task: Task?, state: String, error: String? = null) {
     if (session !== s || !s.view.open) return
-    val next = LiveTaskView(task?.request?.requestId, task?.receipt?.taskId, task?.turnId, state, s.version, error)
+    val next = LiveTaskView(task?.request?.requestId, task?.receipt?.taskId, task?.turnId, state, s.version, error, task?.progress)
     val tasks = s.background.map { it.view() } + listOfNotNull(next.takeIf { task != null || state != "submitting" })
     if (s.view.task != next || s.view.tasks != tasks) update(s) { it.copy(task = next, tasks = tasks) }
   }
 
-  private fun Task.view() = LiveTaskView(request.requestId, receipt?.taskId, turnId, state, request.version)
+  private fun Task.view() = LiveTaskView(request.requestId, receipt?.taskId, turnId, state, request.version, progress = progress)
 
   private fun publishTasks(s: Session) {
     if (session !== s || !s.view.open) return
@@ -1076,8 +1135,15 @@ internal class LiveTalk(
     val tasks = s.background + listOfNotNull(s.task)
     if (tasks.isEmpty()) return "No task has been delegated in this Live Talk session."
     return tasks.joinToString("; ", "Tasks: ") { task ->
-      "${task.receipt?.taskId ?: "unconfirmed"} is ${task.state.replace('_', ' ')}"
-    } + ". Report only these states; results are announced separately."
+      val id = task.receipt?.taskId ?: "unconfirmed"
+      val state = task.state.replace('_', ' ')
+      val detail = when {
+        !task.terminal && !task.progress.isNullOrBlank() -> " (${task.progress})"
+        task.terminal && !task.result.isNullOrBlank() -> " (${task.result!!.take(200)})"
+        else -> ""
+      }
+      "$id is $state$detail"
+    } + ". Report only these observed states and details."
   }
 
   /** Polls older tasks that still run beside the newest one; returns whether any still needs work. */
@@ -1089,12 +1155,22 @@ internal class LiveTalk(
       if (!task.terminal && id != null) {
         val status = try { delivery.task("live/task-read", task.request, id) } catch (failure: GatewayException) { pending = true; continue }
         val turn = (status.opt("turnId") as? String)?.takeIf(String::isNotBlank)
+        val state = if (status.optBoolean("needsUser")) "needs_user" else status.optString("state")
+        val progress = (status.opt("progress") as? String)?.trim()?.take(400)?.takeIf(String::isNotBlank)
         task.turnId = turn ?: task.turnId
         task.terminal = status.optBoolean("terminal")
-        task.state = if (status.optBoolean("needsUser")) "needs_user" else status.optString("state")
+        task.state = state
+        task.progress = if (task.terminal) null else progress
+        if (state != "needs_user") {
+          if (task.announcedState == "needs_user") task.announcedState = null
+          if (task.lockedNoticeState == "needs_user") task.lockedNoticeState = null
+        }
         task.result = when (task.state) {
-          "needs_user" -> "A background Agent task needs your input. Review it in its chat."
-          "completed" -> (status.opt("reply") as? String)?.take(2_400)?.takeIf { turn != null && it.isNotBlank() }
+          "needs_user" -> progress?.let { "A background Agent task needs your input: $it" }
+            ?: "A background Agent task needs your input. Review it in its chat."
+          "completed" -> if (!task.terminal) null else
+            (status.opt("reply") as? String)?.trim()?.take(2_400)?.takeIf { turn != null && it.isNotBlank() }
+              ?: "A background Agent task completed."
           "failed" -> "A background Agent task failed. See its chat for details."
           "cancelled" -> "A background Agent task was cancelled."
           else -> null
@@ -1119,6 +1195,7 @@ internal class LiveTalk(
     if (status.optBoolean("needsUser") || status.optString("state") == "needs_user")
       throw GatewayException("LIVE_TASK_NEEDS_USER", "Review the pending request in chat")
     if (status.optBoolean("terminal")) {
+      retainTaskVersion(s, task, command.version)
       s.command = null
       toolReply(s, command.callId, "unchanged", "The Agent task already finished (${status.optString("state")}). Report only its actual outcome; submit a new task if needed.")
       return true
@@ -1128,6 +1205,7 @@ internal class LiveTalk(
     val permit = s.permit
     val receipt = delivery.steer(task.request.threadId, turn, text) { permit.valid && command.permit.valid && !locked() }
     if (!current(s, command)) return true
+    retainTaskVersion(s, task, command.version)
     s.command = null
     val state = receipt.optString("state").ifBlank { "deliveryUnknown" }
     if (task === s.task) showTask(s, task, task.state)
@@ -1156,6 +1234,7 @@ internal class LiveTalk(
       command.inputs.joinToString(" ", transform = LiveInput::text),
       answer = { key, response -> delivery.answer(task.request.threadId, key, response) { permit.valid && command.permit.valid && !locked() } },
       settle = { state, message ->
+        retainTaskVersion(s, task, command.version)
         if (s.command === command) s.command = null
         if (current(s, command)) toolReply(s, command.callId, state, message)
       })
@@ -1168,10 +1247,12 @@ internal class LiveTalk(
     // The session's own task first; then a background task's outcome, each announced once.
     val locked = locked()
     if (s.view.lockScreenMode != locked) update(s) { it.copy(lockScreenMode = locked) }
-    // Do Not Disturb or silent mode: a session in standby announces nothing until the user talks again.
-    if (s.view.standby != "active" && quietMode()) return
+    // Do Not Disturb or full silent mode only suppresses unsolicited wake-ups while locked in cold
+    // standby. An unlocked Live Talk conversation (including vibrate mode and hot standby) always
+    // speaks completion reports for tasks the user delegated.
+    if (s.view.standby == "cold_standby" && locked && quietMode()) return
     val task = s.task?.takeIf { it.result != null && it.announcedState != it.state && (!locked || it.lockedNoticeState != it.state) &&
-      (it.request.version == s.version || it.cancellationVersion == s.version) }
+      it.activeVersion == s.version }
       ?: s.background.firstOrNull { it.terminal && it.result != null && it.announcedState != it.state && (!locked || it.lockedNoticeState != it.state) } ?: return
     // While locked only a notice without the task's content is spoken; the result follows after unlock.
     val result = if (locked) LOCKED_NOTICE else task.result ?: return
@@ -1185,7 +1266,7 @@ internal class LiveTalk(
     val notifications = context.getSystemService(android.app.NotificationManager::class.java)
     val audio = context.getSystemService(android.media.AudioManager::class.java)
     return notifications?.currentInterruptionFilter.let { it != null && it != android.app.NotificationManager.INTERRUPTION_FILTER_ALL } ||
-      audio?.ringerMode.let { it != null && it != android.media.AudioManager.RINGER_MODE_NORMAL }
+      audio?.ringerMode == android.media.AudioManager.RINGER_MODE_SILENT
   }
 
   /** Locked or screen off, as the system reports it; the delegation gate and announcements follow it. */
@@ -1222,6 +1303,7 @@ internal class LiveTalk(
     /** All Live Talk may say about a finished task while the phone is locked. */
     const val UNLOCK_MESSAGE = "This action requires unlocking the phone. Ask the user to unlock it; then repeat the request."
     const val LOCKED_NOTICE = "A background task has finished. Unlock your phone to see the details."
+    private const val PROGRESS_NOTE_INTERVAL_MS = 2_000L
     private const val SNAPSHOT_TIMEOUT_MS = 2_500L
     private const val MAX_AUTO_RECONNECT = 3
     /** A connection that stays up this long restores the conversation's automatic reconnect budget. */

@@ -39,7 +39,7 @@ internal class GrokLiveDriver(context: Context, request: AudioRequest) : AudioDr
         var linkedToInput = false
         var tool: PendingTool? = null
     }
-    private data class PendingTool(val id: String, val action: String)
+    private data class PendingTool(val id: String, val action: String, val text: String = "")
     /** A tool call whose owning user turn is not yet confirmed by its final transcript. */
     private data class WaitingTool(val tool: PendingTool, val ownerId: String)
     private data class ToolCall(val id: String, val itemId: String, val result: AtomicReference<String?> = AtomicReference(null))
@@ -258,8 +258,10 @@ internal class GrokLiveDriver(context: Context, request: AudioRequest) : AudioDr
     private fun setup(): JSONObject {
         val properties = JSONObject().put("action", JSONObject().put("type", "string")
             .put("enum", JSONArray(listOf("submit", "correct", "cancel"))))
+            .put("text", JSONObject().put("type", "string").put("description",
+                "Clear, self-contained task instruction or correction for Taku Agent, synthesizing the user's intent and conversation context."))
         val function = JSONObject().put("type", "function").put("name", "taku_agent")
-            .put("description", "Delegate an external lookup or phone action to the existing Taku Agent. Correct or cancel only this Live Talk session's task. The receipt never grants user confirmation.")
+            .put("description", "Delegate an external lookup or phone action to the existing Taku Agent with a clear requirement in text. Correct or cancel only this Live Talk session's task. The receipt never grants user confirmation.")
             .put("parameters", JSONObject().put("type", "object").put("properties", properties)
                 .put("required", JSONArray().put("action")))
         return JSONObject().put("voice", "eve").put("reasoning", JSONObject().put("effort", "none"))
@@ -369,10 +371,12 @@ internal class GrokLiveDriver(context: Context, request: AudioRequest) : AudioDr
             "response.function_call_arguments.done" -> activeResponse(message)?.let { turn ->
                 val id = providerId(message, "call_id")
                 if(turn.tool?.id == id || calls.containsKey(id) || waitingTools.any { it.tool.id == id }) return
-                val action = runCatching { JSONObject(message.getString("arguments")).optString("action") }.getOrDefault("")
+                val args = runCatching { JSONObject(message.getString("arguments")) }.getOrDefault(JSONObject())
+                val action = args.optString("action")
+                val text = args.optString("text").trim().take(12000)
                 if(turn.tool == null && turn.inputId != null && message.optString("item_id") in turn.itemIds && message.optString("name") == "taku_agent" &&
                     action in listOf("submit", "correct", "cancel")) {
-                    turn.tool = PendingTool(id, action)
+                    turn.tool = PendingTool(id, action, text)
                 } else rejectTool(id)
             }
             "response.done" -> finishResponse(message.getJSONObject("response"))
@@ -443,7 +447,7 @@ internal class GrokLiveDriver(context: Context, request: AudioRequest) : AudioDr
                 calls.entries.removeAll { it.value.result.get() != null && it.value.itemId != owner.id }
                 if(calls.size >= 64) throw AudioFailure("QUEUE_BACKLOG", "Live tool history exceeds capacity")
                 calls[waiting.tool.id] = ToolCall(waiting.tool.id, owner.id)
-                emit(LiveAudioEvent.Tool(waiting.tool.id, owner.id, waiting.tool.action, owner.text))
+                emit(LiveAudioEvent.Tool(waiting.tool.id, owner.id, waiting.tool.action, waiting.tool.text.ifBlank { owner.text }))
             }
         }
     }

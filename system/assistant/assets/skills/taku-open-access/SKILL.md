@@ -919,9 +919,7 @@ as "A background task has finished. Unlock your phone to see the details."; its 
 after unlock. While the user shares the screen, a MOSS-Live
 `submit` may ask to attach it: Live Talk takes one still image (secure windows black) and sends the task
 through `live/sendMessage`; when the screen is not shared, masked, locked, or assistant screenshots
-are off, the task goes as text only and the receipt says so. With MOSS-Live, each change in a
-delegated task's state (queued, running, waiting for the user, finished, failed, cancelled) is shared
-with the model as silent context, so it can answer progress questions without interrupting.
+are off, the task goes as text only and the receipt says so. With MOSS-Live, delegated task state changes and throttled live execution steps (`progress` from `live/task-read`) are shared with the model as silent context (omitting task IDs and step details while locked), so it can perceive progress without interrupting. Live Talk sends the model's structured `text` argument directly for `submit`, `correct` and `steer` (falling back to the confirmed spoken transcript only if blank). Completed tasks always announce their outcome aloud in an unlocked session (including vibrate mode and hot standby), falling back to a completion summary when a completed action produces no final reply text; Do Not Disturb or silent mode only suppresses unsolicited wake-ups while locked in cold standby.
 
 `live-set-mic` requires a nonempty `sessionId` and a JSON boolean `muted`. A repeated
 setter with the same target state makes no change. `live-stop` accepts an optional
@@ -969,7 +967,7 @@ Lifecycle values are `connecting`, `active`, `disconnected`, `closed`, and
 `failed`. `playback` exposes a local response ID and state. `input` has
 `itemId`, `text`, and `final`. `output` has `responseId`, `text`, `final`, and
 `source:"generated"`. Generated subtitles have no sample-aligned timestamps.
-`task` carries `requestId`, `taskId`, `turnId`, `state`, `version` and `error`. `tasks` lists every
+`task` carries `requestId`, `taskId`, `turnId`, `state`, `version`, `error` and `progress` (the latest bounded execution step while running, null when terminal). `tasks` lists every
 task the session tracks, oldest first, with the same fields: when the user asks for something
 new while a task still runs, the running task keeps going in the background and the new one
 starts in its own conversation (at most 8 tasks; a ninth is refused until one finishes). Each

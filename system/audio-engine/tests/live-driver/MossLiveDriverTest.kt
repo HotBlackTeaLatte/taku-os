@@ -147,13 +147,20 @@ fun main() {
   check(readyDriver("screen").get("videoWanted") == "screen")
   println("PASS M3: replacement driver keeps none/camera/screen; only a new conversation defaults to screen")
 
-  // Real payload regression kept from the review.
+  // Real payload regression kept from the review: empty turn_id/chunk_id plays without sending invalid empty-id acks.
   val driver = readyDriver()
   driver.invoke("conversation", MossWireProtocol.Event.AudioStarted("actual-run", ""))
   driver.invoke("conversation", MossWireProtocol.Event.AudioContext("actual-run", "", ""))
   driver.invoke("handleAudio", ByteArray(960))
-  check((driver.get("output") as LiveOutputTurn).pendingBytes == 960)
-  println("PASS real-payload path: empty turn_id/chunk_id followed by PCM reaches enqueue (960 bytes)")
+  val activeTurn = driver.get("output") as LiveOutputTurn
+  check(activeTurn.pendingBytes == 960)
+  val audioListener = driver.get("listener") as LiveAudioIo.Listener
+  audioListener.chunkPlayed(PlaybackChunkAck("actual-run", "", ""))
+  audioListener.turnPlayed(activeTurn)
+  check(driver.sent().none { it.optString("action") == "playback.chunk.completed" || it.optString("action") == "playback.completed" }) {
+    "empty turn_id/chunk_id must not emit invalid_public_request playback acks"
+  }
+  println("PASS real-payload path: empty turn_id/chunk_id followed by PCM reaches enqueue (960 bytes) and skips empty-id acks")
 
   // m2: the documented pong is measured against the ping it echoes.
   val pings = driver.get("pings") as MossPingClock
@@ -165,5 +172,18 @@ fun main() {
   driver.invoke("handleEvent", MossWireProtocol.parse("""{"action":"pong","data":{"server_recv_timestamp":123456789}}"""))
   check(driver.get("lastRttMs") == null)
   println("PASS m2: delayed pong measured as 5100 ms; a pong without client_timestamp is not a measurement")
-  println("PASS MossLiveDriverTest: standby receipts, video restore on reconnect, pong pairing, empty-id audio")
+
+  // Task completion commentary wakes hot_standby and instructs spoken delivery without dropping payload.
+  val announcer = readyDriver()
+  announcer.invoke("setStandby", "hot", null)
+  check(announcer.get("standbyState") == "hot_standby")
+  announcer.live(LiveAudioCommand.Result("offer-1", "in-1", "Xiaohongshu is now open."))
+  announcer.drain()
+  check(announcer.get("standbyState") == "active") { "task result did not wake hot standby" }
+  val commentary = announcer.sent().lastOrNull { it.optString("action") == "session.commentary.append" }
+  check(commentary != null && commentary.getString("content").contains("Speak aloud now") &&
+    commentary.getString("content").contains("Xiaohongshu is now open.")) { "commentary=$commentary" }
+  println("PASS taskResult: completion commentary wakes hot_standby and prompts spoken outcome")
+
+  println("PASS MossLiveDriverTest: standby receipts, video restore on reconnect, pong pairing, empty-id audio, task completion commentary")
 }

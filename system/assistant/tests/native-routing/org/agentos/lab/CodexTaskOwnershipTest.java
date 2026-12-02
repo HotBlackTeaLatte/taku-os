@@ -264,11 +264,38 @@ public final class CodexTaskOwnershipTest {
                 if (!params.getJSONObject("turn").getString("id").equals("live-turn")) return;
                 JSONObject query = liveInput("203", "owned:live", "read"), stop = liveInput("203", "owned:live", action);
                 check(live(query).getString("turnId").equals("live-turn"), "Live read lost the exact owning turn");
+                // Real-time execution progress from active turn items, plan and non-secret pending questions.
+                AgentViews.threads.put(THREAD, new JSONObject().put("id", THREAD).put("turns", new JSONArray().put(
+                        new JSONObject().put("id", "live-turn").put("status", "inProgress").put("items", new JSONArray()
+                                .put(new JSONObject().put("id", "u1").put("type", "userMessage").put("text", "Open Xiaohongshu"))
+                                .put(new JSONObject().put("id", "s1").put("type", "dynamicToolCall").put("tool", "taku_phone.open_app")
+                                        .put("arguments", new JSONObject().put("app", "小红书")).put("status", "inProgress"))
+                                .put(new JSONObject().put("id", "m1").put("type", "agentMessage").put("phase", "commentary")
+                                        .put("text", "Launching Xiaohongshu now"))))));
+                NativeBridge.state.get(THREAD).put("plan", new JSONObject().put("plan", new JSONArray()
+                        .put(new JSONObject().put("step", "Launch Xiaohongshu").put("status", "in_progress"))
+                        .put(new JSONObject().put("step", "Confirm home feed").put("status", "pending"))));
+                JSONObject runningProgress = live(query);
+                check(runningProgress.getInt("stepCount") == 1
+                        && runningProgress.getString("progress").contains("Opening 小红书")
+                        && runningProgress.getString("progress").contains("Plan 1/2: Launch Xiaohongshu")
+                        && runningProgress.getString("progress").contains("Launching Xiaohongshu now"),
+                        "Live read omitted real-time step/plan/note progress: " + runningProgress);
                 NativeBridge.requests.put("foreign", new JSONObject().put("params", new JSONObject().put("threadId", THREAD).put("turnId", "other-turn")));
                 check(!live(query).getBoolean("needsUser"), "An unrelated pending request leaked into the owned task");
-                NativeBridge.requests.put("owned", new JSONObject().put("params", new JSONObject().put("threadId", THREAD).put("turnId", "live-turn")));
-                check(live(query).getBoolean("needsUser"), "The owned pending request was omitted");
+                NativeBridge.requests.put("owned", new JSONObject().put("params", new JSONObject().put("threadId", THREAD).put("turnId", "live-turn")
+                        .put("arguments", new JSONObject().put("question", "Choose an account"))));
+                JSONObject askSnapshot = live(query);
+                check(askSnapshot.getBoolean("needsUser") && askSnapshot.getString("progress").contains("Choose an account"),
+                        "Owned non-secret question was omitted from progress: " + askSnapshot);
+                NativeBridge.requests.put("owned", new JSONObject().put("params", new JSONObject().put("threadId", THREAD).put("turnId", "live-turn")
+                        .put("arguments", new JSONObject().put("question", "Enter banking PIN").put("isSecret", true))));
+                JSONObject secretSnapshot = live(query);
+                check(secretSnapshot.getBoolean("needsUser") && !secretSnapshot.getString("progress").contains("banking PIN"),
+                        "Secret question leaked into live progress: " + secretSnapshot);
                 NativeBridge.requests.clear();
+                AgentViews.threads.remove(THREAD);
+                NativeBridge.state.get(THREAD).remove("plan");
                 File info = new File(running, "runtime-info.json");
                 String binding = TaskBroker.read(info);
                 TaskBroker.write(info, new JSONObject(binding).put("turnId", "foreign-turn").toString());
@@ -292,7 +319,8 @@ public final class CodexTaskOwnershipTest {
             AgentViews.eventHook = null;
             JSONObject stopped = live(liveInput("203", "owned:live", "read"));
             check(stopped.getBoolean("terminal") && stopped.getString("state").equals("cancelled")
-                    && stopped.getString("turnId").equals("live-turn") && !stopped.has("reply"), "Cancelled work exposed a completion reply");
+                    && stopped.getString("turnId").equals("live-turn") && !stopped.has("reply") && !stopped.has("progress"),
+                    "Cancelled work exposed a completion reply or stale progress");
             check(!new File(running, "cancel").exists(), "Running cancellation armed the ordinary queued-cancel path");
             JSONObject observed = server.call("test/observed", new JSONObject());
             JSONArray interruptions = observed.getJSONArray("interruptions");

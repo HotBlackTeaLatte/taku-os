@@ -5,20 +5,37 @@ import android.content.Context
 import android.os.ParcelFileDescriptor
 import org.json.JSONObject
 internal data class LiveInput(val itemId: String, val text: String)
-internal data class LiveRequest(val sessionId: String, val threadId: String, val callId: String, val version: Long, val inputs: List<LiveInput>, val requestId: String = "test-request")
+internal data class LiveRequest(val sessionId: String, val threadId: String, val callId: String, val version: Long, val inputs: List<LiveInput>, val requestId: String = "test-request") {
+  val text = inputs.joinToString("\n", transform = LiveInput::text)
+}
 internal data class LiveReceipt(val state: String, val taskId: String? = null, val code: String? = null) {
   val pending get() = state == "deliveryUnknown"
   val accepted get() = state == "accepted" || state == "queued"
 }
 internal class LiveTalkDelivery {
+  val submitted = mutableListOf<LiveRequest>()
+  val steered = mutableListOf<Triple<String, String, String>>()
+  val answered = mutableListOf<Pair<String, JSONObject>>()
+  var onSubmit: (LiveRequest) -> LiveReceipt = { LiveReceipt("notSent") }
+  var onTask: (String, LiveRequest, String) -> JSONObject = { _, _, _ -> JSONObject() }
+  var onSteer: (String, String, String) -> JSONObject = { _, _, _ -> JSONObject().put("state", "accepted") }
+  var onPendingRequest: (String, String?) -> JSONObject? = { _, _ -> null }
   suspend fun reconcileArchived(thread: String, session: String): LiveRequest? = null
   suspend fun reconcile(request: LiveRequest) = LiveReceipt("notSent")
-  suspend fun task(method: String, request: LiveRequest, taskId: String, allowed: () -> Boolean = { true }) = JSONObject()
+  suspend fun task(method: String, request: LiveRequest, taskId: String, allowed: () -> Boolean = { true }): JSONObject = onTask(method, request, taskId)
   suspend fun createThread() = "thread"
-  suspend fun submit(request: LiveRequest, allowed: () -> Boolean, screenshot: ParcelFileDescriptor?) = LiveReceipt("notSent")
-  suspend fun steer(thread: String, turn: String, text: String, allowed: () -> Boolean) = JSONObject()
-  suspend fun pendingRequest(thread: String, turn: String?): JSONObject? = null
-  suspend fun answer(thread: String, key: String, response: JSONObject, allowed: () -> Boolean) {}
+  suspend fun submit(request: LiveRequest, allowed: () -> Boolean, screenshot: ParcelFileDescriptor?): LiveReceipt {
+    submitted.add(request)
+    return onSubmit(request)
+  }
+  suspend fun steer(thread: String, turn: String, text: String, allowed: () -> Boolean): JSONObject {
+    steered.add(Triple(thread, turn, text))
+    return onSteer(thread, turn, text)
+  }
+  suspend fun pendingRequest(thread: String, turn: String?): JSONObject? = onPendingRequest(thread, turn)
+  suspend fun answer(thread: String, key: String, response: JSONObject, allowed: () -> Boolean) {
+    answered.add(key to response)
+  }
 }
 internal class AssistantException(val code: String, message: String): RuntimeException(message)
 internal class GatewayException(val code: String, message: String): RuntimeException(message)

@@ -120,6 +120,14 @@ public final class CodexAppServer implements AutoCloseable {
                             || !turn.isEmpty() && current != null && turn.equals(current.optString("phoneStoppedTurnId")));
             if (!turn.isEmpty()) result.put("turnId", turn);
             if (current != null && current.has("goal")) result.put("goalActive", goalActive(current));
+            if (!terminal && !turn.isEmpty()) {
+                JSONObject threadView;
+                synchronized (AgentViews.class) {
+                    JSONObject raw = AgentViews.threads.get(thread);
+                    threadView = raw == null ? null : new JSONObject(raw.toString());
+                }
+                LiveTaskProgress.append(result, thread, turn, threadView, current, NativeBridge.requests.values(), needsUser);
+            }
             File reply = new File(directory, "result.txt");
             if (terminal && state.equals("completed") && reply.isFile()) {
                 char[] text = new char[4001];

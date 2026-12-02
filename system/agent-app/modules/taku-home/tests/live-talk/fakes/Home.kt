@@ -2,4 +2,7 @@
 // Host-test fake: only the members LiveTalk touches.
 package org.agentos.agent.home
 import android.content.Context
-object ScreenState { fun usable(context: Context) = true }
+object ScreenState {
+  var isUsable = true
+  fun usable(context: Context) = isUsable
+}

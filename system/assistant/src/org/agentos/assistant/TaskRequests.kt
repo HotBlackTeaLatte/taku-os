@@ -2,6 +2,7 @@ package org.agentos.assistant
 
 import android.graphics.Bitmap
 import org.agentos.lab.ComposerInput
+import org.agentos.lab.LiveTaskProgress
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -64,7 +65,23 @@ internal object TaskRequests {
             else -> throw IOException("INVALID_ARGUMENT")
         }
         submissions.requireLiveTask(input.getString("requestId"), input.getString("threadId"), input.getString("text"), input.getString("taskId"))
-        return NativeClient.exchange(JSONObject(input.toString()).put("op", "liveTask").put("action", operation))
+        val result = NativeClient.exchange(JSONObject(input.toString()).put("op", "liveTask").put("action", operation))
+        // Fallback for older broker ROMs that have not yet populated live `progress`: derive the
+        // exact same bounded summary from the broker's agent-view checkpoint and native state.
+        if (operation == "read" && !result.optBoolean("terminal") && !result.has("progress")) {
+            val turn = result.optString("turnId")
+            if (turn.isNotEmpty()) runCatching {
+                val thread = input.getString("threadId")
+                val projection = File(TaskRuntime.ROOT, "agent-view/$thread.json")
+                val threadView = if (projection.isFile) SourceAdapters.readObject(projection) else null
+                val nativeState = runCatching { NativeClient.state(thread) }.getOrNull()
+                val rawRequests = nativeState?.optJSONArray("requests")
+                val pending = if (rawRequests == null) emptyList() else
+                    (0 until rawRequests.length()).mapNotNull { rawRequests.optJSONObject(it) }
+                LiveTaskProgress.append(result, thread, turn, threadView, nativeState, pending, result.optBoolean("needsUser"))
+            }
+        }
+        return result
     }
 
     @JvmStatic

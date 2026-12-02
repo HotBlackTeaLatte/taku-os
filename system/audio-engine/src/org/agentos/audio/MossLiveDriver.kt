@@ -719,8 +719,9 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 // Server-driven turn-taking: announce at any quiet gap, not only right after the confirming input.
                 val audio = io
                 val sent = audio != null && !audio.speaking && output == null && audio.outputs.isEmpty() &&
-                    send(MossWireProtocol.commentary("Trusted Taku Agent result. Summarize briefly without starting another task:\n${command.text}"))
+                    send(MossWireProtocol.commentary("Trusted Taku Agent task update. Speak aloud now in one very short sentence to report this outcome in the user's language without starting another task:\n${command.text}"))
                 if(sent) input = null
+                Log.i("AudioLive", "provider=moss-live taskResult sent=$sent speaking=${audio?.speaking == true} hasOutput=${output != null} outputs=${audio?.outputs?.size ?: -1}")
                 emit(LiveAudioEvent.TaskResult(command.offerId, sent))
             }
             is LiveAudioCommand.ToolResult -> calls[command.callId]?.let { call ->
@@ -729,7 +730,10 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             }
             is LiveAudioCommand.SetVideo -> setVideo(command.source)
             is LiveAudioCommand.RequestKeyframe -> if(videoSending) video.requestKeyframe()
-            is LiveAudioCommand.ContextNote -> send(MossWireProtocol.thinking(command.text))
+            is LiveAudioCommand.ContextNote -> {
+                Log.i("AudioLive", "provider=moss-live contextNote len=${command.text.length}")
+                send(MossWireProtocol.thinking(command.text))
+            }
             is LiveAudioCommand.SetStandby -> setStandby(command.mode)
             is LiveAudioCommand.Mute -> Unit
         }

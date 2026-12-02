@@ -112,6 +112,89 @@ fun main() {
   talk.close()
   check(pending == "SESSION_CHANGED") { pending }
   println("PASS m1: 12,000 accepted / 12,001 and 16,000 refused; engine INVALID_PARAMS and LIVE_CONNECTING reach the caller; close fails pending text")
+
+  // Real-world delegation, live progress perception, vibrate+standby reporting, steer/confirm version sync, and empty-reply fallback.
+  val del = LiveTalkDelivery()
+  val dScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+  val liveTalk = LiveTalk(Context(), dScope, del, {}, {})
+  try {
+    // 1. Live AI owns delegated text (not overwritten by raw ASR) + live progress reaches context & status + vibrate+hot_standby announces completion.
+    android.media.AudioManager.currentMode = android.media.AudioManager.RINGER_MODE_VIBRATE
+    android.app.NotificationManager.currentFilter = android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+    org.agentos.agent.home.ScreenState.isUsable = true
+    var taskStatus = JSONObject().put("taskId", "t-1").put("turnId", "turn-1").put("state", "running")
+      .put("terminal", false).put("needsUser", false).put("progress", "Opening 小红书")
+    del.onSubmit = { LiveReceipt("accepted", "t-1") }
+    del.onTask = { _, _, _ -> taskStatus }
+
+    liveTalk.begin(null)
+    open(liveTalk)
+    live(AudioClient.latest, JSONObject().put("kind", "Input").put("itemId", "u1").put("text", "嗯那个帮我打开一下").put("final", true))
+    live(AudioClient.latest, JSONObject().put("kind", "Tool").put("callId", "c-sub").put("itemId", "u1").put("action", "submit")
+      .put("text", "打开小红书应用并进入首页").put("args", "{}"))
+    check(del.submitted.last().text == "打开小红书应用并进入首页") { "expected synthesized text, got ${del.submitted.last().text}" }
+
+    // Wait one observe tick so live progress is observed and sent as silent context.
+    runBlocking { delay(1000) }
+    check(liveTalk.snapshot!!.task?.progress == "Opening 小红书") { "snapshot progress=${liveTalk.snapshot!!.task?.progress}" }
+    val ctx1 = AudioClient.latest.calls.filter { it.method == "audio.live.context" }
+    check(ctx1.any { it.params.getString("text").contains("Opening 小红书") }) { "progress context missing: $ctx1" }
+
+    // Asking status reports the live step progress.
+    live(AudioClient.latest, JSONObject().put("kind", "Tool").put("callId", "c-st").put("itemId", "u1").put("action", "status").put("text", "").put("args", "{}"))
+    val stReply = AudioClient.latest.calls.last { it.method == "audio.live.tool" && it.params.getString("callId") == "c-st" }
+    check(stReply.params.getString("result").contains("Opening 小红书")) { "status missing progress: ${stReply.params}" }
+
+    // Mid-task steer uses Live AI's structured text AND keeps task version active for later completion announcement.
+    live(AudioClient.latest, JSONObject().put("kind", "Input").put("itemId", "u2").put("text", "顺便搜一下咖啡").put("final", true))
+    live(AudioClient.latest, JSONObject().put("kind", "Tool").put("callId", "c-steer").put("itemId", "u2").put("action", "steer")
+      .put("text", "在小红书里搜索附近高评价精品咖啡店").put("args", "{}"))
+    check(del.steered.last().third == "在小红书里搜索附近高评价精品咖啡店") { "steer text=${del.steered.last()}" }
+
+    // Enter hot_standby while phone is in VIBRATE mode, then complete with blank reply -> must STILL announce fallback completion!
+    live(AudioClient.latest, JSONObject().put("kind", "Standby").put("state", "hot_standby"))
+    taskStatus = JSONObject().put("taskId", "t-1").put("turnId", "turn-1").put("state", "completed")
+      .put("terminal", true).put("needsUser", false).put("reply", "")
+    runBlocking { delay(1050) }
+    val resultCall = AudioClient.latest.calls.lastOrNull { it.method == "audio.live.result" }
+    check(resultCall != null && resultCall.params.getString("text").contains("completed", ignoreCase = true)) {
+      "vibrate+hot_standby+steer+empty-reply failed to announce: $resultCall"
+    }
+    live(AudioClient.latest, JSONObject().put("kind", "TaskResult").put("offerId", resultCall.params.getString("offerId")).put("sent", true))
+    println("PASS LiveTalk delegation/progress/report: synthesized submit+steer text, live progress context+status, steer version sync, vibrate+hot_standby empty-reply announcement")
+
+    // 2. Locked + cold_standby + DND suppresses unsolicited announcement until unlocked.
+    liveTalk.close()
+    del.submitted.clear()
+    del.onSubmit = { LiveReceipt("accepted", "t-2") }
+    taskStatus = JSONObject().put("taskId", "t-2").put("turnId", "turn-2").put("state", "completed")
+      .put("terminal", true).put("needsUser", false).put("reply", "已打开小红书")
+    liveTalk.begin(null)
+    open(liveTalk)
+    live(AudioClient.latest, JSONObject().put("kind", "Input").put("itemId", "u3").put("text", "打开小红书").put("final", true))
+    // Blank tool text falls back to confirmed spoken transcript.
+    live(AudioClient.latest, JSONObject().put("kind", "Tool").put("callId", "c-sub2").put("itemId", "u3").put("action", "submit")
+      .put("text", "").put("args", "{}"))
+    check(del.submitted.last().text == "打开小红书") { "blank tool text fallback failed: ${del.submitted.last().text}" }
+    org.agentos.agent.home.ScreenState.isUsable = false
+    android.app.NotificationManager.currentFilter = android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+    live(AudioClient.latest, JSONObject().put("kind", "Standby").put("state", "cold_standby"))
+    runBlocking { delay(1050) }
+    check(AudioClient.latest.calls.none { it.method == "audio.live.result" }) { "locked cold_standby + DND must stay quiet" }
+    // Unlocking announces the held result.
+    org.agentos.agent.home.ScreenState.isUsable = true
+    liveTalk.refreshLock()
+    val afterUnlock = AudioClient.latest.calls.lastOrNull { it.method == "audio.live.result" }
+    check(afterUnlock != null && afterUnlock.params.getString("text") == "已打开小红书") { "unlock did not announce held result: $afterUnlock" }
+    println("PASS LiveTalk quiet gate: locked cold_standby+DND stays quiet; unlock announces held result; blank tool text falls back to ASR")
+  } finally {
+    android.media.AudioManager.currentMode = android.media.AudioManager.RINGER_MODE_NORMAL
+    android.app.NotificationManager.currentFilter = android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+    org.agentos.agent.home.ScreenState.isUsable = true
+    liveTalk.close()
+    dScope.cancel()
+  }
+
   scope.cancel()
-  println("PASS LiveTalkTest: retry budget, video intent on reconnect, standby receipts, live-text replies")
+  println("PASS LiveTalkTest: retry budget, video intent on reconnect, standby receipts, live-text replies, delegation, live progress, completion announcements")
 }
