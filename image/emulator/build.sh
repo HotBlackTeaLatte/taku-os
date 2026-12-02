@@ -59,7 +59,7 @@ m -j"${TAKU_EMULATOR_JOBS:-24}" droid apksigner
 product=out/target/product/taku_emu64a
 if [ -f /taku/system/taku-surf/Android.bp ]; then
     test -s "$product/system_ext/app/TakuSurf/TakuSurf.apk"
-    test -s "$product/system_ext/overlay/TakuSurfBrowserOverlay/TakuSurfBrowserOverlay.apk"
+    test -s "$product/system_ext/overlay/TakuSurfBrowserOverlay.apk"
 fi
 python3 /taku/image/emulator/prepare-audio.py --product "$product" > /results/emulator-audio.json
 python3 /taku/image/verify-island-artifacts.py --product "$product" \

@@ -131,7 +131,7 @@ with zipfile.ZipFile(packages[0]) as archive:
         item['path']=='system/agent-app/out/TakuAgent.apk'
         for item in json.loads(input_manifest.read_text())['files']))
     surf_entries=('SYSTEM_EXT/app/TakuSurf/TakuSurf.apk',
-                  'SYSTEM_EXT/overlay/TakuSurfBrowserOverlay/TakuSurfBrowserOverlay.apk')
+                  'SYSTEM_EXT/overlay/TakuSurfBrowserOverlay.apk')
     surf_declared=input_manifest.is_file() and any(
         item['path']=='system/taku-surf/Android.bp'
         for item in json.loads(input_manifest.read_text())['files'])
