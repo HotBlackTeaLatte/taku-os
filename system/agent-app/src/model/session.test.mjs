@@ -23,8 +23,10 @@ test('chat and task records share native identities; commentary belongs to its f
   assert.equal(result.blocks[0].id, 'turn-1/u');
   assert.equal(result.blocks[1].id, 'turn-1/after/u');
   assert.equal(result.blocks[1].text, 'The Clock app is open.');
-  assert.deepEqual(result.blocks[1].activity.map(a => a.id), ['turn-1/c', 'turn-1/tool']);
-  assert.equal(result.blocks[1].activity[1].titleKey, 'openApp');
+  // BUG-0061: the progress message is not shown; tools are activity only.
+  assert.deepEqual(result.blocks[1].parts.map(part => part.text), ['The Clock app is open.']);
+  assert.deepEqual(result.blocks[1].activity.map(a => a.id), ['turn-1/tool']);
+  assert.equal(result.blocks[1].activity[0].titleKey, 'openApp');
 });
 
 test('BUG-0033: release_apps and its sibling phone tools never show a raw name or JSON result', () => {
@@ -198,12 +200,13 @@ test('tools-only, streaming and completed snapshots retain one reply identity an
   const snapshots = [project(null, false), project('The Clock', false), project('The Clock app shows no running timer.', true)];
   for (const snapshot of snapshots) {
     assert.deepEqual(snapshot.blocks.map(block => block.id), ['turn-1/u', 'turn-1/after/u']);
-    assert.deepEqual(snapshot.blocks[1].activity.map(item => item.id), ['turn-1/c', 'turn-1/tool']);
+    assert.deepEqual(snapshot.blocks[1].activity.map(item => item.id), ['turn-1/tool']);
+    assert.ok(!snapshot.blocks[1].parts.some(part => part.id === 'turn-1/c'), 'the progress message is not shown');
     assert.equal(snapshot.blocks[0].activity.length, 0);
   }
   assert.deepEqual(snapshots.map(snapshot => snapshot.blocks[1].text), ['', 'The Clock', 'The Clock app shows no running timer.']);
   assert.deepEqual(snapshots.map(snapshot => snapshot.blocks[1].active), [true, true, false]);
-  assert.deepEqual(snapshots.map(snapshot => snapshot.blocks[1].activity[1].status), ['running', 'running', 'completed']);
+  assert.deepEqual(snapshots.map(snapshot => snapshot.blocks[1].activity[0].status), ['running', 'running', 'completed']);
 });
 
 test('a same-turn steering message does not move earlier tools into the newer reply', () => {
@@ -228,8 +231,11 @@ test('a same-turn steering message does not move earlier tools into the newer re
     assert.deepEqual(blocks.map(block => block.id), ['turn-1/u1', 'turn-1/after/u1', 'turn-1/u2', 'turn-1/after/u2']);
     assert.equal(blocks[1].text, beforeSteering.text);
     assert.deepEqual(blocks[1].activity, beforeSteering.activity);
-    assert.deepEqual(blocks[1].activity.map(item => item.id), ['turn-1/c1', 'turn-1/t1']);
-    assert.deepEqual(blocks[3].activity.map(item => item.id), ['turn-1/c2', 'turn-1/t2']);
+    assert.deepEqual(blocks[1].activity.map(item => item.id), ['turn-1/t1']);
+    assert.deepEqual(blocks[3].activity.map(item => item.id), ['turn-1/t2']);
+    // Each reply shows only its own answer; progress messages are not shown (BUG-0061).
+    assert.deepEqual(blocks[1].parts.map(part => part.id), ['turn-1/a1']);
+    assert.deepEqual(blocks[3].parts.map(part => part.id), ['turn-1/a2']);
     assert.equal(blocks[3].text, 'One restaurant lists a private room.');
     assert.equal(blocks[1].active, false);
     assert.equal(blocks[3].active, !completed);
@@ -306,7 +312,7 @@ test('a failed published task remains visible even before a native turn exists',
   const result = projectSession({thread: {id: 't', turns: []}, historyComplete: true, knownEmpty: true,
     task: {id: '1793200740276', state: 'failed', published: true, message: 'Check phone connectivity', turnStarted: false},
     request: {prompt: 'Describe the clock screen'}, native: {ready: true}});
-  assert.deepEqual(result.taskFailure, {taskId: '1793200740276', message: 'Check phone connectivity', prompt: 'Describe the clock screen', turnStarted: false});
+  assert.deepEqual(result.taskFailure, {taskId: '1793200740276', message: 'Check phone connectivity', messageCode: '', messageNotes: [], prompt: 'Describe the clock screen', turnStarted: false});
   assert.equal(result.running, false);
   assert.equal(result.queued, false);
   assert.deepEqual(result.blocks, []); // Do not invent a native user message or turn.

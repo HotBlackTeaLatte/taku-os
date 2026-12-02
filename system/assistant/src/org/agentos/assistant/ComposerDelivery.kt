@@ -62,8 +62,7 @@ internal object ComposerDelivery {
             val existing = ComposerState.submission(prefs, id)
             val pollSendIntent = input.optString("pollSendIntentId")
             if (existing == null && pollSendIntent.isNotEmpty()) DiningPollSend.checkSubmission(context, pollSendIntent, thread)
-            val options = if (existing == null) ComposerOptions.prepareSubmission() else null
-            val (request, created) = try {
+            val reserve = { options: ComposerOptions.SubmissionOptions? ->
                 ComposerState.reserveSubmission(prefs, input) { target, output ->
                     checkNotNull(options).apply(prefs, target, output)
                     if (pollSendIntent.isEmpty()) {
@@ -71,6 +70,11 @@ internal object ComposerDelivery {
                             input.optString("invocationId").ifEmpty { null })
                     }
                 }
+            }
+            val (request, created) = try {
+                // A replay needs no options; a new request is reserved with options prepared
+                // again if the model connection changes meanwhile (apply runs before any effect).
+                if (existing != null) reserve(null) else ComposerOptions.withSubmission(context, reserve)
             } catch (failure: Exception) {
                 synchronized(ComposerPreferences::class.java) {
                     if (ComposerState.submission(prefs, id) == null) AssistantInvocationCapture.discard(context, id)

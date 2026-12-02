@@ -39,14 +39,14 @@ const post = z.object({author: z.string().max(40), avatar: asset, image: asset, 
 
 export const feedComponents = {
   Column: {props: z.object(box), slots: ['default'],
-    description: 'Vertical stack. Card roots are a Column with gap 12 (the native shell already draws the glass card and its 12dp padding). gap/padding in dp; fill is a token.'},
+    description: 'Vertical stack. Card roots are a Column with gap 12 (the native shell already draws the light glass card and its 12dp padding). gap/padding in dp. fill is a token: content-50/100/200 are light grey tints and white is white, for panels on the card; surface-200..900 are translucent white for use over a Cover photo and look white on the card; foreground is #1b1b1b.'},
   Row: {props: z.object({...box, wrap: z.boolean().optional()}), slots: ['default'],
     description: 'Horizontal stack; children with flex share width. ButtonRow = Row gap 8 with two flex:1 Buttons (secondary left, primary right).'},
   Spacer: {props: z.object({size: z.number().min(0).max(64).optional(), flex: z.number().min(0).max(12).optional()}), slots: [],
     description: 'Fixed (size) or flexible (flex) empty space.'},
   Text: {props: z.object({text: z.string(), variant: z.enum(TEXT_VARIANTS).optional(), tone: tone.optional(),
     align: z.enum(['left', 'center', 'right']).optional(), lines: z.number().int().min(1).max(12).optional(), flex: z.number().min(0).max(12).optional()}), slots: [],
-  description: 'Type-token text. variant: heading-2xl|xl|lg (Space Grotesk) or body-xl|lg|md|sm[-medium] (Hanken Grotesk); default body-md. tone: primary .92 black, secondary .80, tertiary .64 (meta), muted .48, foreground #1b1b1b, inverse white.'},
+  description: 'Type-token text. variant: heading-2xl|xl|lg (Space Grotesk) or body-xl|lg|md|sm[-medium] (Hanken Grotesk); default body-md. tone: primary .92 black, secondary .80, tertiary .64 (meta), muted .48, foreground #1b1b1b; inverse/inverseSoft/inverseMuted are white, for text over a Cover photo. The card is light: use the black tones on it (white tones there are drawn in the matching black tone).'},
   Value: {props: z.object({text: z.string().max(16), size: z.enum(['lg', 'xl', '2xl']).optional(), tone: tone.optional()}), slots: [],
     description: 'A display value; digits/currency/degrees use heading type at size (lg 20, xl 24, 2xl 32) and letters/% use body-lg units: "23°", "8h21m", "31%", "$5.5".'},
   Icon: {props: z.object({name: icon.optional(), src: asset.optional(), size: z.number().min(6).max(64).optional(), label: z.string().optional()}), slots: [],
@@ -57,7 +57,7 @@ export const feedComponents = {
   CornerTag: {props: tag, slots: [],
     description: 'Corner tab (top-left/bottom-right radius 8). tone ai = warm gradient + small sparkle ("Relevant", agent-judged); solid = blue badge with white text ("Faster"); quiet = grey ("@You").'},
   Inset: {props: z.object({tag: tag.optional(), fill: fill.optional(), radius: z.number().min(0).max(24).optional()}), slots: ['default'],
-    description: 'Recessed panel (content-100, radius 12, clipped) holding quoted content, with an optional CornerTag at its top-left.'},
+    description: 'Recessed panel (default fill content-100, a light grey; radius 12, clipped) holding quoted content, with an optional CornerTag at its top-left. Its text uses the black tones.'},
   MessageQuote: {props: z.object({avatar: asset, author: z.string(), time: z.string().optional(), channel: z.string().optional(), text: z.string()}), slots: [],
     description: 'A quoted chat message: 32dp avatar, author + time, channel on the right, body text. "@Name" tokens in text render as mention chips. Use inside an Inset.'},
   Button: {props: z.object({label: z.string().max(32), variant: z.enum(['primary', 'secondary']).optional(), size: z.enum(['lg', 'md']).optional(),
@@ -133,7 +133,8 @@ function feedPrompt({catalog: data, formatZodType, options}: PromptContext): str
     'The native shell draws the glass card (white .92, radius 24, 12dp padding); do not add an outer surface. Root is a Column with gap 12: AppHeader and content, followed by a ButtonRow only when the requested card has actions.',
     'Use only token props (variant, tone, fill); never raw colors or fonts. Values with units use Value. Every leaf has children:[].',
     'Interactive state lives under /ui/... and is bound with $bindState. Buttons emit dispatch with an actionId that exists in the card actions map; list state paths in select to send current choices.',
-    'Only primary buttons whose action Taku performs get icon sparkle. Never show success for something that has not happened.',
+    'Bind events with the element field "on", never "events": {"type":"Button","props":{"label":"Open"},"children":[],"on":{"press":{"action":"dispatch","params":{"actionId":"open"}}}}. With choices: "params":{"actionId":"save","select":["/ui/choice"]}. Every Button and IconButton needs on.press. Elements have only type, props, children, visible, on and repeat.',
+    'Bundled white sparkle, lightning and play Image glyphs use dark variants on light backgrounds; photos and custom artwork keep their original colours. Only primary buttons whose action Taku performs get icon sparkle. Never show success for something that has not happened.',
     `COMPONENTS\n${describe(components)}`, `ACTIONS\n${describe(actions)}`,
     ...(options.customRules ?? []),
   ].join('\n\n');
@@ -279,6 +280,9 @@ export function validateFeedSpec(spec: unknown, state: unknown = {}, actionIds?:
     const definition = definitions[element.type];
     if (!definition?.props) { issues.push({element: id, message: `unknown component ${element.type}`}); return; }
     const add = (message: string) => { if (issues.length < 32) issues.push({element: id, message}); };
+    // The renderer drops fields it does not know, so a misspelt binding would leave a dead control (BUG-0065).
+    for (const field of Object.keys(element)) if (!ELEMENT_FIELDS.has(field)) add(`unsupported field ${field}${field === 'events' ? `; ${BINDING_HINT}` : ''}`);
+    for (const event of REQUIRED_EVENTS[element.type] ?? []) if (!isObject(element.on) || !hasAction(element.on[event])) add(`${element.type} needs on.${event}; ${BINDING_HINT}`);
     if (element.visible !== undefined && (!VisibilityConditionStrictSchema.safeParse(element.visible).success || conditionUsesItemScope(element.visible as Parameters<typeof conditionUsesItemScope>[0]) && context.repeatBasePath == null)) add('invalid visibility condition');
     const inspect = (value: unknown, shape: z.ZodType, references?: (resolved: unknown) => void, parameters = false) => {
       const error = expressionError(value, context);
@@ -328,6 +332,16 @@ export function validateFeedSpec(spec: unknown, state: unknown = {}, actionIds?:
   check(root, {stateModel: state});
   return issues;
 }
+
+/** Element fields a feed card may use; json-render ignores any other field silently. */
+const ELEMENT_FIELDS = new Set(['type', 'props', 'children', 'visible', 'on', 'repeat']);
+/** Controls that do nothing without their binding. */
+const REQUIRED_EVENTS: Record<string, readonly string[]> = {Button: ['press'], IconButton: ['press']};
+/** A binding that runs something: one action, or a non-empty list of them. `[]` or `{}` leaves the control dead. */
+const hasAction = (binding: unknown): boolean => Array.isArray(binding)
+  ? binding.length > 0 && binding.every(hasAction)
+  : isObject(binding) && typeof binding.action === 'string' && binding.action.length > 0;
+const BINDING_HINT = 'bind it as on:{press:{action:"dispatch",params:{actionId:"<id>"}}}';
 
 /** Every literal actionId a dispatch binding can produce (both branches of a $cond). */
 export function dispatchedActionIds(params: unknown): string[] {

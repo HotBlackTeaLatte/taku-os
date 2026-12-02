@@ -19,6 +19,8 @@ export interface OptimisticSubmission {
   userBlockId?: string;
   assistantBlockId?: string;
   error?: string;
+  /** Code of a task message in `error`, localized when shown. */
+  errorCode?: string;
   errorKey?: ResponseErrorKey;
 }
 
@@ -42,7 +44,7 @@ export function acceptOptimisticReceipt(request: OptimisticSubmission, receipt: 
     && typeof receipt.taskId === 'string' && /^[0-9]+$/.test(receipt.taskId);
   return {...request, state: ['settled', 'stopped'].includes(request.state) ? request.state : 'accepted',
     taskId: typeof receipt.taskId === 'string' && receipt.taskId ? receipt.taskId : request.taskId,
-    ...(fallback ? {action: 'sendMessage' as const, expectedTurnId: undefined} : {}), error: undefined, errorKey: undefined};
+    ...(fallback ? {action: 'sendMessage' as const, expectedTurnId: undefined} : {}), error: undefined, errorCode: undefined, errorKey: undefined};
 }
 
 /** Correlate only this request's new native records; receipts remain the delivery authority. */
@@ -77,13 +79,14 @@ export function reconcileOptimisticSubmission(request: OptimisticSubmission, ses
   let next = {...request, ...(turnId ? {turnId} : {}), ...(user ? {userBlockId: user.id} : {}),
     ...(assistant ? {assistantBlockId: assistant.id} : {})};
   if (hasResponse(assistant)) {
-    next = {...next, state: 'settled', error: undefined, errorKey: undefined};
+    next = {...next, state: 'settled', error: undefined, errorCode: undefined, errorKey: undefined};
   } else if (assistant?.status === 'stopped' || taskMatches && session?.taskState === 'cancelled') {
-    next = {...next, state: 'stopped', error: undefined, errorKey: undefined};
+    next = {...next, state: 'stopped', error: undefined, errorCode: undefined, errorKey: undefined};
   } else if (taskMatches && (session?.taskFailure || session?.taskState === 'completed')
     || assistant && !assistant.active && ['failed', 'completed'].includes(assistant.status)
     || user && ['failed', 'completed'].includes(user.status) && !assistant) {
-    next = {...next, state: 'failed', error: taskMatches ? session?.taskFailure?.message || undefined : undefined, errorKey: 'replyFailed'};
+    next = {...next, state: 'failed', error: taskMatches ? session?.taskFailure?.message || undefined : undefined,
+      errorCode: taskMatches ? session?.taskFailure?.messageCode || undefined : undefined, errorKey: 'replyFailed'};
   } else if ((request.state === 'sending' || request.state === 'accepted') && now - request.startedAt >= FIRST_RESPONSE_TIMEOUT_MS) {
     next = {...next, state: 'timedOut', errorKey: 'replyTimeout'};
   }

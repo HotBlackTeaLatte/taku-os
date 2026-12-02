@@ -458,6 +458,31 @@ test('a recovered attachment event reloads the current saved draft and unsubscri
   assert.equal(runtime.attachmentListeners.size, 0);
 });
 
+test('while the draft could not be restored, draft actions keep its error and do nothing (BUG-0058)', async t => {
+  reset(t);
+  const callAgent = runtime.callAgent, actions = [];
+  let readFails = true;
+  runtime.callAgent = async (action, params) => {
+    actions.push(action);
+    if (action === 'composer/read' && readFails) throw Object.assign(new Error('Agent restarted'), {code: 'RUNTIME_UNAVAILABLE'});
+    return callAgent(action, params);
+  };
+  const host = mount(); await flush(host);
+  const restoreError = host.result.error;
+  assert.match(restoreError, /draft could not be restored/);
+  assert.equal(host.result.draftReady, false);
+  for (const act of [() => host.result.onRestoreFailedTask('task-1'), () => host.result.onSend()]) {
+    act(); await flush(host);
+    assert.equal(host.result.error, restoreError, 'the restore error stays instead of uncovering an older one');
+    assert.equal(host.result.busy, false);
+  }
+  assert.ok(!actions.includes('composer/restoreTask') && !actions.includes('composer/submit'), actions.join());
+  readFails = false;
+  host.result.onRefresh(); await flush(host);
+  assert.equal(host.result.draftReady, true);
+  assert.equal(host.result.error, '');
+});
+
 test('an attachment event for another conversation does not reload the selected draft', async t => {
   reset(t);
   const host = mount(); await flush(host);

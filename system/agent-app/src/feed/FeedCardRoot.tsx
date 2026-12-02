@@ -3,7 +3,7 @@ import React, {Component, useCallback, useEffect, useMemo, useState, type ReactN
 import {StyleSheet, View} from 'react-native';
 import {JSONUIProvider, Renderer, createStateStore, type Spec} from '@json-render/react-native';
 import {validateFeedSpec} from './feedCatalog';
-import {FeedActionError, feedRegistry} from './feedRegistry';
+import {FeedActionError, FeedBackdrop, feedRegistry} from './feedRegistry';
 import {FeedStatus, FeedText} from './feedVisual';
 import {dispatchAction, getCard, onCardChanged, reportCardHeight, type DispatchResult} from './native';
 
@@ -61,11 +61,15 @@ export function FeedCardView({card, onDispatch, onHeight}: {
     },
   }), [onDispatch, store]);
   const half = card.layout?.span === 'half';
+  // Text is drawn on the light glass surface, or over the photo of a media card.
+  const backdrop = (card.layout as {surface?: string} | undefined)?.surface === 'media' ? 'photo' : 'light';
   return <View collapsable={false} style={[styles.root, half && styles.half]} onLayout={e => onHeight?.(e.nativeEvent.layout.height)}>
     <FeedActionError.Provider value={setActionError}>
       {issues.length ? <Summary text={card.summary}/> : <CardBoundary key={card.id} fallback={card.summary}>
         <JSONUIProvider registry={feedRegistry} store={store} handlers={handlers}>
-          <Renderer spec={card.ui.spec} registry={feedRegistry} includeStandard={false}/>
+          <FeedBackdrop.Provider value={backdrop}>
+            <Renderer spec={card.ui.spec} registry={feedRegistry} includeStandard={false}/>
+          </FeedBackdrop.Provider>
         </JSONUIProvider>
       </CardBoundary>}
     </FeedActionError.Provider>

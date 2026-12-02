@@ -4,8 +4,13 @@ Versioned, user-facing records. Source-project versions are distinct from ROM re
 
 ## Unreleased
 
+- Keep model connection switches and composer send reservation in one synchronization boundary; after a lost switch response, reconcile the connection before accepting another send.
+
 - Restore a failed spoken menu request into the shared input draft, so Edit contains the transcription after a busy rejection or expired photo. Existing user drafts remain intact; a busy menu can still be retried with its photo after the current turn ends.
 
+- Keep bundled white Feed glyphs visible on light cards, including the FEED LAB illustration and header sparkle (BUG-0064).
+
+- Drop deleted Magpie routing groups from composer choices and sends even when the runtime still caches them; affected conversations fall back to the current assistant route (BUG-0053).
 - Add Taku Surf to development images with a full-width address bar, a bottom navigation bar, and a tab list that opens or closes pages in one tap. Surf keeps tabs across restarts, supports custom User-Agents, and installs websites on Taku Home. The browser and Taku Agent share the same sessions, settings, and site records. Android Settings controls the default browser.
 - Close all open Surf tabs from the tab sheet or `sessions/closeAll`. Website sign-ins and installed sites are preserved (#32).
 - Open Surf settings as a page to compare, edit, or reset the User-Agent. Back returns to the same tab (#33).

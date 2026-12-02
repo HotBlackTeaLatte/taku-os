@@ -18,6 +18,9 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/src/org/agentos/assistant/AgentGatewaySubmissions.kt \
  system/assistant/src/org/agentos/assistant/PanelProtocol.kt \
  system/assistant/src/org/agentos/assistant/TaskDetails.kt \
+ system/assistant/src/org/agentos/assistant/ComposerOptions.kt \
+ system/assistant/src/org/agentos/assistant/NativeClient.kt \
+ system/assistant/src/org/agentos/assistant/SceneRoutes.java \
  system/assistant/src/org/agentos/assistant/DiningPollGroupSearch.java \
  system/assistant/src/org/agentos/assistant/DiningPollOperationLock.java \
  system/assistant/src/org/agentos/assistant/AgentOpenAccessPolicy.java \
@@ -33,4 +36,17 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.AgentGatewaySubmissionTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.TaskDetailsTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerPanelContextTest
+"$JDK/bin/java" -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerOptionsTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.DiningPollSendHostTest
+
+# Run the actual ComposerOptions coordinator with a controllable broker transport.
+# Keep these stubs separate so the other gateway tests still compile NativeClient.
+connection_classes="$task_out/connection-classes"
+rm -rf "$connection_classes"
+mkdir -p "$connection_classes"
+"$JDK/bin/javac" --release 17 -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" \
+ -d "$connection_classes" \
+ system/assistant/tests/workspace-ui-host/android/content/Context.java \
+ system/assistant/tests/composer-connection-host/android/os/*.java \
+ system/assistant/tests/composer-connection-host/org/agentos/assistant/*.java
+"$JDK/bin/java" -cp "$connection_classes:$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerConnectionTest

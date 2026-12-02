@@ -9,6 +9,8 @@ import org.json.*;
 
 /** Device adapters and unused entrypoints only. Turn preparation, discovery and updates are real. */
 final class TaskBroker {
+    static final String HISTORY_UNSYNCED = " History has not fully synchronized. Reopen the conversation to refresh.";
+    static final String HARNESS_INCOMPLETE = " Some Harness receipts have not been saved; native execution results are unchanged.";
     static File ROOT;
     static String read(File file) throws Exception { return Files.readString(file.toPath()); }
     static void write(File file, String text) throws Exception {

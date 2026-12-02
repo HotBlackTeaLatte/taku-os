@@ -82,6 +82,15 @@ test('only the matching broker task fails a pending request; auth failures are t
   }
 });
 
+test('a coded broker failure reaches the reply row with its code, so it is shown localized (BUG-0057)', () => {
+  const request = {...begin(), state: 'accepted', taskId: 'current'};
+  const failed = session([], {task: {id: 'current', state: 'failed', message: 'This turn failed. Please retry.', messageCode: 'TURN_FAILED'}, request: {prompt}});
+  assert.equal(failed.taskFailure.messageCode, 'TURN_FAILED');
+  const block = visible(failed, reconcileOptimisticSubmission(request, failed, 200))[1];
+  assert.equal(block.responseError, 'This turn failed. Please retry.');
+  assert.equal(block.responseErrorCode, 'TURN_FAILED');
+});
+
 test('completed empty native output cannot leave a spinner', () => {
   const view = session([turn([user()], 'completed')]);
   const request = reconcileOptimisticSubmission(begin(), view, 200);

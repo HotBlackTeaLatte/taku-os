@@ -1,0 +1,17 @@
+{
+  "commit": "a987a322da2ff9e137550573cbb23227a26d12c2",
+  "serial": "emulator-5596",
+  "artifacts": {
+    "TakuAgent.apk": "system/agent-app/out/TakuAgent.apk",
+    "AgentOSAssistant.apk": "system/assistant/out/AgentOSAssistant.apk",
+    "task-broker.jar": "system/assistant/out/task-broker.jar"
+  },
+  "sha256": {
+    "TakuAgent.apk": "5320e83943da36d7f3551097b040ea103013dd6e1a768f1c6894521c71c9cb6d",
+    "AgentOSAssistant.apk": "f0c0d4e734bdc9b72c3265e9518dfa8623ebe9ba9db5024532cc2cce8d03a607",
+    "task-broker.jar": "0f34e9e48a9e8b0e822411b58e4ed6928358998db2f19232615f8a9b187c3cb5"
+  },
+  "brokerService": "running",
+  "brokerDeployment": "temporary bind mount; lost on reboot",
+  "success": true
+}

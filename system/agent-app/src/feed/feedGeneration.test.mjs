@@ -322,3 +322,30 @@ test('file and model-output generation reject cleartext image URLs', async () =>
     await assert.rejects(fromText(JSON.stringify(body)), rejectWith('INVALID_SPEC'));
   }
 });
+
+// BUG-0065: the reported 小红书 card bound its button with "events" instead of "on".
+const xiaohongshu = (button) => ({
+  schema: 'taku.feed-card/1', id: 'agent-generated:a32e6d11-ac12-47ce-9cfe-4d88bebd850d', source: {id: 'agent', app: 'Taku'},
+  layout: {span: 'full', surface: 'card'}, summary: '小红书快捷入口：发现生活灵感。', pin: {label: '小红书', icon: {kind: 'pixel', glyph: 'list'}},
+  ui: {catalog: 'taku-feed-1', state: {}, spec: {root: 'root', elements: {
+    root: {type: 'Column', props: {gap: 12}, children: ['header', 'description', 'open']},
+    header: {type: 'AppHeader', props: {title: '小红书'}, children: []},
+    description: {type: 'Text', props: {text: '发现生活灵感', variant: 'body-lg', tone: 'secondary'}, children: []},
+    open: {type: 'Button', props: {label: '打开小红书', variant: 'primary', size: 'lg'}, children: [], ...button},
+  }}},
+  actions: {'open-xiaohongshu': {label: '打开小红书', intent: {type: 'open-app', package: 'com.xingin.xhs'}}},
+});
+
+test('a button bound with "events" is refused before the card is saved, and the "on" binding is accepted', async () => {
+  const reported = xiaohongshu({events: {press: {type: 'dispatch', actionId: 'open-xiaohongshu'}}});
+  await assert.rejects(prepareFeedGeneration({kind: 'card', card: reported}, context, withoutModel), rejectWith('INVALID_SPEC'));
+  const fixed = xiaohongshu({on: {press: {action: 'dispatch', params: {actionId: 'open-xiaohongshu'}}}});
+  assert.equal((await prepareFeedGeneration({kind: 'card', card: fixed}, context, withoutModel)).card, fixed);
+});
+
+test('the generation prompt shows the exact event binding', async () => {
+  let instructions = '';
+  await prepareFeedGeneration({kind: 'prompt', prompt: 'A shortcut'}, context, async args => { instructions = args.instructions; return {text: '{}', model}; }).catch(() => {});
+  assert.match(instructions, /"on":\{"press":\{"action":"dispatch","params":\{"actionId":/);
+  assert.match(instructions, /never "events"/);
+});

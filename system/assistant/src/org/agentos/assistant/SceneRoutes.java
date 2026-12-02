@@ -6,6 +6,12 @@ import org.json.*;
 
 /** Scene bindings are the shared routing selection; group membership stays in Magpie settings. */
 final class SceneRoutes {
+ static JSONArray groups(Context context)throws Exception{
+  String config=Settings.Global.getString(context.getContentResolver(),"taku_system_ai_config");
+  if(config!=null)return new JSONObject(config).getJSONArray("groups");
+  String raw=Settings.Global.getString(context.getContentResolver(),"taku_magpie_groups");
+  return new JSONArray(raw==null?"[]":raw);
+ }
  static String get(Context context,String scene)throws Exception{
   String config=Settings.Global.getString(context.getContentResolver(),"taku_system_ai_config");
   if(config!=null)return new JSONObject(config).getJSONObject("scenes").optString(scene,"");

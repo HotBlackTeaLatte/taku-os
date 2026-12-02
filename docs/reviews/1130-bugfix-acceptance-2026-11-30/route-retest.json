@@ -1,0 +1,17 @@
+{
+  "codeCommit": "a987a322d",
+  "effectiveAfterDeletingOldGroup": {
+    "model": "group/qa1130-route",
+    "effort": "medium",
+    "serviceTier": null,
+    "multiAgentMode": "explicitRequestOnly",
+    "permissionMode": "full",
+    "responseStyle": "concise"
+  },
+  "task": {
+    "taskId": "1796031148832",
+    "state": "completed",
+    "prompt": "界面验收：请先说 Checking now，再用一次只读 shell 命令 sleep 12; getprop ro.build.version.release; dumpsys battery。最后只报告 Android 版本和电量。不要修改文件、设置、应用。",
+    "message": "This turn has ended. See the reply for the actual results."
+  }
+}
