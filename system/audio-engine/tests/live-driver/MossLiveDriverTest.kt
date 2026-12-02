@@ -180,10 +180,12 @@ fun main() {
   announcer.live(LiveAudioCommand.Result("offer-1", "in-1", "Xiaohongshu is now open."))
   announcer.drain()
   check(announcer.get("standbyState") == "active") { "task result did not wake hot standby" }
+  val thinking = announcer.sent().lastOrNull { it.optString("action") == "session.thinking.append" }
+  check(thinking != null && thinking.getString("content").contains("Xiaohongshu is now open.")) { "thinking=$thinking" }
   val commentary = announcer.sent().lastOrNull { it.optString("action") == "session.commentary.append" }
-  check(commentary != null && commentary.getString("content").contains("Speak aloud now") &&
+  check(commentary != null && commentary.getString("content").contains("4 to 8 words") &&
     commentary.getString("content").contains("Xiaohongshu is now open.")) { "commentary=$commentary" }
-  println("PASS taskResult: completion commentary wakes hot_standby and prompts spoken outcome")
+  println("PASS taskResult: completion persists full result to thinking, wakes hot_standby, and prompts concise spoken outcome")
 
   println("PASS MossLiveDriverTest: standby receipts, video restore on reconnect, pong pairing, empty-id audio, task completion commentary")
 }

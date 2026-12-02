@@ -681,7 +681,9 @@ internal class LiveTalk(
         if (action == "status") toolReply(s, call, "status", lockedStatus(s))
         else toolReply(s, call, "blocked", UNLOCK_MESSAGE, "UNLOCK_REQUIRED")
       }
-      action == "status" -> toolReply(s, call, "status", statusSummary(s))
+      action == "status" -> if (requested != null && owned == null)
+        toolReply(s, call, "notSent", "No task of this Live Talk session has that taskId.")
+      else handleLiveStatusTool(s, call, owned)
       action == "video" -> handleLiveVideoTool(s, call, videoSource)
       action == "standby" -> handleLiveStandbyTool(s, call, standbyMode)
       action == "mute" -> {
@@ -1150,20 +1152,84 @@ internal class LiveTalk(
       else "The phone is unlocked again. Normal delegation is available."))
   }
 
-  /** Read-only progress for the model, from the latest observations; it never calls the Agent. */
-  private fun statusSummary(s: Session): String {
-    val tasks = s.background + listOfNotNull(s.task)
+  /**
+   * Authoritative status query for `taku_agent(action="status")`: refreshes active task(s) via
+   * read-only `live/task-read` (bounded timeout) so the model receives up-to-the-moment steps and
+   * full task results directly from the tool instead of guessing from screen video.
+   */
+  private fun handleLiveStatusTool(s: Session, callId: String, requested: Task?) {
+    val tasks = if (requested != null) listOf(requested) else (s.background + listOfNotNull(s.task))
+    val refreshable = tasks.filter { !it.terminal && it.receipt?.accepted == true && it.receipt?.taskId != null }
+    if (refreshable.isEmpty()) {
+      val summary = statusSummary(s, requested)
+      for (task in tasks) if (task.terminal && !task.result.isNullOrBlank()) task.announcedKey = task.outcomeKey
+      toolReply(s, callId, "status", summary)
+      return
+    }
+    scope.launch {
+      kotlinx.coroutines.withTimeoutOrNull(STATUS_REFRESH_TIMEOUT_MS) {
+        for (task in refreshable) {
+          if (session !== s || !s.view.open || !s.connected || locked()) break
+          val id = task.receipt?.taskId ?: continue
+          val status = runCatching { delivery.task("live/task-read", task.request, id) }.getOrNull() ?: continue
+          if (session !== s || !s.view.open || locked()) break
+          applyTaskRead(task, status, background = task !== s.task)
+        }
+      }
+      if (session !== s || !s.view.open || !s.connected) return@launch
+      if (locked()) {
+        if (!s.view.lockScreenMode) update(s) { it.copy(lockScreenMode = true) }
+        toolReply(s, callId, "status", lockedStatus(s))
+        return@launch
+      }
+      s.task?.let { showTask(s, it, it.state) }
+      publishTasks(s)
+      val summary = statusSummary(s, requested)
+      // Any terminal result delivered directly in this tool reply does not need a duplicate commentary announcement.
+      for (task in tasks) if (task.terminal && !task.result.isNullOrBlank()) task.announcedKey = task.outcomeKey
+      toolReply(s, callId, "status", summary)
+    }
+  }
+
+  private fun applyTaskRead(task: Task, status: JSONObject, background: Boolean) {
+    val turn = (status.opt("turnId") as? String)?.takeIf(String::isNotBlank)
+    if (!background && task.turnId != null && turn != task.turnId) return
+    val state = if (status.optBoolean("needsUser")) "needs_user" else status.optString("state")
+    val progress = (status.opt("progress") as? String)?.trim()?.take(400)?.takeIf(String::isNotBlank)
+    task.turnId = turn ?: task.turnId
+    task.terminal = status.optBoolean("terminal")
+    task.state = state
+    task.progress = if (task.terminal) null else progress
+    task.pendingKey = pendingKey(status, state)
+    task.result = when (task.state) {
+      "needs_user" -> progress?.let { if (background) "A background Agent task needs your input: $it" else "The Agent needs your input: $it" }
+        ?: if (background) "A background Agent task needs your input. Review it in its chat."
+        else "The Agent needs your input. Review the request in the original chat."
+      "completed" -> if (!task.terminal) null else
+        (status.opt("reply") as? String)?.trim()?.take(2_400)?.takeIf { turn != null && it.isNotBlank() }
+          ?: if (background) "A background Agent task completed." else "The Agent task completed."
+      "failed" -> if (background) "A background Agent task failed. See its chat for details."
+        else "The Agent task failed. See the original chat for details."
+      "cancelled" -> if (background) "A background Agent task was cancelled." else "The Agent task was cancelled."
+      else -> null
+    }
+  }
+
+  /** Authoritative progress and result summary for the model, returned directly by `status`. */
+  private fun statusSummary(s: Session, requested: Task? = null): String {
+    val tasks = if (requested != null) listOf(requested) else (s.background + listOfNotNull(s.task))
     if (tasks.isEmpty()) return "No task has been delegated in this Live Talk session."
+    val perTaskLimit = if (tasks.size == 1) 1_500 else 600
     return tasks.joinToString("; ", "Tasks: ") { task ->
       val id = task.receipt?.taskId ?: "unconfirmed"
       val state = task.state.replace('_', ' ')
       val detail = when {
-        !task.terminal && !task.progress.isNullOrBlank() -> " (${task.progress})"
-        task.terminal && !task.result.isNullOrBlank() -> " (${task.result!!.take(200)})"
+        !task.terminal && !task.progress.isNullOrBlank() -> " — live progress: ${task.progress}"
+        task.terminal && !task.result.isNullOrBlank() -> " — result: ${task.result!!.take(perTaskLimit)}"
         else -> ""
       }
       "$id is $state$detail"
-    } + ". Report only these observed states and details."
+    }.take(3_600) + ". Report only these observed states, progress, and results."
   }
 
   /** Polls older tasks that still run beside the newest one; returns whether any still needs work. */
@@ -1174,24 +1240,7 @@ internal class LiveTalk(
       val id = task.receipt?.taskId
       if (!task.terminal && id != null) {
         val status = try { delivery.task("live/task-read", task.request, id) } catch (failure: GatewayException) { pending = true; continue }
-        val turn = (status.opt("turnId") as? String)?.takeIf(String::isNotBlank)
-        val state = if (status.optBoolean("needsUser")) "needs_user" else status.optString("state")
-        val progress = (status.opt("progress") as? String)?.trim()?.take(400)?.takeIf(String::isNotBlank)
-        task.turnId = turn ?: task.turnId
-        task.terminal = status.optBoolean("terminal")
-        task.state = state
-        task.progress = if (task.terminal) null else progress
-        task.pendingKey = pendingKey(status, state)
-        task.result = when (task.state) {
-          "needs_user" -> progress?.let { "A background Agent task needs your input: $it" }
-            ?: "A background Agent task needs your input. Review it in its chat."
-          "completed" -> if (!task.terminal) null else
-            (status.opt("reply") as? String)?.trim()?.take(2_400)?.takeIf { turn != null && it.isNotBlank() }
-              ?: "A background Agent task completed."
-          "failed" -> "A background Agent task failed. See its chat for details."
-          "cancelled" -> "A background Agent task was cancelled."
-          else -> null
-        }
+        applyTaskRead(task, status, background = true)
         noteProgress(s, task)
       }
       if (!task.terminal || task.unreported) pending = true
@@ -1320,6 +1369,7 @@ internal class LiveTalk(
     const val LOCKED_NOTICE = "A background task has finished. Unlock your phone to see the details."
     const val LOCKED_QUESTION_NOTICE = "A task needs your input. Unlock your phone to answer it."
     private const val PROGRESS_NOTE_INTERVAL_MS = 2_000L
+    private const val STATUS_REFRESH_TIMEOUT_MS = 2_500L
     private const val SNAPSHOT_TIMEOUT_MS = 2_500L
     private const val MAX_AUTO_RECONNECT = 3
     /** A connection that stays up this long restores the conversation's automatic reconnect budget. */

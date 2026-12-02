@@ -37,6 +37,7 @@ fun main() {
     check(tool.getJSONObject("parameters").getJSONArray("required").length() == 1, "status needs no text")
     val instructions = session.getString("instructions")
     check(instructions.contains("User: hello") && instructions.contains("Assistant: hi there"), "fresh session carries confirmed history")
+    check(instructions.contains("action=status"), "instructions prefer direct status tool query over screen reading")
     check(instructions.length <= MossWireProtocol.INSTRUCTIONS_CHARS, "instructions within provider bound")
     val long = List(24) { LiveHistoryTurn("user", "x".repeat(500)) }
     check(MossWireProtocol.instructions(long).length <= MossWireProtocol.INSTRUCTIONS_CHARS, "bounded history replay")
@@ -59,6 +60,13 @@ fun main() {
     check(json(MossWireProtocol.responseCreate("call-1")).getJSONObject("response").getJSONArray("call_ids").getString(0) == "call-1", "response.create continues the call")
     check(json(MossWireProtocol.commentary("y".repeat(5000))).getString("content").length == MossWireProtocol.APPEND_CHARS, "commentary bounded")
     check(json(MossWireProtocol.thinking("progress")).getString("action") == "session.thinking.append", "silent context")
+    val shortNotice = json(MossWireProtocol.taskResultCommentary("小红书已打开")).getString("content")
+    check(shortNotice.contains("小红书已打开") && shortNotice.contains("4 to 8 words"), "short task result included directly in commentary")
+    val longBody = "详细报告内容".repeat(20)
+    val longNotice = json(MossWireProtocol.taskResultCommentary(longBody)).getString("content")
+    check(!longNotice.contains(longBody) && longNotice.contains("5 to 8 words"), "long task result kept out of 2s commentary prompt")
+    check(json(MossWireProtocol.taskResultCommentary("The Agent needs your input: " + "x".repeat(50))).getString("content").contains("needs user input"), "needs_user cue")
+    check(json(MossWireProtocol.taskResultCommentary("The Agent task failed. See the original chat for details.")).getString("content").contains("did not finish"), "failed cue")
 
     // tagged-v1 binary frames.
     val pcm = byteArrayOf(1, 2, 3, 4, 5, 6)
@@ -78,8 +86,8 @@ fun main() {
     fun event(action: String, data: JSONObject = JSONObject()) = MossWireProtocol.parse(JSONObject().put("action", action).put("data", data).toString())
     check(event("session_attached", JSONObject().put("session_id", "s-9")) == MossWireProtocol.Event.SessionAttached("s-9"), "attached")
     rejects("blank session") { event("session_attached", JSONObject().put("session_id", "")) }
-    check(event("media.configured", JSONObject().put("output_audio", JSONObject().put("format", "pcm16").put("sample_rate", 24000))) ==
-        MossWireProtocol.Event.MediaConfigured(24000, null, null), "24 kHz fallback")
+    check(event("media.configured", JSONObject().put("output_audio", JSONObject().put("format", "pcm16").put("sample_rate", 24000)).put("playback", "client")) ==
+        MossWireProtocol.Event.MediaConfigured(24000, null, null, "client"), "24 kHz fallback with playback mode")
     val withVideo = event("media.configured", JSONObject().put("output_audio", JSONObject().put("format", "pcm16").put("sample_rate", 48000))
         .put("video", JSONObject().put("stream", JSONObject().put("codec", "vp8")))) as MossWireProtocol.Event.MediaConfigured
     check(withVideo.videoCodec == "vp8", "negotiated video codec")
@@ -103,8 +111,10 @@ fun main() {
     check(MossWireProtocol.parse("""{"action":"response.audio.context","data":{"run_id":"r2"}}""") ==
         MossWireProtocol.Event.AudioContext("r2", "", ""), "audio.context missing optional turn_id/chunk_id")
     check(event("response.audio.stop", JSONObject().put("run_id", "r").put("turn_id", "t").put("reason", "barge_in")) ==
-        MossWireProtocol.Event.AudioStop("r", "t"), "server barge-in")
+        MossWireProtocol.Event.AudioStop("r", "t", "barge_in"), "server barge-in with reason")
     check(event("response.interrupted") == MossWireProtocol.Event.Interrupted("", ""), "interrupted without ids")
+    check(event("response.interrupted", JSONObject().put("run_id", "r").put("reason", "playback_timeout")) ==
+        MossWireProtocol.Event.Interrupted("r", "", "playback_timeout"), "interrupted reason parsed")
     check(event("input.transcript.done", JSONObject().put("text", "hi").put("turn", 3)) == MossWireProtocol.Event.InputTranscript("3", "hi", true), "final input snapshot")
     check(event("output.transcript.updated", JSONObject().put("run_id", "r").put("turn_id", "t").put("text", "He")) ==
         MossWireProtocol.Event.OutputTranscript("r", "t", "He", false), "output snapshot")

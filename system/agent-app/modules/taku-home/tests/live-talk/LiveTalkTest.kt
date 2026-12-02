@@ -140,10 +140,17 @@ fun main() {
     val ctx1 = AudioClient.latest.calls.filter { it.method == "audio.live.context" }
     check(ctx1.any { it.params.getString("text").contains("Opening 小红书") }) { "progress context missing: $ctx1" }
 
-    // Asking status reports the live step progress.
+    // Asking status refreshes live/task-read on demand and reports the live step progress directly from the tool.
+    taskStatus = JSONObject().put("taskId", "t-1").put("turnId", "turn-1").put("state", "running")
+      .put("terminal", false).put("needsUser", false).put("progress", "Tapping on the screen — searching coffee")
     live(AudioClient.latest, JSONObject().put("kind", "Tool").put("callId", "c-st").put("itemId", "u1").put("action", "status").put("text", "").put("args", "{}"))
     val stReply = AudioClient.latest.calls.last { it.method == "audio.live.tool" && it.params.getString("callId") == "c-st" }
-    check(stReply.params.getString("result").contains("Opening 小红书")) { "status missing progress: ${stReply.params}" }
+    val stMsg = JSONObject(stReply.params.getString("result")).getString("message")
+    check(stMsg.contains("Tapping on the screen — searching coffee")) { "status missing fresh progress: $stMsg" }
+    // Unknown explicit taskId returns notSent.
+    live(AudioClient.latest, JSONObject().put("kind", "Tool").put("callId", "c-st-bad").put("itemId", "u1").put("action", "status").put("text", "").put("args", """{"taskId":"unknown-id"}"""))
+    val badStReply = AudioClient.latest.calls.last { it.method == "audio.live.tool" && it.params.getString("callId") == "c-st-bad" }
+    check(JSONObject(badStReply.params.getString("result")).getString("state") == "notSent") { "unknown taskId should return notSent: $badStReply" }
 
     // Mid-task steer uses Live AI's structured text AND keeps task version active for later completion announcement.
     live(AudioClient.latest, JSONObject().put("kind", "Input").put("itemId", "u2").put("text", "顺便搜一下咖啡").put("final", true))
@@ -187,6 +194,29 @@ fun main() {
     val afterUnlock = AudioClient.latest.calls.lastOrNull { it.method == "audio.live.result" }
     check(afterUnlock != null && afterUnlock.params.getString("text") == "已打开小红书") { "unlock did not announce held result: $afterUnlock" }
     println("PASS LiveTalk quiet gate: locked cold_standby+DND stays quiet; unlock announces held result; blank tool text falls back to ASR")
+
+    // 3. Direct status query returns full terminal result (>200 chars) and prevents duplicate commentary announcement.
+    liveTalk.close()
+    del.submitted.clear()
+    val longReply = "Summary: " + "详情数据".repeat(120) + " END_MARKER"
+    del.onSubmit = { LiveReceipt("accepted", "t-3") }
+    taskStatus = JSONObject().put("taskId", "t-3").put("turnId", "turn-3").put("state", "running")
+      .put("terminal", false).put("needsUser", false).put("progress", "Fetching weather")
+    liveTalk.begin(null)
+    open(liveTalk)
+    live(AudioClient.latest, JSONObject().put("kind", "Input").put("itemId", "u4").put("text", "查一下详情").put("final", true))
+    live(AudioClient.latest, JSONObject().put("kind", "Tool").put("callId", "c-sub3").put("itemId", "u4").put("action", "submit")
+      .put("text", "查询天气详情").put("args", "{}"))
+    taskStatus = JSONObject().put("taskId", "t-3").put("turnId", "turn-3").put("state", "completed")
+      .put("terminal", true).put("needsUser", false).put("reply", longReply)
+    live(AudioClient.latest, JSONObject().put("kind", "Tool").put("callId", "c-st3").put("itemId", "u4").put("action", "status")
+      .put("text", "").put("args", "{}"))
+    val st3 = AudioClient.latest.calls.last { it.method == "audio.live.tool" && it.params.getString("callId") == "c-st3" }
+    val st3Msg = JSONObject(st3.params.getString("result")).getString("message")
+    check(st3Msg.contains("END_MARKER")) { "status truncated full result: len=${st3Msg.length}" }
+    runBlocking { delay(1050) }
+    check(AudioClient.latest.calls.none { it.method == "audio.live.result" }) { "status-delivered terminal result should not trigger duplicate announcement" }
+    println("PASS LiveTalk status tool: live refresh returns full result (>200 chars) and deduplicates commentary")
   } finally {
     android.media.AudioManager.currentMode = android.media.AudioManager.RINGER_MODE_NORMAL
     android.app.NotificationManager.currentFilter = android.app.NotificationManager.INTERRUPTION_FILTER_ALL

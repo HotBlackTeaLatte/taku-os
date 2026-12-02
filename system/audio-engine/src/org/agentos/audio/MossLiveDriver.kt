@@ -435,6 +435,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 if(event.error != null) throw AudioFailure("PROVIDER_REJECTED", "Live provider rejected the audio format")
                 outputRate = event.outputSampleRate
                 videoCodec = event.videoCodec
+                Log.i("AudioLive", "provider=moss-live mediaConfigured rate=$outputRate codec=${videoCodec ?: "none"} playback=${event.playback.ifBlank { "none" }}")
                 handshake = Handshake.Updating
                 send(MossWireProtocol.sessionUpdate(history.toList()))
             }
@@ -586,11 +587,11 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 findTurn(event.runId, event.turnId)?.complete = true
             }
             is MossWireProtocol.Event.AudioStop -> {
-                Log.i("AudioLive", "provider=moss-live audioStop hasTurn=${event.turnId.isNotBlank()}")
+                Log.i("AudioLive", "provider=moss-live audioStop hasTurn=${event.turnId.isNotBlank()} reason=${event.reason.ifBlank { "none" }}")
                 stopTurn(event.runId, event.turnId)
             }
             is MossWireProtocol.Event.Interrupted -> {
-                Log.i("AudioLive", "provider=moss-live interrupted hasRun=${event.runId.isNotBlank()}")
+                Log.i("AudioLive", "provider=moss-live interrupted hasRun=${event.runId.isNotBlank()} reason=${event.reason.ifBlank { "none" }}")
                 if(event.runId.isNotBlank()) stopTurn(event.runId, event.turnId)
                 else output?.let { stopTurn(it.runId, it.turnId) }
             }
@@ -613,6 +614,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 calls.remove(it.id)
                 if(it.id == pendingColdCall) applyPendingCold()
             }
+            is MossWireProtocol.Event.Ignored -> Log.i("AudioLive", "provider=moss-live ignored action=${event.action}")
             else -> Unit
         }
     }
@@ -717,9 +719,15 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             }
             is LiveAudioCommand.Result -> {
                 // Server-driven turn-taking: announce at any quiet gap, not only right after the confirming input.
+                // Upstream api.mosi.cn omits turn_id/chunk_id on session.commentary.append replies and enforces a
+                // hard 2.0 s unacked-audio ceiling (playback_timeout after 15 s) even under playback="server".
+                // Persist the full authoritative result via session.thinking.append first for follow-up turns,
+                // then prompt an ultra-short one-sentence spoken announcement that finishes cleanly inside 2.0 s.
                 val audio = io
-                val sent = audio != null && !audio.speaking && output == null && audio.outputs.isEmpty() &&
-                    send(MossWireProtocol.commentary("Trusted Taku Agent task update. Speak aloud now in one very short sentence to report this outcome in the user's language without starting another task:\n${command.text}"))
+                val readyToAnnounce = audio != null && !audio.speaking && output == null && audio.outputs.isEmpty()
+                val sent = readyToAnnounce &&
+                    send(MossWireProtocol.thinking("Trusted Taku Agent task result (authoritative data for follow-up questions):\n${command.text}")) &&
+                    send(MossWireProtocol.taskResultCommentary(command.text))
                 if(sent) input = null
                 Log.i("AudioLive", "provider=moss-live taskResult sent=$sent speaking=${audio?.speaking == true} hasOutput=${output != null} outputs=${audio?.outputs?.size ?: -1}")
                 emit(LiveAudioEvent.TaskResult(command.offerId, sent))
