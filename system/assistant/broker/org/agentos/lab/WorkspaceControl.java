@@ -36,6 +36,8 @@ final class WorkspaceControl {
 
     static JSONObject control(JSONObject request)throws Exception {
         String action=request.getString("action");
+        if (action.equals("previewUser"))
+            return new JSONObject().put("userId", PhoneExecutionScreens.DEVICE_HOST.currentUser());
         if(action.equals("list"))return request.has("threadId")?list(request.getString("threadId")):list();
         if(action.equals("configure"))return configure(request.getJSONObject("patch"));
         if(action.equals("returnAndResume")||action.equals("addRequirement")||action.equals("executionStatus"))

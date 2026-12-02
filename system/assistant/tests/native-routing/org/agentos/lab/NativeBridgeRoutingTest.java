@@ -161,6 +161,15 @@ public final class NativeBridgeRoutingTest {
             "Memory forwarding preserves native terminal-state cleanup");
         check(DedicatedScreensOnDevice.shared().turnsEnded.equals(java.util.List.of(thread)),
             "turn/completed hands the thread's dedicated screen back exactly once");
+        check(DedicatedScreensOnDevice.shared().nativeCompletions.contains(thread + " " + turn + " true"),
+            "only successful native completion permits an opt-in presentation hold");
+        for (String terminal : new String[]{"failed", "interrupted"}) {
+            start(thread, turn + terminal);
+            NativeBridge.event(new JSONObject().put("method", "turn/completed").put("params", new JSONObject()
+                .put("threadId", thread).put("turn", new JSONObject().put("id", turn + terminal).put("status", terminal))));
+            check(DedicatedScreensOnDevice.shared().nativeCompletions.contains(thread + " " + turn + terminal + " false"),
+                terminal + " completion must release rather than retain presentation");
+        }
         NativeBridge.closed();MemoryGen.events.clear();
     }
     private static void policyChangeNotices(CodexAppServer server) throws Exception {
@@ -311,7 +320,7 @@ public final class NativeBridgeRoutingTest {
         NativeBridge.setPhonePermission(thread, "readOnly");
         int request = 820;
         int before = PhoneNativeTools.executions.get();
-        for (String tool : new String[]{"notebook_recall", "notebook_query", "notebook_lists"}) {
+        for (String tool : new String[]{"notebook_recall", "notebook_read_video", "notebook_query", "notebook_lists"}) {
             int id = request++;
             NativeBridge.request(server, call(id, thread, turn, "taku_phone__" + tool, new JSONObject()));
             awaitReply(server, id);
@@ -323,7 +332,7 @@ public final class NativeBridgeRoutingTest {
             check(!server.replies.get(id).getBoolean("success"), tool + " is blocked in read-only conversations");
         }
         awaitCleanup();
-        check(PhoneNativeTools.executions.get() == before + 3, "Only Notebook reads reached the runtime");
+        check(PhoneNativeTools.executions.get() == before + 4, "Only Notebook reads reached the runtime");
         NativeBridge.setPhonePermission(thread, "ask");
         int open = request++;
         JSONObject source = new JSONObject().put("id", "a".repeat(64)).put("destination", "source");
@@ -333,7 +342,7 @@ public final class NativeBridgeRoutingTest {
                 && pending.getJSONObject("params").getString("reason").contains("original post"),
                 "The approval describes the actual Notebook launch");
         NativeBridge.respond(key(thread), new JSONObject().put("decision", "decline"));
-        check(!server.replies.get(open).getBoolean("success") && PhoneNativeTools.executions.get() == before + 3,
+        check(!server.replies.get(open).getBoolean("success") && PhoneNativeTools.executions.get() == before + 4,
                 "Declining opening a Notebook source never launches it");
         complete(thread, turn);
         PhoneNativeTools.executions.set(before);

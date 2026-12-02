@@ -128,10 +128,11 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
     /** How long a screen stays idle before it is closed; scripts shorten it. */
     private volatile long idleMs = IDLE_MS;
 
-    /** What a screen tool does: look (screenshot), act (tap, swipe, type), or open a held App. */
+    /** What a screen tool does: look, show the viewer, act, or open a held App. */
     enum Use {
         LOOK,
         LOOK_HELD,
+        PRESENT,
         ACT,
         ACT_HELD,
         OPEN
@@ -188,6 +189,7 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
     private static void transition(DedicatedScreen screen, Retention event) {
         switch (event) {
             case ALLOCATED, PAUSED, APPS_HANDED_AWAY, LEAVING -> {
+                clearPresentation(screen);
                 screen.completion = CompletionDisposition.RELEASE;
                 screen.heldForUser = false;
                 screen.closeDecision = null;
@@ -202,6 +204,7 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
             }
             case QUEUED, DECISION_SETTLED -> screen.closeDecision = null;
             case TURN_STARTED, HANDBACK_STARTED -> {
+                screen.presentationReady = false;
                 screen.closeDecision = null;
                 screen.heldForUser = false;
                 screen.handbackGranted = false;
@@ -209,7 +212,8 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
                     // Only the turn the return admitted is a handback; any other turn is ordinary.
                     case RETURN_PENDING -> event == Retention.HANDBACK_STARTED
                             ? CompletionDisposition.RETURNED : CompletionDisposition.RELEASE;
-                    case READY -> screen.apps.isEmpty() ? CompletionDisposition.RELEASE : CompletionDisposition.READ_ONLY;
+                    case READY -> screen.apps.isEmpty() || screen.presentationOnly
+                            ? CompletionDisposition.RELEASE : CompletionDisposition.READ_ONLY;
                     default -> CompletionDisposition.RELEASE;
                 };
             }
@@ -350,6 +354,11 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
          * turn/started was never seen still ends its own allocation (turnEnded), and only that.
          */
         String requestTurn = "";
+
+        long presentationUntil;
+        boolean presentationReady;
+        boolean presentationOnly;
+        int presentationEpoch;
 
         /** A one-way Agent handoff: the same page is retained until explicit user control. */
         JSONObject review;
@@ -1566,9 +1575,10 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
 
     /**
      * A screen tool for the session: only on its own screen, never the default one. LOOK needs the
-     * screen; LOOK_HELD requires the specified App but never grants Agent input. ACT needs an App
-     * held; ACT_HELD and OPEN need the specified App held. Actions also
-     * need the App on top of the screen to be held (an in-App jump may have opened another one).
+     * screen; LOOK_HELD requires the specified App but never grants Agent input. PRESENT opens the
+     * viewer for an agent-controlled screen with a held App and preserves its completion state.
+     * ACT needs an App held; ACT_HELD and OPEN need the specified App held. PRESENT and actions
+     * require the App on top of the screen to be held (an in-App jump may have opened another one).
      *
      * <p>The same App open on the main screen or in Recents never blocks the session (the user's
      * decision: the agent may take an App over at any time). OPEN lands the App on the session's
@@ -1613,7 +1623,8 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
                                                     "The App on top of your screen is not one you"
                                                             + " hold. request_apps it, then use it"
                                                             + " or release_apps it to close it."));
-                if (use != Use.LOOK && use != Use.LOOK_HELD) transition(screen, Retention.AGENT_ACTED);
+                if (use == Use.ACT || use == Use.ACT_HELD || use == Use.OPEN)
+                    transition(screen, Retention.AGENT_ACTED);
             }
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
             try {
@@ -1869,7 +1880,10 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
         closeTasks(screen, last ? null : released);
         try (CleanupWork.Held held40 = lock()) {
             screen.apps.removeAll(released);
-            if (screen.apps.isEmpty()) screen.emptySince = clock.now();
+            if (screen.apps.isEmpty()) {
+                screen.emptySince = clock.now();
+                clearPresentation(screen);
+            }
             grantReady();
             return released(released, screen.apps);
         }
@@ -1914,6 +1928,14 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
             // or an unreadable policy releases as with Jev off; nothing would ever close it otherwise.
             boolean jevDecides = successful && !handback && !forUser && decision != null
                     && policyRevision >= 0 && policyRevision != Long.MAX_VALUE;
+            if (successful && !screen.releasing && !screen.apps.isEmpty()
+                    && screen.presentationUntil > clock.now()) {
+                screen.presentationReady = true;
+                screen.presentationOnly = !retain;
+                retainAfterTurn(screen);
+                return null;
+            }
+            clearPresentation(screen);
             if (retain || jevDecides) {
                 retainAfterTurn(screen);
                 if (jevDecides) {
@@ -1971,6 +1993,49 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
         release.setDaemon(true);
         release.start();
         return release;
+    }
+
+    /** The caller holds the input lock for the same screen lease. */
+    JSONObject present(String session, String key, String generation, int seconds) throws Exception {
+        try (CleanupWork.Held held = lock()) {
+            if (seconds < 10 || seconds > 1800) throw new IOException("INVALID_PRESENTATION_DURATION");
+            DedicatedScreen screen = exactScreen(session, key, generation);
+            if (!agentControls(screen) || screen.resumeRequired) throw agentPaused(screen);
+            if (screen.apps.isEmpty()) throw new IOException("APPS_NOT_REQUESTED");
+            requireAppsAllowed(screen);
+            long durationMs = seconds * 1000L;
+            screen.presentationUntil = clock.now() + durationMs;
+            int epoch = ++screen.presentationEpoch;
+            clock.after(durationMs, () -> expirePresentation(screen, epoch));
+            return item(screen).put("presentationSeconds", seconds);
+        }
+    }
+
+    void cancelPresentation(String session, String key, String generation, String allocationId) {
+        try (CleanupWork.Held held = lock()) {
+            DedicatedScreen screen = own(session);
+            if (screen != null && screen.key.equals(key) && screen.generation.equals(generation)
+                    && screen.allocationId.equals(allocationId))
+                clearPresentation(screen);
+        }
+    }
+
+    private static void clearPresentation(DedicatedScreen screen) {
+        screen.presentationUntil = 0;
+        screen.presentationReady = false;
+        screen.presentationOnly = false;
+        screen.presentationEpoch++;
+    }
+
+    private void expirePresentation(DedicatedScreen screen, int epoch) {
+        try (CleanupWork.Held held = lock()) {
+            if (screen.presentationEpoch != epoch || !ledger.contains(screen)
+                    || screen.session == null || screen.releasing) return;
+            boolean release = screen.presentationReady && screen.presentationOnly
+                    && !activeTurns.containsKey(screen.session) && agentControls(screen) && !screen.resumeRequired;
+            clearPresentation(screen);
+            if (release) turnEnded(screen.session);
+        }
     }
 
     /**
@@ -2074,7 +2139,9 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
         Ticket ticket = pending(session);
         if (ticket != null) withdraw(ticket);
         DedicatedScreen screen = own(session);
-        if (screen == null || (screen.resumeRequired && !evenTakenOver)) return null;
+        if (screen == null) return null;
+        clearPresentation(screen);
+        if (screen.resumeRequired && !evenTakenOver) return null;
         screen.releasing = true;
         screen.occupancy = null;
         screen.turnId = "";
@@ -2411,6 +2478,8 @@ final class DedicatedScreens implements PhoneExecutionScreens.Ledger {
                 .put("homePreviewEligible", screen.session != null && !screen.releasing)
                 .put("stopping", screen.stopping || screen.releasing)
                 .put("resumeRequired", screen.resumeRequired)
+                .put("presentationReady", screen.presentationReady)
+                .put("presentationRemainingMs", Math.max(0, screen.presentationUntil - clock.now()))
                 .put("canResume", screen.review == null && !screen.releasing
                         && !screen.controlOwner.equals("agent") && !screen.stopping)
                 .put("lastError", screen.cleanupError.isEmpty() ? screen.lastError : screen.cleanupError);

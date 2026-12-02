@@ -10,6 +10,8 @@ import java.util.concurrent.*;
 /** Version-pinned stdio client; owned by TaskBroker, never a second scheduler. */
 public final class CodexAppServer implements AutoCloseable {
     private static final int MAX_MESSAGE_CHARS = 8 * 1024 * 1024;
+    private static final String MESSAGE_TOO_LARGE = "A single assistant message exceeds the safety limit of 8 Mi characters";
+    private static final String INLINE_IMAGE_PREFIX = "data:image/";
     private static final Set<String> LIVE_TASK_FIELDS = Set.of("op", "action", "threadId", "taskId", "requestId", "text");
     private static final Set<String> LIVE_TASK_STATES = Set.of("queued", "running", "completed", "failed", "needs_user", "cancelled");
     private static final Set<String> LIVE_TERMINAL_STATES = Set.of("completed", "failed", "needs_user", "cancelled");
@@ -246,15 +248,68 @@ public final class CodexAppServer implements AutoCloseable {
 
     private static String readBoundedLine(BufferedReader stream) throws IOException {
         StringBuilder line = new StringBuilder();
+        boolean quoted = false, escaped = false;
         int value;
         while ((value = stream.read()) != -1) {
             if (value == '\n') return line.toString();
             if (value == '\r') continue;
             if (line.length() >= MAX_MESSAGE_CHARS)
-                throw new IOException("A single assistant message exceeds the safety limit of 8 Mi characters");
+                throw new IOException(MESSAGE_TOO_LARGE);
+            if (!quoted && value == '"' && imageUrlValue(line) && discardInlineImage(stream)) {
+                // The broker displays history and receipts. The runtime keeps the full images for the model.
+                if (line.length() > MAX_MESSAGE_CHARS - 2)
+                    throw new IOException(MESSAGE_TOO_LARGE);
+                line.append("\"\"");
+                continue;
+            }
             line.append((char) value);
+            if (escaped) escaped = false;
+            else if (quoted && value == '\\') escaped = true;
+            else if (value == '"') quoted = !quoted;
         }
         return line.length() == 0 ? null : line.toString();
+    }
+
+    private static boolean imageUrlValue(StringBuilder line) {
+        int colon = previousNonWhitespace(line, line.length() - 1);
+        if (colon < 0 || line.charAt(colon) != ':') return false;
+        int end = previousNonWhitespace(line, colon - 1);
+        return endsWithKey(line, end, "\"imageUrl\"")
+                || endsWithKey(line, end, "\"image_url\"") || endsWithKey(line, end, "\"url\"");
+    }
+
+    private static int previousNonWhitespace(StringBuilder line, int index) {
+        while (index >= 0 && (line.charAt(index) == ' ' || line.charAt(index) == '\t')) index--;
+        return index;
+    }
+
+    private static boolean endsWithKey(StringBuilder line, int end, String key) {
+        int start = end - key.length() + 1;
+        if (start < 0) return false;
+        for (int i = 0; i < key.length(); i++) if (line.charAt(start + i) != key.charAt(i)) return false;
+        int before = previousNonWhitespace(line, start - 1);
+        return before >= 0 && (line.charAt(before) == '{' || line.charAt(before) == ',');
+    }
+
+    /** Drop inline image bytes before they can consume the history response budget. */
+    private static boolean discardInlineImage(BufferedReader stream) throws IOException {
+        stream.mark(INLINE_IMAGE_PREFIX.length());
+        for (int i = 0; i < INLINE_IMAGE_PREFIX.length(); i++) {
+            if (stream.read() != INLINE_IMAGE_PREFIX.charAt(i)) {
+                stream.reset();
+                return false;
+            }
+        }
+        boolean escaped = false;
+        // Keep a ceiling on one image value as well, including an unterminated value.
+        for (int size = INLINE_IMAGE_PREFIX.length(); size <= MAX_MESSAGE_CHARS; size++) {
+            int value = stream.read();
+            if (value == -1 || value == '\n') throw new IOException("Unterminated inline image in assistant output");
+            if (escaped) escaped = false;
+            else if (value == '\\') escaped = true;
+            else if (value == '"') return true;
+        }
+        throw new IOException(MESSAGE_TOO_LARGE);
     }
 
     private synchronized void send(JSONObject value) throws Exception {

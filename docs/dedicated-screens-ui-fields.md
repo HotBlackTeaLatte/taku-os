@@ -6,6 +6,7 @@ Design dated 2026-11-05, **partially implemented** (see updates below). Branch `
 
 | Date | Change |
 | --- | --- |
+| 11-26 | Opt-in `taku_phone.show_background` opens the public exact-lease viewer. Successful completion can retain the existing Apps until a bounded presentation deadline; `presentationReady`, `presentationRemainingMs` and `status=ready` expose this state. This source change has host coverage; emulator, device and ROM acceptance are pending. |
 | 11-06 | One screen counts as one task, with one card per row |
 | 11-07 | `list` adds top-level `limits`: accepted `configure` ranges, used by settings for limit choices |
 | 11-07 | `waitReason.text` follows system language: Chinese for Chinese systems, English otherwise |
@@ -19,6 +20,17 @@ Design dated 2026-11-05, **partially implemented** (see updates below). Branch `
 Implemented fields include `mainThreadId`, `taskTitle`, `packageName`, `status`, `waitReason`, `controlOwner`, `controlRevision`, `canResume`, and `limits`. The status table below lists all current values. If the broker cannot query Codex, `mainThreadId` initially falls back to the screen's `threadId`.
 
 Each conversation that uses the phone gets one background screen. A successful **Return & continue** turn, an app-open turn without later screen actions, or a read-only follow-up can leave the workspace `ready`. The Home preview shows the top app on the shared display. With `jevCloseEnabled` on, the broker keeps the workspace unless it receives a current close decision for the entire screen. Jev runs only if the Taku AI Jev switch is also on and a route is configured. Manual closure and app policy still apply.
+
+`presentationReady:true` means the native turn completed successfully while a
+requested presentation deadline was still valid. `presentationRemainingMs` is
+the nonnegative time remaining on that request, not an inactivity timeout.
+An explicit hold can keep a workspace until its deadline (10–1800 seconds,
+default 600). Expiry leaves active turns, user control and independently retained workspaces intact.
+Neither field proves App login, business success or actual visible rendering.
+These fields are read from the same dedicated-screen ledger through public
+`workspaces/list`, the frontend gateway and the native tools. Preview launch
+uses the public `workspaces/preview` validation and does not grant input.
+The viewer opens only while Android user 0 is in the foreground.
 
 ## Interface
 

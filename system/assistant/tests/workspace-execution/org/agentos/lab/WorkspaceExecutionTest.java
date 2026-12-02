@@ -184,12 +184,18 @@ public final class WorkspaceExecutionTest {
             check(historic.getBoolean("accepted")&&!historic.has("targetThreadId")&&oldBackend.dispatches.get()==0,"legacy receipt keeps an unknown target and is never replayed");
         }
     }
+    private static JSONObject phoneTool(String name) throws Exception {
+        JSONObject namespace = PhoneNativeTools.definitions().getJSONObject(0);
+        check(namespace.getString("name").equals("taku_phone"), "inspect the actual model-visible phone tool namespace");
+        JSONArray tools = namespace.getJSONArray("tools");
+        for (int i = 0; i < tools.length(); i++) {
+            JSONObject tool = tools.getJSONObject(i);
+            if (tool.optString("name").equals(name)) return tool;
+        }
+        throw new AssertionError(name + " is not registered");
+    }
     static void requestAppsContract()throws Exception {
-        JSONArray namespaces=PhoneNativeTools.definitions();JSONObject namespace=namespaces.getJSONObject(0);
-        check(namespace.getString("name").equals("taku_phone"),"inspect the actual model-visible phone tool namespace");
-        JSONObject request=null;JSONArray tools=namespace.getJSONArray("tools");
-        for(int i=0;i<tools.length();i++)if(tools.getJSONObject(i).optString("name").equals("request_apps"))request=tools.getJSONObject(i);
-        check(request!=null,"request_apps is still registered");
+        JSONObject request=phoneTool("request_apps");
         String description=request.getString("description");
         check(description.contains("normally releases your screen and Apps"),"tool description explains default cleanup");
         check(description.contains("Opening an App without later screen actions")
@@ -200,9 +206,30 @@ public final class WorkspaceExecutionTest {
         check(required.length()==2&&schema.getJSONObject("properties").has("packages")&&schema.getJSONObject("properties").has("taskTitle")
                 &&!schema.getBoolean("additionalProperties"),"description change preserves the existing request input contract");
     }
+    static void notebookRecallContract() throws Exception {
+        JSONObject schema = phoneTool("notebook_recall").getJSONObject("inputSchema");
+        JSONObject properties = schema.getJSONObject("properties");
+        JSONObject aliases = properties.getJSONObject("queryAliases");
+        JSONObject purpose = properties.getJSONObject("purpose");
+        check(schema.getJSONArray("required").length() == 0 && aliases.getInt("maxItems") == 3
+                && purpose.getJSONArray("enum").getString(0).equals("pose_reference"),
+                "general and pose recall keep their optional inputs");
+        check(aliases.getString("description").contains("pose_reference")
+                && purpose.getString("description").contains("queryAliases"),
+                "model sees which inputs cannot be combined");
+        for (Object invalidAliases : List.of(new JSONArray().put("portrait"), new JSONArray(), JSONObject.NULL)) {
+            JSONObject args = new JSONObject().put("purpose", "pose_reference").put("query", "portrait")
+                    .put("queryAliases", invalidAliases);
+            JSONObject reply = PhoneNativeTools.execute(new JSONObject()
+                    .put("tool", "notebook_recall").put("arguments", args));
+            check(!reply.getBoolean("success") && reply.getJSONArray("contentItems").getJSONObject(0)
+                    .getString("text").equals("INVALID_ARGUMENT"),
+                    "pose recall rejects aliases before calling Android");
+        }
+    }
     public static void main(String[] args)throws Exception {
         duplicatesAndConcurrency();textIdentityAndSteer();utf8ReceiptRecovery();definiteFailures();uncertaintyAndRestart();lateAcknowledgement();imageEvidence();invalidRequests();
-        deliveryTargetIdentity();requestAppsContract();
+        deliveryTargetIdentity();requestAppsContract();notebookRecallContract();
         System.out.println("WorkspaceExecutionTest: "+checks+" checks passed (host only; no device/model/business acceptance)");
     }
 }
