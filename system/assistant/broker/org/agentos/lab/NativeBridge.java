@@ -190,6 +190,7 @@ final class NativeBridge {
    case "skillCredential":answer=SkillCredentials.control(input);break;
    case "workspaceTextFiles":answer=WorkspaceTextFiles.control(input);break;
    case "memory":answer=MemoryBridge.control(input);break;
+   case "proactiveEvents":if(uid!=0&&uid!=1000&&uid!=2000)throw new SecurityException("PERMISSION_DENIED");answer=ProactiveEvents.shared().control(input);break;
    case "imeReplies":answer=ImeReplies.control(input,uid);break;
    case "systemAi":answer=SystemAi.control(input);break;
    case "byok":answer=byok.control(input);break;
@@ -497,7 +498,7 @@ final class NativeBridge {
     DedicatedScreensOnDevice.shared().asked(params.optString("threadId"),shown.optString(confirmation?"title":"question"),shown.optString("returnTo"));
     String key=UUID.randomUUID().toString();requests.put(key,new JSONObject().put("key",key).put("id",event.get("id")).put("method",confirmation?"phone/confirmAction":"phone/askUser").put("params",snapshot));return;
    }
-   boolean observation=tool.endsWith("device_info")||matchesTool(tool,"screen_status")||matchesTool(tool,"inspect_uber_upcoming")||tool.endsWith("observe_background")||tool.endsWith("memory_search")||tool.endsWith("memory_get")||matchesTool(tool,"notebook_recall")||matchesTool(tool,"notebook_read_video")||matchesTool(tool,"notebook_lists")||matchesTool(tool,"notebook_query")||matchesTool(tool,"apps")||(matchesTool(tool,"matter")&&params.optJSONObject("arguments")!=null&&params.getJSONObject("arguments").optString("action").equals("read"))||(matchesTool(tool,"audio")&&params.optJSONObject("arguments")!=null&&(params.getJSONObject("arguments").optString("action").equals("capabilities")||params.getJSONObject("arguments").optString("operation").equals("status")));
+   boolean observation=tool.endsWith("device_info")||matchesTool(tool,"screen_status")||matchesTool(tool,"inspect_uber_upcoming")||tool.endsWith("observe_background")||tool.endsWith("memory_search")||tool.endsWith("memory_get")||matchesTool(tool,"notebook_recall")||matchesTool(tool,"notebook_read_video")||matchesTool(tool,"notebook_lists")||matchesTool(tool,"notebook_query")||matchesTool(tool,"apps")||(matchesTool(tool,"matter")&&params.optJSONObject("arguments")!=null&&params.getJSONObject("arguments").optString("action").equals("read"))||(matchesTool(tool,"events")&&ProactiveEvents.observation(params.optJSONObject("arguments")))||(matchesTool(tool,"audio")&&params.optJSONObject("arguments")!=null&&(params.getJSONObject("arguments").optString("action").equals("capabilities")||params.getJSONObject("arguments").optString("operation").equals("status")));
    if(surf!=null)observation=!surf.request().action().write;
    if(!observation&&mode.equals("readOnly")){server.nativeReply(event.get("id"),PhoneNativeTools.failure("This conversation is read-only; the phone operation was blocked"));return;}
    if(!observation&&hasPhoneQuestion(params.optString("threadId"))){server.nativeReply(event.get("id"),surf==null?PhoneNativeTools.failure("Wait for the user to handle the current confirmation before continuing phone operations"):PhoneSurf.toolResult(PhoneSurf.error("PERMISSION_DENIED","Wait for the current confirmation before another Surf write")));return;}
@@ -511,6 +512,7 @@ final class NativeBridge {
   String key=UUID.randomUUID().toString();requests.put(key,new JSONObject().put("key",key).put("id",event.get("id")).put("method",method).put("params",params));
  } }
  private static String phoneApprovalReason(String tool,JSONObject args){
+  if(matchesTool(tool,"events"))return "Allow publishing this conversation event to other conversations that subscribed to it?";
   if(matchesTool(tool,"surf"))return "Allow Surf action "+(args==null?"":args.optString("action"))+" with the displayed arguments on this exact screen allocation?";
   if(matchesTool(tool,"prepare_foreground_draft"))return "Allow preparing a draft in the current conversation input field without sending it?";
   if(matchesTool(tool,"notebook_open"))return args!=null&&args.optString("destination").equals("source")

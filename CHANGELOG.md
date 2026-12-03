@@ -4,6 +4,8 @@ Versioned, user-facing records. Source-project versions are distinct from ROM re
 
 ## Unreleased
 
+- Add the proactive event bus to the task service. Conversations subscribe to event sources with immediate, batched or silent delivery, one-shot waits and cron schedules; due events become ordinary queued tasks, while bindings an Agent creates ask before each run. Events reach the model as bounded, untrusted Harness context. Manage bindings with `events/*` or the Agent's `events` tool.
+
 - Keep model connection switches and composer send reservation in one synchronization boundary; after a lost switch response, reconcile the connection before accepting another send.
 
 - Restore a failed spoken menu request into the shared input draft, so Edit contains the transcription after a busy rejection or expired photo. Existing user drafts remain intact; a busy menu can still be retried with its photo after the current turn ends.

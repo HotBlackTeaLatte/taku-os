@@ -24,6 +24,7 @@ These are the engineering docs for this repository. To install Taku OS or learn 
 
 - [Agent harness](agent-harness.md)
 - [Agent open access](agent-open-access.md)
+- [Proactive event bus](proactive-event-bus.md): conversation bindings, delivery cadences, waits, cron, proposals and untrusted Harness context.
 - [Notebook reference interface](notebook-reference.md): exact-source recall, image reference grants, public X video samples and built-in Figma motion skill.
 - [Extensibility](extensibility.md)
 - [Plugins](plugins/README.md)

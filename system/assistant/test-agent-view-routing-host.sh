@@ -19,6 +19,12 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/AiPolicy.java \
  system/assistant/broker/org/agentos/lab/WorkspaceTextFiles.kt \
  system/assistant/broker/org/agentos/lab/SessionRemovalRuntime.java \
+ system/assistant/broker/org/agentos/lab/ProactiveCron.java \
+ system/assistant/broker/org/agentos/lab/ProactiveEventBus.java \
+ system/assistant/broker/org/agentos/lab/ProactiveEventContext.java \
+ system/assistant/broker/org/agentos/lab/ProactiveEventJobs.java \
+ system/assistant/broker/org/agentos/lab/ProactiveEventStore.java \
+ system/assistant/broker/org/agentos/lab/ProactiveEvents.java \
  system/assistant/broker/org/agentos/lab/SessionRemovals.java \
  system/assistant/broker/org/agentos/lab/CleanupWork.java \
  system/assistant/broker/org/agentos/lab/WorkspaceAdmissions.java \

@@ -26,7 +26,9 @@ public final class AgentOpenAccessPolicy {
                 || method.startsWith("composer/") || method.startsWith("skills/")
                 || method.startsWith("capture/") || method.startsWith("jev/")
                 || method.startsWith("account/login/") || method.startsWith("dining/poll/")
-                || method.startsWith("taku_account/") || method.startsWith("taku_account_");
+                || method.startsWith("taku_account/") || method.startsWith("taku_account_")
+                // Event bindings can let an event start an agent turn, and buffers hold outside content.
+                || method.startsWith("events/");
         return ROOT_METHODS.contains(method) || sensitiveFamily && !CONTROL_READS.contains(method)
                 ? "taku.root" : "taku.control";
     }

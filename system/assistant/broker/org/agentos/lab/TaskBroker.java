@@ -218,6 +218,9 @@ public final class TaskBroker {
         write(new File(ROOT, "broker.pid"), Integer.toString(Process.myPid()));
         recoverInterrupted();
         retirePanelCapabilities();
+        // Before the native socket: agent tools and the user surface may use the bus as soon as they are served.
+        // The bus runs its own one-second timer, since this loop is blocked while a task runs.
+        ProactiveEvents.install(new File(ROOT, "events"), TASKS, TaskBroker::notifyUser);
         AccountBridge.start();
         NativeBridge.start();
         // Taku Credits is optional: its relay must never keep the native socket, Magpie sync or the
