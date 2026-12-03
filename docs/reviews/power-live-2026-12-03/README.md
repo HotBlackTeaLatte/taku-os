@@ -23,8 +23,10 @@ was applied. The locked case used a disposable test PIN and real keyguard.
 | Unlocked, Settings opened | 6 | 10234 | 3 | 32000 | 8 | true | false |
 | Locked | 6 | 10234 | 3 | 32000 | 8 | true | false |
 
-Raw observations are in `wiu.log`. The corrected AVD's crash buffer was empty;
-SurfaceFlinger remained PID 505. The first AVD was invalid: command-line tools
+Raw observations are in `wiu.log`. The corrected AVD's crash buffer contained
+two earlier startup failures (SystemUI telephony `DeadObjectException` at 16:44
+and Google Play service disconnection at 16:45), before the 16:47 probe runs.
+No probe-process failure was present; SurfaceFlinger remained PID 505. The first AVD was invalid: command-line tools
 19.0 wrote `target=android-0` for API 37.0 and the guest crashed in
 `RegionSampling / mapper.ranchu / hasReadColorBufferDma`. Recreating with tools
 22.0 produced `target=android-37.0` and removed the crash, without graphics
