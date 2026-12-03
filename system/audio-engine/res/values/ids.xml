@@ -28,6 +28,11 @@
  <item type="id" name="audio_wake_pause"/>
  <item type="id" name="audio_live_lock_wake"/>
  <item type="id" name="audio_live_standby_timeouts"/>
+ <item type="id" name="audio_live_proactive_style"/>
+ <item type="id" name="audio_live_proactive_state"/>
+ <item type="id" name="audio_live_proactive_cooldown"/>
+ <item type="id" name="audio_live_proactive_max"/>
+ <item type="id" name="audio_live_proactive_dwell"/>
  <item type="id" name="audio_media"/>
  <item type="id" name="audio_call"/>
  <item type="id" name="audio_reading"/>

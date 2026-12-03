@@ -382,6 +382,8 @@ taku_call "$V" settings '{"action":"selectLiveProvider","profileId":"moss-live"}
 taku_call "$V" settings '{"action":"saveMossKey","key":"MOSS_API_KEY"}'
 taku_call "$V" settings '{"action":"removeMossKey"}'
 taku_call "$V" settings '{"action":"configureLiveStandby","enabled":true,"hotTimeoutSec":15,"coldTimeoutSec":60,"lockScreenWakeEnabled":true}'
+taku_call "$V" settings '{"action":"configureLiveProactive","style":"off"}'
+taku_call "$V" settings '{"action":"configureLiveProactive","cooldownSec":90,"maxPer10Min":2}'
 taku_call "$V" settings '{"action":"removeFalKey"}'
 ```
 
@@ -393,12 +395,15 @@ Use `$V`, method `settings`, JSON `action`. Supply only the fields listed for ea
 | `saveFalKey`, `saveLiveKey`, `saveMossKey` | `key` (trimmed 1–4096 characters, no internal whitespace, control characters or commas) |
 | `selectLiveProvider` | `profileId` (`moss-live`, `fal-grok` or `gemini-live`), effective on next open |
 | `configureLiveStandby` | booleans `enabled` and `lockScreenWakeEnabled`, integers `hotTimeoutSec` (5–120) and `coldTimeoutSec` (15–600) |
+| `configureLiveProactive` | any non-empty subset of `style` (`off`, `helpful` or `companion`), integers `cooldownSec` (15–300), `dwellMs` (1500–8000) and `maxPer10Min` (1–12); omitted fields keep their saved value |
 | `selectFalModel` | `model` from `fal.models`; needs a readable key |
 | `setAudioEnabled` | boolean `enabled`; disabling revokes managed sessions |
 | `configureReading`, `resetReading` | `language` (`zh-CN` or `en-US`); configure also needs `voiceId` (shipped choices, `LANG-local-N`) and `speed` (0.5–2.0) |
 | `configureDictation`, `resetDictation` | `scope:"assistant-entry"`; configure also requires `primaryProfileId`, `fallbackProfileId`, `language` |
 
 Dictation defaults to `zipformer`, null fallback, and `system` language. The other profile is `fal-whisper`. A fallback must differ from the primary, and any cloud route needs a readable key. `language` accepts `system/zh-CN/en-US`; unsupported system language returns `UNSUPPORTED_LANGUAGE`. Existing sessions retain their settings. Full chat dictation uses the same saved settings as the home entry (primary, fallback and language), so choosing `fal-whisper` applies there too.
+
+Proactive remarks (`configureLiveProactive`, Taku Audio page "Proactive remarks / 主動開口"): during an unlocked Live Talk that is sharing the screen, Taku may say one very short unprompted remark about the screen the user stays on, evaluated by the System AI vision model. It never runs while locked or without screen sharing. `style` is `off`, `helpful` (practical assistant, default) or `companion` (casual chat); `cooldownSec` is the minimum gap between remarks (default 45), `dwellMs` how long the screen must stay still before it is looked at (default 3000), `maxPer10Min` the spoken remarks allowed in any ten minutes (default 4). Each call updates only the fields it supplies and returns the full settings; an empty change, unknown field (including `enabled`), wrong type, non-integer number or out-of-range value returns `INVALID_ARGUMENT` and saves nothing. The same call from a host: `adb shell content call --uri content://org.agentos.audio.open-access --method settings --arg '{"action":"configureLiveProactive","style":"off"}'`. Ordinary third-party apps need a `taku.control` grant in `$Q` (`PERMISSION_DENIED` otherwise). Inside Live Talk the voice tool can switch only `style`; frequency is changed here or on the Taku Audio page.
 
 Read returns `enabled,audioEnabled,systemRevision,audioRevision,reading,dictation,fal,live`. `enabled` (global AI) is read-only here. Dictation backend rows expose availability reasons, processing location, languages and capture/drain limits. `fal` returns `configured,masked,model,models,realtimeAvailable:false,error`; configured means readable, not remotely validated. `KEY_UNREADABLE/MODEL_UNREADABLE` indicate saved-state problems. Replacing/removing keys retains model preference. This API starts no inference/capture and cannot return plaintext keys. Keep real keys out of conversations, task files, logs, Intents and shell history. Use the password field in `am start -n org.agentos.audio/.AudioHomeActivity` for real credentials. Errors include `INVALID_ARGUMENT`, `UNSUPPORTED_OPERATION`, `PROVIDER_NOT_CONFIGURED`, `SETTINGS_UNREADABLE`, `SETTINGS_NOT_SAVED`, `CONFIG_UNAVAILABLE`.
 
@@ -1055,7 +1060,13 @@ after Taku Audio accepted it; otherwise it fails with the engine's code (`INVALI
 starts waking, and you send the text again once `standbyState` is `active`). Call it off the main thread.
 `live-get` returns the same snapshot without changing anything, including `result.liveTalk.connection`
 (`phase`, `attempt`, `maxAttempts`, `rttMs`, `quality`, `uploadQueueBytes`), `error`, and `lastError`
-(retained across `closed`). Distinct failure codes include `PROVIDER_BILLING` (HTTP 402 / insufficient
+(retained across `closed`), and `result.liveTalk.proactive` for proactive screen remarks: `style`
+(the saved style), `available` (boolean: unlocked, screen shared, System AI on with an image model),
+`lastOutcome` and `lastReason` (the latest evaluation's result and reason code, or null),
+`spokenInWindow` and `evalsInWindow` (remarks spoken and screens evaluated in the last ten minutes),
+`consecutiveIgnores` (remarks in a row the user did not respond to; each doubles the cooldown up to
+300 s) and `cooldownUntilMs` (epoch ms before which no remark is spoken, or null). These are counters
+and codes only: never screenshots, screen text or what was said. Distinct failure codes include `PROVIDER_BILLING` (HTTP 402 / insufficient
 credits), `PROVIDER_AUTH_FAILED` (401/403), `PROVIDER_RATE_LIMITED` (429), `PROVIDER_NOT_CONFIGURED`,
 `PROVIDER_PROTOCOL_ERROR`, `CONNECT_TIMEOUT`, `NETWORK_FAILED`, `PERMISSION_DENIED`, `AEC_UNAVAILABLE`,
 `DEVICE_LOCKED`, and `BATTERY_LOW`. Transient post-connect network drops auto-reconnect up to 3 times per conversation
@@ -1145,7 +1156,7 @@ can be automatically replaced. If replacement is blocked, use the original chat.
 `voice-continue` requires an active hold. A handoff that cannot open the
 thread reports `THREAD_UNAVAILABLE`.
 
-Grok Voice uses the shared fal key. Gemini Live uses the separate key managed by `saveLiveKey` and `removeLiveKey`; MOSS-Live uses the separate key managed by `saveMossKey` and `removeMossKey`. Third-party apps cannot save or remove any voice key, even with a `taku.control` grant (`PERMISSION_DENIED`). Removing a key ends sessions that depend on it. Provider selection takes effect on the next open, including reconnect, with no automatic fallback. Until a provider is selected, a new device (or one with a MOSS key) uses `moss-live`, a device that already has a fal key keeps `fal-grok`, and one with only a Gemini key keeps `gemini-live`; the first key save stores that default. Settings `live.profileId` reports the selection and `live.configured` reports whether its key is readable. `live.gemini` and `live.moss` expose `configured`, `masked`, and `error` whichever provider is selected. `live.standby` reports `enabled`, `hotTimeoutSec`, `coldTimeoutSec` and `lockScreenWakeEnabled` (defaults true, 15, 60, true; an unreadable saved value reads as the defaults); the Taku Audio page shows the same switches and timing. Each error is null or `KEY_UNREADABLE`. Any provider can be selected before saving its key. Translation model selection is independent.
+Grok Voice uses the shared fal key. Gemini Live uses the separate key managed by `saveLiveKey` and `removeLiveKey`; MOSS-Live uses the separate key managed by `saveMossKey` and `removeMossKey`. Third-party apps cannot save or remove any voice key, even with a `taku.control` grant (`PERMISSION_DENIED`). Removing a key ends sessions that depend on it. Provider selection takes effect on the next open, including reconnect, with no automatic fallback. Until a provider is selected, a new device (or one with a MOSS key) uses `moss-live`, a device that already has a fal key keeps `fal-grok`, and one with only a Gemini key keeps `gemini-live`; the first key save stores that default. Settings `live.profileId` reports the selection and `live.configured` reports whether its key is readable. `live.gemini` and `live.moss` expose `configured`, `masked`, and `error` whichever provider is selected. `live.standby` reports `enabled`, `hotTimeoutSec`, `coldTimeoutSec` and `lockScreenWakeEnabled` (defaults true, 15, 60, true; an unreadable saved value reads as the defaults); the Taku Audio page shows the same switches and timing. `live.proactive` reports `style`, `cooldownSec`, `dwellMs` and `maxPer10Min` (defaults `helpful`, 45, 3000, 4; a malformed saved value reads as the defaults as a whole). `live.imageModelConfigured` is true when System AI binds an image model for the assistant (the `screen` scene); proactive remarks are unavailable when it is false or when top-level `enabled` (System AI) is false, and the Taku Audio page says so. Each error is null or `KEY_UNREADABLE`. Any provider can be selected before saving its key. Translation model selection is independent.
 
 ### Full chat dictation and reply playback
 

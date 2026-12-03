@@ -81,6 +81,7 @@ class AudioEngineService : Service(), LiveVideoHost {
         if(!geminiConfigured(next))runtime.revokeProfiles(setOf(AudioProfiles.LIVE_GEMINI),"PROVIDER_REMOVED")
         if(!mossConfigured(next))runtime.revokeProfiles(setOf(AudioProfiles.LIVE_MOSS),"PROVIDER_REMOVED")
         LiveStandbyPolicy.current=AudioLiveStandby.from(next.optJSONObject("live")?.optJSONObject("standby"))
+        LiveProactivePolicy.current=LiveProactiveConfig.from(next.optJSONObject("live")?.optJSONObject("proactive"))
         if(wakeArmed && (!LiveStandbyPolicy.current.alwaysOnWake || !next.optBoolean("enabled") || !next.optBoolean("audioEnabled")))disarmWake()
         for((binder,value) in clients.toMap()) {
             val uid=value.first.substringBefore(':').toInt()

@@ -165,7 +165,70 @@ final class AudioConfigBridge {
    throw new AudioConfigFailure("SETTINGS_UNREADABLE","Select the Live Talk provider again");
   JSONObject gemini=NativeBridge.byok.geminiSettings(),moss=NativeBridge.byok.mossSettings();
   boolean configured=(GEMINI_LIVE_PROFILE.equals(profileId)?gemini:MOSS_LIVE_PROFILE.equals(profileId)?moss:fal).getBoolean("configured");
-  return new JSONObject().put("profileId",profileId).put("configured",configured).put("gemini",gemini).put("moss",moss).put("standby",standby(audio));
+  return new JSONObject().put("profileId",profileId).put("configured",configured).put("gemini",gemini).put("moss",moss).put("standby",standby(audio))
+   .put("proactive",proactive(audio)).put("imageModelConfigured",imageModelConfigured());
+ }
+ private static final Set<String> PROACTIVE_KEYS=Set.of("style","cooldownSec","dwellMs","maxPer10Min");
+ private static final Set<String> PROACTIVE_STYLES=Set.of("off","helpful","companion");
+ private static final String[] PROACTIVE_INTS={"cooldownSec","dwellMs","maxPer10Min"};
+ private static final int[][] PROACTIVE_RANGES={{15,300},{1500,8000},{1,12}};
+ private static JSONObject proactiveDefaults()throws Exception {
+  return new JSONObject().put("style","helpful").put("cooldownSec",45).put("dwellMs",3000).put("maxPer10Min",4);
+ }
+ /** A whole-valued number within range, or null; the same rule as LiveProactiveConfig in the audio engine. */
+ private static Integer proactiveInt(Object value,int[] range){
+  if(!(value instanceof Number))return null;
+  Number n=(Number)value;
+  if(n.doubleValue()!=(double)n.intValue()||n.intValue()<range[0]||n.intValue()>range[1])return null;
+  return n.intValue();
+ }
+ /** Proactive screen remarks during Live Talk; the saved value, or the defaults as a whole when absent or malformed. */
+ static JSONObject proactive(JSONObject audio)throws Exception {
+  JSONObject saved=audio.optJSONObject("liveProactive");
+  if(saved==null)return proactiveDefaults();
+  Object style=saved.opt("style");
+  JSONObject result=new JSONObject().put("style",style);
+  for(int i=0;i<PROACTIVE_INTS.length;i++){
+   Integer value=proactiveInt(saved.opt(PROACTIVE_INTS[i]),PROACTIVE_RANGES[i]);
+   if(value==null)return proactiveDefaults();
+   result.put(PROACTIVE_INTS[i],value);
+  }
+  return style instanceof String&&PROACTIVE_STYLES.contains(style)?result:proactiveDefaults();
+ }
+ /** Strict partial update: at least one known key, each of the right type and range; otherwise nothing changes. */
+ static JSONObject proactiveUpdate(JSONObject current,JSONObject change)throws Exception {
+  if(change.length()==0)throw new AudioConfigFailure("INVALID_ARGUMENT","Provide style, cooldownSec, dwellMs or maxPer10Min");
+  for(Iterator<String> keys=change.keys();keys.hasNext();){
+   String key=keys.next();
+   if(!PROACTIVE_KEYS.contains(key))throw new AudioConfigFailure("INVALID_ARGUMENT","Unknown liveProactive field: "+key);
+  }
+  JSONObject next=new JSONObject(current.toString());
+  if(change.has("style")){
+   Object style=change.opt("style");
+   if(!(style instanceof String)||!PROACTIVE_STYLES.contains(style))throw new AudioConfigFailure("INVALID_ARGUMENT","style must be off, helpful or companion");
+   next.put("style",style);
+  }
+  for(int i=0;i<PROACTIVE_INTS.length;i++){
+   if(!change.has(PROACTIVE_INTS[i]))continue;
+   Integer value=proactiveInt(change.opt(PROACTIVE_INTS[i]),PROACTIVE_RANGES[i]);
+   if(value==null)throw new AudioConfigFailure("INVALID_ARGUMENT",PROACTIVE_INTS[i]+" must be an integer in "+PROACTIVE_RANGES[i][0]+".."+PROACTIVE_RANGES[i][1]);
+   next.put(PROACTIVE_INTS[i],value);
+  }
+  return next;
+ }
+ private static synchronized void configureProactive(JSONObject request)throws Exception {
+  JSONObject change=new JSONObject(request.toString());change.remove("op");change.remove("action");
+  JSONObject current;
+  try {current=audioSettings();current.getLong("revision");current.getJSONObject("profiles");}
+  catch(Exception unreadable){throw new AudioConfigFailure("SETTINGS_UNREADABLE","Saved voice settings cannot be read; no configuration was changed");}
+  JSONObject value=proactiveUpdate(proactive(current),change);
+  if(value.toString().equals(String.valueOf(current.optJSONObject("liveProactive"))))return;
+  current.put("liveProactive",value).put("revision",current.getLong("revision")+1);
+  SystemAi.save(new File(SystemAi.ROOT,"audio-settings.json"),current);changed();
+ }
+ /** System AI binds the assistant's image/vision model to the "screen" scene; proactive remarks evaluate the screen with it. */
+ private static boolean imageModelConfigured(){
+  try{return !MagpieSettings.binding("org.agentos.assistant","image").isBlank();}catch(Exception unreadable){return false;}
  }
  /** Stores the effective default provider before a voice key changes which default applies. */
  static synchronized void pinLiveDefault()throws Exception {
@@ -212,6 +275,7 @@ final class AudioConfigBridge {
     case "saveMossKey","removeMossKey":NativeBridge.byok.mossControl(request);break;
     case "configureWake":configureWake(request);break;
     case "configureLiveStandby":configureStandby(request);break;
+    case "configureLiveProactive":configureProactive(request);break;
     case "selectLiveProvider":selectLiveProvider(request.getString("profileId"));break;
     case "setAudioEnabled":SystemAi.control(new JSONObject().put("action","configure").put("patch",new JSONObject().put("audioEnabled",request.getBoolean("enabled"))));break;
     case "configureReading","resetReading":{
@@ -230,6 +294,8 @@ final class AudioConfigBridge {
  private static String settingsAction(JSONObject request)throws Exception {
   if(!"settings".equals(request.opt("op"))||!(request.opt("action") instanceof String))throw new AudioConfigFailure("INVALID_ARGUMENT","Invalid voice settings parameters");
   String action=request.getString("action");
+  // Partial update: any non-empty subset of its four keys; proactiveUpdate checks names, types and ranges.
+  if(action.equals("configureLiveProactive"))return action;
   Set<String> fields=switch(action){
    case "read","removeFalKey","removeLiveKey","removeMossKey"->Set.of("op","action");
    case "saveFalKey","saveLiveKey","saveMossKey"->Set.of("op","action","key");

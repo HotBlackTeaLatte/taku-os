@@ -30,7 +30,13 @@ final class ByokProviders {
   JSONObject liveCredential() { throw new AssertionError("credential read"); }
   JSONObject mossCredential() { throw new AssertionError("credential read"); }
 }
-final class MagpieSettings { static String binding(String app, String type) { return ""; } }
+final class MagpieSettings {
+  /** Route bound to the assistant's image role (the System AI "screen" scene); empty means no image model. */
+  static String assistantImage = "";
+  static String binding(String app, String type) {
+    return "org.agentos.assistant".equals(app) && "image".equals(type) ? assistantImage : "";
+  }
+}
 final class AudioTextTranslation {
   static JSONObject prepare() { throw new AssertionError("translation"); }
   static JSONObject translate(JSONObject request) { throw new AssertionError("translation"); }

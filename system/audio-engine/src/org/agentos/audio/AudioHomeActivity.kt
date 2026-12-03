@@ -46,6 +46,11 @@ class AudioHomeActivity : Activity() {
     private lateinit var wakePause: TextView
     private lateinit var lockWake: Switch
     private lateinit var standbyTimeouts: TextView
+    private lateinit var proactiveStyle: TextView
+    private lateinit var proactiveState: TextView
+    private lateinit var proactiveCooldown: TextView
+    private lateinit var proactiveMax: TextView
+    private lateinit var proactiveDwell: TextView
     private lateinit var refresh: TextView
     private lateinit var ui: AudioUi
 
@@ -137,6 +142,32 @@ class AudioHomeActivity : Activity() {
             }.show()
         }
         standbyTimeouts = ui.action(live, ui.s("audio_home_live_standby_timeouts"), "audio_live_standby_timeouts") { selectStandbyTimeouts() }
+        ui.rule(live)
+        ui.add(live, ui.text(ui.s("audio_home_proactive"), 16, AudioUi.INK, true), 14, 6)
+        ui.add(live, ui.text(ui.s("audio_home_proactive_summary"), 12), bottom = 8)
+        proactiveState = ui.text("", 12).apply { id = ui.id("audio_live_proactive_state") }
+        ui.add(live, proactiveState, bottom = 10)
+        proactiveStyle = ui.action(live, ui.s("audio_home_proactive"), "audio_live_proactive_style") {
+            val current = snapshot?.live?.proactive ?: return@action
+            selectProactive(ui.s("audio_home_proactive"), LiveProactiveConfig.STYLES, current.style, ::proactiveStyleName) {
+                AudioSettingsCommand.ConfigureLiveProactive(style = it)
+            }
+        }
+        proactiveCooldown = ui.action(live, ui.s("audio_home_proactive_cooldown"), "audio_live_proactive_cooldown") {
+            val current = snapshot?.live?.proactive ?: return@action
+            selectProactive(ui.s("audio_home_proactive_cooldown"), listOf(15, 30, 45, 90, 180, 300), current.cooldownSec,
+                { ui.s("audio_home_proactive_cooldown_value", it) }) { AudioSettingsCommand.ConfigureLiveProactive(cooldownSec = it) }
+        }
+        proactiveMax = ui.action(live, ui.s("audio_home_proactive_max"), "audio_live_proactive_max") {
+            val current = snapshot?.live?.proactive ?: return@action
+            selectProactive(ui.s("audio_home_proactive_max"), listOf(1, 2, 4, 6, 8, 12), current.maxPer10Min,
+                { ui.s("audio_home_proactive_max_value", it) }) { AudioSettingsCommand.ConfigureLiveProactive(maxPer10Min = it) }
+        }
+        proactiveDwell = ui.action(live, ui.s("audio_home_proactive_dwell"), "audio_live_proactive_dwell") {
+            val current = snapshot?.live?.proactive ?: return@action
+            selectProactive(ui.s("audio_home_proactive_dwell"), listOf(1500, 3000, 5000, 8000), current.dwellMs,
+                { ui.s("audio_home_proactive_dwell_value", seconds(it)) }) { AudioSettingsCommand.ConfigureLiveProactive(dwellMs = it) }
+        }
 
         ui.section(root, "Recordings")
         val recordings = ui.card(root)
@@ -319,6 +350,21 @@ class AudioHomeActivity : Activity() {
         standbyTimeouts.text = standbySettings?.let { ui.s("audio_home_live_standby_timeouts_value", it.hotTimeoutSec, it.coldTimeoutSec) }
             ?: ui.s("audio_home_live_standby_timeouts")
         standbyTimeouts.isEnabled = editable && standbySettings?.enabled == true
+        val proactive = live?.proactive
+        proactiveState.text = when {
+            current == null || proactive == null -> ui.s("audio_home_proactive_pending")
+            !current.enabled -> ui.s("audio_home_proactive_unavailable_system")
+            live?.imageModelConfigured != true -> ui.s("audio_home_proactive_unavailable_image")
+            !proactive.enabled -> ui.s("audio_home_proactive_off_state")
+            else -> ui.s("audio_home_proactive_ready")
+        }
+        proactiveState.setTextColor(if (current != null && (!current.enabled || live?.imageModelConfigured != true)) AudioUi.ORANGE else AudioUi.MUTED)
+        proactiveStyle.text = proactive?.let { ui.s("audio_home_proactive_value", proactiveStyleName(it.style)) } ?: ui.s("audio_home_proactive")
+        proactiveCooldown.text = proactive?.let { ui.s("audio_home_proactive_cooldown_value", it.cooldownSec) } ?: ui.s("audio_home_proactive_cooldown")
+        proactiveMax.text = proactive?.let { ui.s("audio_home_proactive_max_value", it.maxPer10Min) } ?: ui.s("audio_home_proactive_max")
+        proactiveDwell.text = proactive?.let { ui.s("audio_home_proactive_dwell_value", seconds(it.dwellMs)) } ?: ui.s("audio_home_proactive_dwell")
+        proactiveStyle.isEnabled = editable && proactive != null
+        for (control in listOf(proactiveCooldown, proactiveMax, proactiveDwell)) control.isEnabled = editable && proactive?.enabled == true
         rendering = false
     }
 
@@ -388,6 +434,26 @@ class AudioHomeActivity : Activity() {
                 val (hot, cold) = choices[index]
                 if (hot != current.hotTimeoutSec || cold != current.coldTimeoutSec)
                     request(AudioSettingsCommand.ConfigureLiveStandby(current.copy(hotTimeoutSec = hot, coldTimeoutSec = cold)))
+            }.setNegativeButton(ui.s("audio_home_cancel"), null).show()
+    }
+
+    private fun proactiveStyleName(style: String): String = ui.s(when (style) {
+        "off" -> "audio_home_proactive_off"
+        "companion" -> "audio_home_proactive_companion"
+        else -> "audio_home_proactive_helpful"
+    })
+
+    private fun seconds(ms: Int): String = if (ms % 1000 == 0) (ms / 1000).toString() else String.format(java.util.Locale.ROOT, "%.1f", ms / 1000.0)
+
+    /** One-field `configureLiveProactive` write; a saved value outside the presets (set by an agent) stays listed. */
+    private fun <T> selectProactive(title: String, presets: List<T>, current: T, label: (T) -> String,
+        command: (T) -> AudioSettingsCommand.ConfigureLiveProactive) {
+        if (busy) return
+        val choices = if (current in presets) presets else presets + current
+        AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(choices.map(label).toTypedArray(), choices.indexOf(current)) { dialog, index ->
+                dialog.dismiss()
+                if (choices[index] != current) request(command(choices[index]))
             }.setNegativeButton(ui.s("audio_home_cancel"), null).show()
     }
 
