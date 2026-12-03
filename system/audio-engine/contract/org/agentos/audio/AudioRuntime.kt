@@ -19,7 +19,9 @@ class AudioRuntime(private val clock: ()->Long = {System.nanoTime()/1_000_000},
         var released: Boolean = false, var restored: Boolean = true, var endReason: String = "", var completion: String = "unknown",
         var finishRequested: Boolean = false, var interrupted: Boolean = false, var nextChunk: Long = 0,
         val recentChunks: LinkedHashMap<Long,String> = linkedMapOf(),
-        var drainDeadline: Long? = null, var cancelDeadline: (()->Unit)? = null)
+        var drainDeadline: Long? = null, var cancelDeadline: (()->Unit)? = null,
+        /** Last Live connect breakdown; kept apart from [latest] so levels never overwrite it and it survives Closed. */
+        var connectTiming: Map<String,Any?>? = null)
     private val entries = linkedMapOf<String, Entry>()
     private var nextId = 0L
     private var active: String? = null
@@ -129,7 +131,10 @@ class AudioRuntime(private val clock: ()->Long = {System.nanoTime()/1_000_000},
                     if(entry.phase in listOf(AudioPhase.Running,AudioPhase.Draining))publish(entry,AudioEvent(entry.id,++entry.sequence,entry.phase,"Playback",chunkIndex=index,playbackState=state,frames=frames,sampleRate=rate,nonSilent=nonSilent,direction=direction))
                 }
                 override fun live(event: LiveAudioEvent) = synchronized(this@AudioRuntime) {
-                    if(entry.request.purpose=="LIVE_TALK" && entry.phase==AudioPhase.Running)
+                    if(entry.request.purpose!="LIVE_TALK")return@synchronized
+                    if(event is LiveAudioEvent.Connection && event.timings!=null)entry.connectTiming=event.timings
+                    // Connection progress (and a failed connect's timings) is observable before the session runs.
+                    if(entry.phase==AudioPhase.Running || event is LiveAudioEvent.Connection && entry.phase in listOf(AudioPhase.Preparing,AudioPhase.Ready))
                         publish(entry,AudioEvent(entry.id,++entry.sequence,entry.phase,"Live",live=event))
                 }
                 override fun interrupted() = synchronized(this@AudioRuntime) {
@@ -199,6 +204,7 @@ class AudioRuntime(private val clock: ()->Long = {System.nanoTime()/1_000_000},
         return AudioResourceState(true,e.request.purpose,e.request.profileId,e.phase,e.owner==owner,previousRestoreConfirmed)
     }
     @Synchronized fun status(owner: String,id: String): AudioEvent = owned(owner,id).latest!!
+    @Synchronized fun connectTiming(owner: String,id: String): Map<String,Any?>? = owned(owner,id).connectTiming
     @Synchronized fun drainTimeoutMs(owner: String,id: String): Long = drainTimeout(owned(owner,id))
     @Synchronized fun drainDeadlineMonotonicMs(owner: String,id: String): Long? = owned(owner,id).drainDeadline
     @Synchronized fun dictationMetadata(owner: String,id: String): DictationSessionMetadata? = owned(owner,id).dictation

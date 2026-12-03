@@ -17,11 +17,17 @@ internal class LiveAudioIo(context: Context, failure: AtomicReference<String?>, 
     fun localSpeechStarted(); fun localSpeechMayEnd(): Boolean; fun speechChanged(active: Boolean)
     fun remember(turn: LiveOutputTurn); fun chunkPlayed(ack: PlaybackChunkAck); fun turnPlayed(turn: LiveOutputTurn)
   }
-  var active = false; var speaking = false
+  var active = false; var speaking = false; var prepared = false; var capturing = false
+  var outputRate = rate; var prepares = 0; var reconfigures = 0; var released = 0
+  var routeMs: Long? = null; var recordAecMs: Long? = null; var trackMs: Long? = null
   val outputs = ArrayDeque<LiveOutputTurn>()
   val capturedFrames = 0L; val uploadedFrames = 0L; val playbackFrames = 0L
-  fun start() { active = true }; fun resumeClock() {}; fun stopNow() {}; fun capture() {}; fun play() {}
-  fun release(): Boolean { active = false; return true }; fun clear() { outputs.clear() }
+  fun prepare() { check(!prepared) { "prepared twice" }; prepared = true; active = true; prepares++; routeMs = 5; recordAecMs = 7; trackMs = 3 }
+  fun startCapture() { if(!prepared) prepare(); capturing = true }
+  fun reconfigureOutputRate(rate: Int) { if(rate != outputRate) { check(!capturing) { "rate change after capture" }; outputRate = rate; reconfigures++ } }
+  fun start() { if(!prepared) prepare(); startCapture() }
+  fun resumeClock() {}; fun stopNow() {}; fun capture() {}; fun play() {}
+  fun release(): Boolean { active = false; prepared = false; capturing = false; released++; return true }; fun clear() { outputs.clear() }
   fun setSpeech(value: Boolean) { speaking = value; listener.speechChanged(value) }
   fun stopPlayback(reason: String, turn: LiveOutputTurn?): Long { outputs.clear(); return 0L }
   fun enqueue(turn: LiveOutputTurn, data: ByteArray, ack: PlaybackChunkAck?) { turn.pendingBytes += data.size }
@@ -35,10 +41,14 @@ internal class LiveVideoIo(context: Context, private val listener: Listener) {
   fun requestKeyframe() {}; fun stop() {}; fun release() {}
   companion object { const val CAPTURE_VIDEO_OUTPUT = "android.permission.CAPTURE_VIDEO_OUTPUT" }
 }
-internal object EngineConfig { class Control(value: JSONObject): AutoCloseable {
-  fun execute(): JSONObject = error("No credentials or network are used by this harness")
-  override fun close() {}
-} }
+internal object EngineConfig {
+  /** A fixture key lets openConnection() run; no network is used (newWebSocket is a fake). */
+  var credential: String? = null
+  class Control(value: JSONObject): AutoCloseable {
+    fun execute(): JSONObject = credential?.let { JSONObject().put("key", it) } ?: error("No credentials or network are used by this harness")
+    override fun close() {}
+  }
+}
 internal object ModelResources { var ready = true; fun kwsReady(root: String) = ready; fun vadReady(root: String) = ready; fun root(context: Context) = ""; fun vadModel(root: String) = "" }
 internal class StandbyVadEngine(context: Context, model: String, onWake: (ByteArray) -> Unit, onPaused: (String?) -> Unit, keywords: List<String>? = null) {
   var taken=false; var expired=false; var blocked: String?=null

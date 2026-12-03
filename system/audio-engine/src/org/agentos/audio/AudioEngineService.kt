@@ -18,12 +18,15 @@ class AudioEngineService : Service(), LiveVideoHost {
     private val main = Handler(Looper.getMainLooper())
     private val clients = mutableMapOf<IBinder, Pair<String,IBinder.DeathRecipient>>()
     private var openingWakeCapture: StandbyVadEngine? = null
+    /** One HTTP client for every Live connection: DNS cache, pool and TLS resumption survive between sessions. */
+    @Volatile private var liveHttpCreated = false
+    private val liveHttp by lazy { liveHttpCreated = true; ConnectTimingTracker.sharedClient() }
     private val runtime = AudioRuntime(clock={SystemClock.elapsedRealtime()}) { request ->
         when (request.purpose) {
             "LIVE_TALK" -> when (request.profileId) {
                 AudioProfiles.LIVE_GEMINI -> GeminiLiveDriver(this, request)
                 AudioProfiles.LIVE_GROK -> GrokLiveDriver(this, request)
-                AudioProfiles.LIVE_MOSS -> MossLiveDriver(this, request, openingWakeCapture)
+                AudioProfiles.LIVE_MOSS -> MossLiveDriver(this, request, openingWakeCapture, liveHttp)
                 else -> throw AudioFailure("UNSUPPORTED_PROFILE", "Choose a Live Talk provider")
             }
             "SPEAK" -> KokoroDriver(this, request)
@@ -281,7 +284,8 @@ class AudioEngineService : Service(), LiveVideoHost {
         return packageManager.getPackagesForUid(uid)?.any { apps.optBoolean(it) } == true
     }
     private fun receive(message: Message) = receiveWithSnapshot(message,null)
-    private fun receiveWithSnapshot(message: Message,refreshed: JSONObject?) {
+    /** [refreshMs] is how long the synchronous settings read took, when one was needed. */
+    private fun receiveWithSnapshot(message: Message,refreshed: JSONObject?,refreshMs: Long?=null) {
         val reply = message.replyTo ?: return
         val requestId = message.data.getString("id","")
         try {
@@ -313,7 +317,12 @@ class AudioEngineService : Service(), LiveVideoHost {
                     }
                 }
             }
-            if(refreshed==null && (method=="audio.session.open" && params.optString("purpose","DICTATION") in setOf("DICTATION","LIVE_TALK") || method=="audio.capabilities" && (params.has("settingsScope") || params.optString("purpose")=="LIVE_TALK"))) {
+            // Live Talk trusts the subscribed configuration only when it already allows this caller and the
+            // provider is configured; a cached "not configured" or "disabled" is re-read so a key saved
+            // milliseconds ago is never refused from a stale snapshot.
+            val liveRequest=params.optString("purpose")=="LIVE_TALK" && (method=="audio.session.open" || method=="audio.capabilities" && !params.has("settingsScope"))
+            val liveCacheHit=refreshed==null && liveRequest && config.let{ it!=null && allowedConfig(uid,it) && liveConfigured(it) }
+            if(refreshed==null && !liveCacheHit && (method=="audio.session.open" && params.optString("purpose","DICTATION") in setOf("DICTATION","LIVE_TALK") || method=="audio.capabilities" && (params.has("settingsScope") || params.optString("purpose")=="LIVE_TALK"))) {
                 refresh(message,owner)
                 return
             }
@@ -390,7 +399,9 @@ class AudioEngineService : Service(), LiveVideoHost {
                     RecordingCapture.setBusy(this, runtime.microphoneBusy())
                     if(purpose=="LIVE_TALK")transitions.record("live","opened",if(isWake)"wake" else "request",id)
                     if((purpose=="SPEAK" || media || purpose=="LIVE_TALK") && runtime.status(owner,id).phase!=AudioPhase.Closed)speechSession=id
-                    sessionInfo(owner,id).put("generation",id).put("phase",runtime.status(owner,id).phase.name)
+                    sessionInfo(owner,id).put("generation",id).put("phase",runtime.status(owner,id).phase.name).apply {
+                        if(purpose=="LIVE_TALK")put("connectTiming",JSONObject().put("configCacheHit",refreshed==null).put("configRefreshMs",refreshMs ?: JSONObject.NULL))
+                    }
                 }
                 "audio.session.append" -> {
                     runtime.append(owner,params.getString("sessionId"),params.getLong("index"),params.getString("text"));JSONObject()
@@ -409,7 +420,9 @@ class AudioEngineService : Service(), LiveVideoHost {
                 "audio.live.context" -> {runtime.live(owner,params.getString("sessionId"),LiveAudioCommand.ContextNote(params.getString("text")));JSONObject()}
                 "audio.live.standby" -> {runtime.live(owner,params.getString("sessionId"),LiveAudioCommand.SetStandby(params.getString("mode"),params.optString("callId").ifBlank{null}));JSONObject()}
                 "audio.live.snapshot" -> { snapshot(reply,requestId,owner,params.getString("sessionId"));return }
-                "audio.session.status" -> { val id=params.getString("sessionId");val data=runtime.status(owner,id).json().getJSONObject("data");val info=sessionInfo(owner,id);info.keys().forEach{key->data.put(key,info.get(key))};data }
+                "audio.session.status" -> { val id=params.getString("sessionId");val data=runtime.status(owner,id).json().getJSONObject("data");val info=sessionInfo(owner,id);info.keys().forEach{key->data.put(key,info.get(key))}
+                    // Kept apart from the latest event: a Level never hides it, and a failed connect keeps it after Closed.
+                    runtime.connectTiming(owner,id)?.let{data.put("connectTiming",timingJson(it))};data }
                 else -> throw AudioFailure("METHOD_NOT_FOUND","Audio method is not implemented")
             }
             respond(reply,requestId,result)
@@ -426,8 +439,10 @@ class AudioEngineService : Service(), LiveVideoHost {
         val operation=EngineConfig.Control(JSONObject().put("op","read"))
         val pending=PendingRead(operation)
         pendingReads.getOrPut(binder){mutableSetOf()}.add(pending)
+        val began=SystemClock.elapsedRealtime()
         Thread({
             val result=runCatching{operation.use{it.execute()}}
+            val elapsed=SystemClock.elapsedRealtime()-began
             main.post {
                 pendingReads[binder]?.let { reads -> reads.remove(pending);if(reads.isEmpty())pendingReads.remove(binder) }
                 try {
@@ -436,7 +451,7 @@ class AudioEngineService : Service(), LiveVideoHost {
                         if(invalid!=null){releaseIfOpen(retained);respondFailure(reply,requestId,invalid)}
                         else result.fold({ snapshot ->
                         updateConfiguration(snapshot,updatePolicy=false)
-                        receiveWithSnapshot(retained,config)
+                        receiveWithSnapshot(retained,config,elapsed)
                     },{releaseIfOpen(retained);respondFailure(reply,requestId,it as? AudioFailure ?: AudioFailure("CONFIG_UNAVAILABLE","Audio configuration service unavailable"))})
                     } else releaseIfOpen(retained)
                 }finally{retained.recycle()}
@@ -720,5 +735,7 @@ class AudioEngineService : Service(), LiveVideoHost {
         pendingReads.remove(binder)?.forEach{it.operation.close()}
         clients.remove(binder)?.let { (owner,death) -> runtime.disconnect(owner); binder.unlinkToDeath(death,0) }
     }
-    override fun onDestroy() { transitions.record("engine","stopped",if(wakeArmed)"wake_armed" else "idle");destroying=true;disarmWake();endForeground();unregisterReceiver(hostClosed);cli.close();configuration.close(); runtime.revoke("SERVICE_STOPPED"); RecordingCapture.setBusy(this, runtime.microphoneBusy()); clients.keys.toList().forEach(::disconnect); super.onDestroy() }
+    override fun onDestroy() { transitions.record("engine","stopped",if(wakeArmed)"wake_armed" else "idle");destroying=true;disarmWake();endForeground();unregisterReceiver(hostClosed);cli.close();configuration.close(); runtime.revoke("SERVICE_STOPPED"); RecordingCapture.setBusy(this, runtime.microphoneBusy()); clients.keys.toList().forEach(::disconnect)
+        if(liveHttpCreated) { liveHttp.dispatcher.executorService.shutdown(); liveHttp.connectionPool.evictAll() }
+        super.onDestroy() }
 }

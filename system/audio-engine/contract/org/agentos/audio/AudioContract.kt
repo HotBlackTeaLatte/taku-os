@@ -53,9 +53,12 @@ sealed interface LiveAudioEvent {
     /**
      * Live connection phase and signal quality. [phase] is `connecting`, `handshaking` or
      * `connected`; [rttMs] is measured WebSocket ping/pong latency when available; [quality] is
-     * `good`, `fair`, `poor` or `unknown`.
+     * `good`, `fair`, `poor` or `unknown`. [timings] is the per-stage connect breakdown (monotonic
+     * milliseconds, `null` for a stage not reached or skipped by a reused connection); it is sent on
+     * the `connected` and `failed` phases and contains no credential, URL or speech.
      */
-    data class Connection(val phase: String, val rttMs: Int? = null, val quality: String = "unknown", val uploadQueueBytes: Long = 0L) : LiveAudioEvent
+    data class Connection(val phase: String, val rttMs: Int? = null, val quality: String = "unknown", val uploadQueueBytes: Long = 0L,
+        val timings: Map<String, Any?>? = null) : LiveAudioEvent
 }
 sealed interface LiveAudioCommand {
     data class Mute(val muted: Boolean) : LiveAudioCommand

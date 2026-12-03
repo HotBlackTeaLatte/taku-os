@@ -114,7 +114,22 @@ internal class LiveAudioIo(
     /** Fully written chunks awaiting playback, in write order; only these may be acknowledged. */
     private val inFlightChunks = ArrayDeque<InFlightChunk>()
 
+    /** A recorder exists (prepared or capturing); the legacy [start] path checks this. */
     val active get() = recorder != null
+    /** The recorder is actually recording (started by [startCapture]). */
+    val capturing get() = recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING
+    /** Route, focus, echo-cancelled recorder and output track exist; the microphone is not recording yet. */
+    val prepared get() = recorder != null && player != null
+    /** Current output track rate; [reconfigureOutputRate] changes it. */
+    var outputRate = outputSampleRate
+        private set
+    /** Milliseconds [prepare] spent on focus/mode/route, recorder + echo canceller, and the output track. */
+    var routeMs: Long? = null
+        private set
+    var recordAecMs: Long? = null
+        private set
+    var trackMs: Long? = null
+        private set
 
     /** Stops capture and output from any thread without waiting for the worker. */
     fun stopNow() {
@@ -125,8 +140,21 @@ internal class LiveAudioIo(
         } finally { lock.unlock() }
     }
 
+    /** Prepares and starts capture in one step (providers that do not overlap setup with the network). */
     fun start() {
+        if(!prepared) prepare()
+        startCapture()
+    }
+
+    /**
+     * Takes focus, the communication route, a hardware echo-cancelled recorder and the output track,
+     * without starting the recorder: no microphone indicator and no buffer that fills before the
+     * provider is ready. Runs on the owning worker only; [release] undoes every step taken.
+     */
+    fun prepare() {
+        check(!prepared) { "Live audio is already prepared" }
         if(!AcousticEchoCanceler.isAvailable()) throw AudioFailure("AEC_UNAVAILABLE", "This device cannot enable echo cancellation")
+        val began = SystemClock.elapsedRealtime()
         oldMode = manager.mode; oldDevice = manager.communicationDevice
         if(oldMode == AudioManager.MODE_IN_CALL || oldMode == AudioManager.MODE_IN_COMMUNICATION)
             throw AudioFailure("RESOURCE_BUSY", "A call is using audio resources")
@@ -142,23 +170,54 @@ internal class LiveAudioIo(
         routeDevice = selected.id
         manager.addOnCommunicationDeviceChangedListener(context.mainExecutor, deviceListener)
         deviceListenerAdded = true
+        val routed = SystemClock.elapsedRealtime()
+        routeMs = routed - began
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if(minimum <= 0) throw AudioFailure("CAPTURE_FAILED", "Microphone PCM format is unavailable")
         val capture = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(6400, minimum))
         recorder = capture
         if(capture.state != AudioRecord.STATE_INITIALIZED) throw AudioFailure("CAPTURE_FAILED", "Microphone could not initialize")
+        // Hardware echo cancellation only; no software canceller is substituted.
         echo = AcousticEchoCanceler.create(capture.audioSessionId)
         if(echo?.setEnabled(true) != AudioEffect.SUCCESS || echo?.enabled != true)
             throw AudioFailure("AEC_UNAVAILABLE", "Microphone echo cancellation could not be enabled")
-        val trackMinimum = AudioTrack.getMinBufferSize(outputSampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val recordReady = SystemClock.elapsedRealtime()
+        recordAecMs = recordReady - routed
+        player = buildTrack(outputRate)
+        trackMs = SystemClock.elapsedRealtime() - recordReady
+    }
+
+    private fun buildTrack(rate: Int): AudioTrack {
+        val trackMinimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if(trackMinimum <= 0) throw AudioFailure("PLAYBACK_FAILED", "Live output PCM format is unavailable")
         val track = AudioTrack.Builder().setAudioAttributes(attributes)
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(outputSampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(outputSampleRate / 5, trackMinimum)).build()
-        player = track
-        if(track.state != AudioTrack.STATE_INITIALIZED) throw AudioFailure("PLAYBACK_FAILED", "Live output could not initialize")
+            .setBufferSizeInBytes(maxOf(rate / 5, trackMinimum)).build()
+        if(track.state != AudioTrack.STATE_INITIALIZED) { runCatching { track.release() }; throw AudioFailure("PLAYBACK_FAILED", "Live output could not initialize") }
+        return track
+    }
+
+    /**
+     * Rebuilds only the output track when the provider negotiated a different rate; route, focus,
+     * recorder and echo canceller stay. Nothing may be queued yet (called before capture starts).
+     */
+    fun reconfigureOutputRate(rate: Int) {
+        if(rate == outputRate && player != null) return
+        check(pcm.isEmpty() && outputs.isEmpty()) { "Output rate changes only before playback" }
+        val previous = player
+        player = null
+        previous?.let { lock.withLock { runCatching { it.release() } } }
+        outputRate = rate
+        player = buildTrack(rate)
+    }
+
+    /** Starts the prepared recorder once the provider is ready. */
+    fun startCapture() {
+        if(!prepared) prepare()
+        val capture = recorder ?: return
+        val track = player ?: return
         lock.withLock {
             if(!allowed()) return
             capture.startRecording()
@@ -167,7 +226,7 @@ internal class LiveAudioIo(
         if(!allowed()) { stopNow(); return }
         voicedFrames = 0; quietFrames = 0; noiseRms = 100.0
         resumeClock()
-        Log.i("AudioLive", "captureReady monotonicMs=$lastCapture source=VOICE_COMMUNICATION rate=16000 aec=${echo?.enabled} captureBufferFrames=${capture.bufferSizeInFrames} outputBufferFrames=${track.bufferSizeInFrames} outputRate=$outputSampleRate playbackBoundMs=8000 uploadBoundBytes=48000")
+        Log.i("AudioLive", "captureReady monotonicMs=$lastCapture source=VOICE_COMMUNICATION rate=16000 aec=${echo?.enabled} captureBufferFrames=${capture.bufferSizeInFrames} outputBufferFrames=${track.bufferSizeInFrames} outputRate=$outputRate playbackBoundMs=8000 uploadBoundBytes=48000")
     }
 
     /** Restarts the capture stall clock after the worker intentionally paused capture (reconnect). */
@@ -241,7 +300,7 @@ internal class LiveAudioIo(
         if(bytes.size % 2 != 0) throw AudioFailure("PROVIDER_PROTOCOL_ERROR", "Live PCM is not aligned")
         val track = player ?: throw AudioFailure("PLAYBACK_FAILED", "Live output is unavailable")
         val pending = queuedBytes + (writtenFrames - playedFrames(track)).coerceAtLeast(0) * 2
-        if(pending + bytes.size > outputSampleRate * 2 * 8) throw AudioFailure("QUEUE_BACKLOG", "Live playback exceeds eight seconds")
+        if(pending + bytes.size > outputRate * 2 * 8) throw AudioFailure("QUEUE_BACKLOG", "Live playback exceeds eight seconds")
         if(bytes.isNotEmpty()) {
             queuedBytes += bytes.size; turn.pendingBytes += bytes.size
             pcm.addLast(PcmChunk(turn, bytes, ack))
@@ -298,7 +357,7 @@ internal class LiveAudioIo(
         }
         val pending = queuedBytes + (writtenFrames - played).coerceAtLeast(0) * 2
         val now = SystemClock.elapsedRealtime()
-        if(pending > outputSampleRate * 2 * 4) {
+        if(pending > outputRate * 2 * 4) {
             if(backlogSince == 0L) backlogSince = now
             if(now - backlogSince > 5000) throw AudioFailure("QUEUE_BACKLOG", "Live playback backlog persists")
         } else backlogSince = 0
@@ -343,7 +402,7 @@ internal class LiveAudioIo(
         if(turn == null || turn.startFrame < 0) return 0L
         val head = maxOf(turn.startFrame, turn.ackedFrame)
         val heard = (played - head).coerceIn(0L, (turn.endFrame - head).coerceAtLeast(0L))
-        return heard * 1000L / outputSampleRate
+        return heard * 1000L / outputRate
     }
 
     fun clear() { pcm.clear(); inFlightChunks.clear(); outputs.clear(); queuedBytes = 0 }

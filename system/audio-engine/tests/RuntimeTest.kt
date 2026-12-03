@@ -117,5 +117,28 @@ fun main() {
     segments.clear();segmenter.accept(ShortArray(3200){1000});check(segments.isEmpty());segmenter.finish();check(segments.single().pcm.size==3200)
     val overlap=CaptionOverlap();check(overlap.fresh("Hello world",false)=="Hello world");check(overlap.fresh("world again",true)=="again");check(overlap.fresh("again",false)=="again")
     val chinese=CaptionOverlap();chinese.fresh("我想喝咖啡",false);check(chinese.fresh("喝咖啡然后散步",true)=="然后散步")
+    // Live connect timings: progress reaches the client while Preparing, a failed connect keeps its
+    // breakdown after Closed, and later Level events never overwrite it.
+    val liveEvents=mutableListOf<AudioEvent>()
+    val liveRuntime=AudioRuntime { Driver().also { drivers.add(it) } }
+    val failedLive=liveRuntime.open("live",AudioRequest("LIVE_TALK",profileId=AudioProfiles.LIVE_MOSS),liveEvents::add)
+    val failing=drivers.last()
+    failing.sink.live(LiveAudioEvent.Connection("connecting"))
+    check(liveEvents.last().live==LiveAudioEvent.Connection("connecting") && liveEvents.last().phase==AudioPhase.Preparing)
+    failing.sink.live(LiveAudioEvent.Mic(false))
+    check(liveEvents.last().live is LiveAudioEvent.Connection) // non-connection events still wait for Running
+    val failedTimings=mapOf("credentialMs" to 12L,"dnsMs" to null,"ok" to false,"failure" to "NETWORK_FAILED")
+    failing.sink.live(LiveAudioEvent.Connection("failed",timings=failedTimings))
+    failing.sink.failed("NETWORK_FAILED");failing.sink.released()
+    check(liveRuntime.status("live",failedLive).phase==AudioPhase.Closed)
+    check(liveRuntime.connectTiming("live",failedLive)==failedTimings)
+    val okLive=liveRuntime.open("live",AudioRequest("LIVE_TALK",profileId=AudioProfiles.LIVE_MOSS),liveEvents::add)
+    val connecting=drivers.last()
+    connecting.sink.ready()
+    connecting.sink.live(LiveAudioEvent.Connection("connected",timings=mapOf("ok" to true,"totalEngineMs" to 640L)))
+    connecting.sink.level(.5f,1600)
+    check(liveRuntime.status("live",okLive).type=="Level")
+    check(liveRuntime.connectTiming("live",okLive)?.get("totalEngineMs")==640L)
+    println("PASS: Live connect timings published while Preparing, kept apart from Level and after a failed Closed")
     println("PASS: audio lifecycle, ownership, resource exclusion, cancellation, scoped revocation, restoration failures, request/chunk deduplication and bounded speech chunks")
 }

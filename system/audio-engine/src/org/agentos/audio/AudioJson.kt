@@ -37,5 +37,9 @@ private fun LiveAudioEvent.json(): JSONObject = JSONObject().apply {
         is LiveAudioEvent.Standby -> put("kind","Standby").put("state",event.state).put("reason",event.reason)
         is LiveAudioEvent.Video -> put("kind","Video").put("source",event.source).put("active",event.active).put("masked",event.masked).put("reason",event.reason).put("phase",event.phase)
         is LiveAudioEvent.Connection -> put("kind","Connection").put("phase",event.phase).put("rttMs",event.rttMs ?: JSONObject.NULL).put("quality",event.quality).put("uploadQueueBytes",event.uploadQueueBytes)
+            .apply{event.timings?.let{put("timings",timingJson(it))}}
     }
 }
+
+/** Connect breakdown as JSON; an unreached stage stays an explicit null, never 0. */
+internal fun timingJson(timings: Map<String,Any?>): JSONObject = JSONObject().apply { for((key,value) in timings) put(key,value ?: JSONObject.NULL) }

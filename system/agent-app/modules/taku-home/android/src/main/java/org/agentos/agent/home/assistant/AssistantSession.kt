@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -490,17 +491,21 @@ class AssistantSession private constructor(private val context: Context, private
     val currentEditor = editor
     handoffEditor = currentEditor
     handoffActivityLaunched = false
-    live.begin(flow.value.threadId, handoff = true)
+    live.begin(flow.value.threadId, handoff = true, entry = "keep_talking")
+    // Bind and handshake the engine while the dictation lease is handed over and the chat opens.
+    live.prewarm()
     publishGesture()
     handoffOperation = delivery.handoff()
     apply(delivery.settle(voice.state.value, flow.value.draft))
     if (handoffOperation == null && !voiceStartPending) live.finishHandoff(null)
     liveLaunchJob = scope.launch {
       try {
-        val started = android.os.SystemClock.uptimeMillis()
+        // The microphone lease handoff (handingOff) and the visible-chat HOST_REQUIRED contract gate
+        // the connection; no fixed wait is needed before opening the chat.
+        val started = android.os.SystemClock.elapsedRealtime()
         val id = flow.value.threadId ?: liveDelivery.createThread()
-        delay((820 - (android.os.SystemClock.uptimeMillis() - started)).coerceAtLeast(0))
         if (live.snapshot?.open != true || gesture.id != gestureId) return@launch
+        live.snapshot?.sessionId?.let { live.noteConnectStage(it, "createThreadMs", android.os.SystemClock.elapsedRealtime() - started) }
         live.bindHandoff(id)
         flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
         handoffActivityLaunched = true
@@ -555,7 +560,7 @@ class AssistantSession private constructor(private val context: Context, private
     live.close()
     revokeVoice(cancelCapture = false)
     flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
-    live.begin(null)
+    live.begin(null, entry = "always_on_wake")
     val current = live.snapshot ?: throw AssistantException("SESSION_CHANGED", "Wake session unavailable")
     wakeSession=current.sessionId
     live.refreshLock()
@@ -578,13 +583,16 @@ class AssistantSession private constructor(private val context: Context, private
     handoffEditor = null
     revokeVoice()
     flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
-    live.begin(null)
+    live.begin(null, entry = "power_key")
     val current = live.snapshot ?: return
     systemLiveSession = current.sessionId
     live.refreshLock()
     refreshLiveIsland()
+    // Bind the engine while settings are read and the conversation is created.
+    live.prewarm()
     liveLaunchJob = scope.launch {
       try {
+        val settingsStarted = android.os.SystemClock.elapsedRealtime()
         val settings = withContext(Dispatchers.IO) {
           val response = context.contentResolver.call(android.net.Uri.parse("content://org.agentos.audio.open-access"),
             "settings", JSONObject().put("action", "read").toString(), null)
@@ -593,15 +601,26 @@ class AssistantSession private constructor(private val context: Context, private
           envelope.getJSONObject("result")
         }
         if (live.snapshot?.sessionId != current.sessionId || live.snapshot?.open != true) return@launch
+        live.noteConnectStage(current.sessionId, "settingsReadMs", android.os.SystemClock.elapsedRealtime() - settingsStarted)
         val locked = voiceDeviceUnavailable()
         SystemLivePolicy.failure(settings, enteredLocked || locked)?.let { throw AssistantException(it, SystemLivePolicy.message(it)) }
         // Give the capsule a real, fresh destination; an empty MainActivity intent can reopen an
-        // unrelated previous chat. No history is imported into this new Live conversation.
-        val thread = liveDelivery.createThread()
-        if (live.snapshot?.sessionId != current.sessionId || live.snapshot?.open != true) return@launch
-        live.bindHandoff(thread)
+        // unrelated previous chat. No history is imported into this new Live conversation. It is
+        // created while the connection is made: the capsule offers "open" once it exists, and a
+        // request made before then waits for it. If creating it fails the conversation keeps
+        // talking and the first request creates one.
+        val threadStarted = android.os.SystemClock.elapsedRealtime()
+        val thread = scope.async { liveDelivery.createThread() }
+        live.awaitThread(current.sessionId, thread)
+        scope.launch {
+          val id = runCatching { thread.await() }.getOrNull() ?: return@launch
+          live.noteConnectStage(current.sessionId, "createThreadMs", android.os.SystemClock.elapsedRealtime() - threadStarted)
+          live.bindThread(current.sessionId, id)
+        }
+        val releaseStarted = android.os.SystemClock.elapsedRealtime()
         ChatVoiceSession.get(context).releaseForLive { released ->
           if (live.snapshot?.sessionId != current.sessionId || live.snapshot?.open != true) return@releaseForLive
+          live.noteConnectStage(current.sessionId, "releaseForLiveMs", android.os.SystemClock.elapsedRealtime() - releaseStarted)
           val nowLocked = voiceDeviceUnavailable()
           val failure = SystemLivePolicy.failure(settings, nowLocked)
           when {
