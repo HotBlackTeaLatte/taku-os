@@ -26,10 +26,10 @@ The following commands change **only that disposable AVD**:
 adb -s emulator-5598 install out/system-live-device/engine.apk
 adb -s emulator-5598 install out/system-live-device/assistant.apk
 adb -s emulator-5598 shell pm grant org.taku.wiu.engine android.permission.RECORD_AUDIO
-adb -s emulator-5598 shell settings put secure voice_interaction_service org.taku.wiu.assistant/org.taku.wiu.AssistantProbe
+adb -s emulator-5598 shell cmd role add-role-holder android.app.role.ASSISTANT org.taku.wiu.assistant
 adb -s emulator-5598 shell settings put global power_button_long_press 5
 adb -s emulator-5598 shell am start -a android.settings.SETTINGS
-adb -s emulator-5598 shell input keyevent --longpress KEYCODE_POWER
+adb -s emulator-5598 shell input keyevent --duration 1500 KEYCODE_POWER
 adb -s emulator-5598 logcat -d -s TakuWiuProbe
 ```
 
