@@ -11,6 +11,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 CORE = 'vendor/taku/image/taku-core.mk'
 EMU = 'image/emulator/lineage_taku_emu_arm64.mk'
+EMU_X86_64 = 'image/emulator/lineage_taku_emu_x86_64.mk'
+ARM64_ONLY = ('TakuInputMethod', 'TakuAudioEngine', 'taku-magpie-runtime',
+              'taku-codex-runtime-archive', 'taku-code-mode-runtime-archive')
 FIELDS = (
     'PRODUCT_PACKAGES', 'PRODUCT_PACKAGES_DEBUG', 'PRODUCT_COPY_FILES',
     'PRODUCT_SYSTEM_EXT_PROPERTIES', 'PRODUCT_PRODUCT_PROPERTIES',
@@ -76,6 +79,9 @@ class TakuCoreTest(unittest.TestCase):
         self.assertEqual(pixel.count('include ' + CORE), 1)
         self.assertEqual(emulator.count('$(call inherit-product, ' + CORE + ')'), 1)
         self.assertNotIn('vendor/taku/image/taku.mk', emulator)
+        x86_64 = (ROOT / EMU_X86_64).read_text()
+        self.assertEqual(x86_64.count('$(call inherit-product, ' + CORE + ')'), 1)
+        self.assertNotIn('vendor/taku/image/taku.mk', x86_64)
 
     def test_pixel_matches_baseline_with_notebook_rea_launcher_and_packaged_app_kit(self):
         pixel = expand((ROOT / 'image/taku.mk').read_text(), PROFILES)
@@ -124,6 +130,27 @@ class TakuCoreTest(unittest.TestCase):
                 'device/generic/goldfish/64bitonly/product/sdk_phone64_arm64.mk '
                 'vendor/lineage/config/common_full_phone.mk ').strip()
             self.assertEqual(actual, expected)
+
+    def test_x86_64_emulator_omits_only_arm64_native_modules(self):
+        profiles = [('userdebug', google, 'false', '') for google in ('', 'false')]
+        arm64 = expand((ROOT / EMU).read_text(), [('userdebug', 'false', 'false', '')] * 2, emulator=True)
+        x86_64 = expand((ROOT / EMU_X86_64).read_text(), profiles, emulator=True)
+        for expected, actual in zip(arm64, x86_64):
+            debug = expected['PRODUCT_PACKAGES_DEBUG'].split()
+            for name in ARM64_ONLY:
+                self.assertEqual(debug.count(name), 1)
+                debug.remove(name)
+            self.assertEqual(actual['PRODUCT_PACKAGES_DEBUG'].split(), debug)
+            self.assertNotIn('taku-audio/models', actual['PRODUCT_COPY_FILES'])
+            self.assertIn('taku-audio/models', expected['PRODUCT_COPY_FILES'])
+            self.assertNotIn('google-services.mk', actual['INHERITED_PRODUCTS'])
+            self.assertIn('sdk_phone64_x86_64.mk', actual['INHERITED_PRODUCTS'])
+            self.assertNotIn('arm64', actual['INHERITED_PRODUCTS'])
+
+    def test_unknown_native_abi_rejected(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            expand('TAKU_NATIVE_ABI := riscv64\n$(call inherit-product, ' + CORE + ')\n',
+                   [('userdebug', 'false', 'false', '')], emulator=True)
 
 
 if __name__ == '__main__':

@@ -12,7 +12,7 @@ endif
 endif
 
 $(eval PRODUCT_PACKAGES_DEBUG += $(_taku_device_debug_packages))
-PRODUCT_PACKAGES_DEBUG += \
+_taku_debug_packages := \
     TakuSurfaces \
     TakuArrival \
     TakuNotebook \
@@ -52,6 +52,25 @@ PRODUCT_PACKAGES_DEBUG += \
     taku-codex-runtime-archive \
     taku-code-mode-runtime-archive \
     taku-runtime-ca-bundle
+
+# These modules ship locked ARM64-only native code (JNI or executables). Custom
+# Goldfish x86_64 images have no ARM translation, so x86_64 products set
+# TAKU_NATIVE_ABI := x86_64 and leave them out instead of installing dead bytes.
+# image/emulator/build.sh records the omitted modules in images.json.
+TAKU_NATIVE_ABI ?= arm64
+TAKU_ARM64_ONLY_PACKAGES := \
+    TakuInputMethod \
+    TakuAudioEngine \
+    taku-magpie-runtime \
+    taku-codex-runtime-archive \
+    taku-code-mode-runtime-archive
+ifeq ($(TAKU_NATIVE_ABI),arm64)
+PRODUCT_PACKAGES_DEBUG += $(_taku_debug_packages)
+else ifeq ($(TAKU_NATIVE_ABI),x86_64)
+PRODUCT_PACKAGES_DEBUG += $(filter-out $(TAKU_ARM64_ONLY_PACKAGES),$(_taku_debug_packages))
+else
+$(error Unsupported TAKU_NATIVE_ABI=$(TAKU_NATIVE_ABI) (expected arm64 or x86_64))
+endif
 
 ifneq ($(filter userdebug eng,$(TARGET_BUILD_VARIANT)),)
 PRODUCT_SYSTEM_EXT_PROPERTIES += ro.taku.image.channel=development
@@ -98,4 +117,6 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PRODUCT_PROPERTIES += ro.config.lock_wallpaper=/product/media/taku/lockscreen/default_lock_wallpaper.jpg
 
 # Locked, read-only ASR/TTS resources; no first-boot download or data seeding.
+ifeq ($(TAKU_NATIVE_ABI),arm64)
 include vendor/taku/system/audio-engine/models/rom-files.mk
+endif
