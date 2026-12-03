@@ -262,6 +262,7 @@ internal class SystemAi {
             val prompt = p.getString("prompt")
             val promptLimit = if (consumer == "org.agentos.notebook" && role == "image") 48_000 else 8_000
             if (blank(prompt) || prompt.length > promptLimit) throw IOException("AI request text is too long or empty")
+            val readTimeout = requestTimeout(p)
             val selected = resolve(consumer, role, p.optString("model"))
             if (selected.optString("kind") == "decision") throw IOException("Use the memory analysis interface for dedicated decision models")
             val started = android.os.SystemClock.elapsedRealtime()
@@ -277,7 +278,7 @@ internal class SystemAi {
                     content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", data)))
                 }
                 current(consumer, selected.getLong("revision"))
-                val response = chat(selected.getString("id"), "You are Taku's system text assistant. Answer only the current request without using tools or performing actions.", content, 1000)
+                val response = chat(selected.getString("id"), "You are Taku's system text assistant. Answer only the current request without using tools or performing actions.", content, 1000, readTimeout)
                 val text = completion(response)
                 current(consumer, selected.getLong("revision"))
                 record(consumer, selected.getString("id"), started, "completed")
@@ -442,7 +443,25 @@ internal class SystemAi {
         @JvmStatic
         @Throws(Exception::class)
         fun chat(model: String, instructions: String?, content: JSONArray?, tokens: Int): JSONObject =
-            http("/v1/chat/completions", chatRequest(model, instructions, content, tokens, false))
+            chat(model, instructions, content, tokens, BODY_READ_TIMEOUT)
+
+        /** [readTimeoutMs] bounds the model call for a caller with its own deadline (Live Talk's proactive judge). */
+        @JvmStatic
+        @Throws(Exception::class)
+        fun chat(model: String, instructions: String?, content: JSONArray?, tokens: Int, readTimeoutMs: Int): JSONObject =
+            http("/v1/chat/completions", chatRequest(model, instructions, content, tokens, false), readTimeoutMs)
+
+        /** Optional `timeoutMs` of a generate request: 500..25000; without it the ordinary 25 s read timeout. */
+        @JvmStatic
+        @Throws(Exception::class)
+        fun requestTimeout(p: JSONObject): Int {
+            if (!p.has("timeoutMs")) return BODY_READ_TIMEOUT
+            val raw = p.get("timeoutMs")
+            if (raw !is Int || raw < 500 || raw > BODY_READ_TIMEOUT) throw IOException("Invalid AI request timeout")
+            return raw
+        }
+
+        private const val BODY_READ_TIMEOUT = 25000
 
         @JvmStatic
         @Throws(Exception::class)
@@ -458,11 +477,14 @@ internal class SystemAi {
             return text
         }
 
-        private fun connection(path: String?, hasBody: Boolean): HttpURLConnection {
+        private fun connection(path: String?, hasBody: Boolean): HttpURLConnection =
+            connection(path, if (hasBody) BODY_READ_TIMEOUT else 4000)
+
+        private fun connection(path: String?, readTimeoutMs: Int): HttpURLConnection {
             val c = URL("http://127.0.0.1:3425" + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
             c.instanceFollowRedirects = false
-            c.connectTimeout = 1800
-            c.readTimeout = if (hasBody) 25000 else 4000
+            c.connectTimeout = minOf(1800, readTimeoutMs)
+            c.readTimeout = readTimeoutMs
             c.setRequestProperty("Authorization", "Bearer taku-system-ai")
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             return c
@@ -470,8 +492,13 @@ internal class SystemAi {
 
         @JvmStatic
         @Throws(Exception::class)
-        fun http(path: String?, body: JSONObject?): JSONObject {
-            val c = connection(path, body != null)
+        fun http(path: String?, body: JSONObject?): JSONObject =
+            http(path, body, if (body != null) BODY_READ_TIMEOUT else 4000)
+
+        @JvmStatic
+        @Throws(Exception::class)
+        fun http(path: String?, body: JSONObject?, readTimeoutMs: Int): JSONObject {
+            val c = connection(path, readTimeoutMs)
             try {
                 if (body != null) {
                     val data = body.toString().toByteArray(StandardCharsets.UTF_8)

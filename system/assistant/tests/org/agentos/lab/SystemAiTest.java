@@ -20,6 +20,12 @@ public final class SystemAiTest {
   rejects(()->AiPolicy.update(c,new JSONObject().put("imageModel","text-only"),models));rejects(()->AiPolicy.update(c,new JSONObject().put("textModel","jev"),models));rejects(()->AiPolicy.resolve(c,"ime","image","jev",models));rejects(()->AiPolicy.resolve(c,"ime","image","missing",models));rejects(()->AiPolicy.update(c,new JSONObject().put("authToken","never"),models));
   JSONObject disabled=AiPolicy.update(c,new JSONObject().put("enabled",false),models);rejects(()->AiPolicy.resolve(disabled,"ime","image","codex/gpt-6-luna",models));
   JSONObject appOff=AiPolicy.update(c,new JSONObject().put("apps",new JSONObject().put("memory",false)),models);rejects(()->AiPolicy.resolve(appOff,"memory","text","text-only",models));check(AiPolicy.resolve(appOff,"ime","image","codex/gpt-6-luna",models)!=null);rejects(()->AiPolicy.resolve(c,"org.example.app","text","text-only",models));rejects(()->AiPolicy.requireApp("../../escape"));
+  // The first-party assistant (camera guidance, screen suggestions, Live Talk's proactive judge) is on by default,
+  // so its first register call does not write a paused entry; the user can still pause it.
+  String assistant="org.agentos.assistant";
+  check(c.getJSONObject("apps").getBoolean(assistant));AiPolicy.allowed(c,assistant);
+  check(AiPolicy.resolve(c,assistant,"image","codex/gpt-6-luna",models).getBoolean("imageInput"));rejects(()->AiPolicy.resolve(c,assistant,"image","text-only",models));
+  JSONObject assistantOff=AiPolicy.update(c,new JSONObject().put("apps",new JSONObject().put(assistant,false)),models);rejects(()->AiPolicy.allowed(assistantOff,assistant));rejects(()->AiPolicy.allowed(disabled,assistant));
   JSONObject registered=AiPolicy.update(c,new JSONObject().put("apps",new JSONObject().put("org.example.app",true)),models);check(AiPolicy.resolve(registered,"org.example.app","text","text-only",models)!=null);
   JSONObject questions=new JSONObject().put("r0_category",new JSONObject().put("type","choice").put("criteria",new JSONObject().put("life","Daily life").put("other","Other"))).put("r0_importance",new JSONObject().put("type","noul"));
   JSONObject good=new JSONObject().put("answers",new JSONObject().put("r0_category",new JSONObject().put("type","choice").put("choice","life").put("confidence",.8)).put("r0_importance",new JSONObject().put("type","noul").put("noul",.7)));

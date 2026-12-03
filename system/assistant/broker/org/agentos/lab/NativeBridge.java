@@ -202,6 +202,9 @@ final class NativeBridge {
    if(cause instanceof SteerNotSubmitted)error.put("code","STEER_NOT_SUBMITTED");
    if("systemAi".equals(input.optString("op")) && cause instanceof ImeReplyError ai
            && "rate_limited".equals(ai.code))error.put("code",ai.code);
+   // Only a caller with its own deadline (timeoutMs) learns that the model call timed out.
+   if("systemAi".equals(input.optString("op")) && input.has("timeoutMs")
+           && cause instanceof java.net.SocketTimeoutException)error.put("code","timeout");
    s.getOutputStream().write(error.toString().getBytes(StandardCharsets.UTF_8));
    return;
   }

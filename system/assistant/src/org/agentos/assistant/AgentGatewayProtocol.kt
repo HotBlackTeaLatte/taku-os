@@ -42,6 +42,11 @@ internal class AgentGatewayProtocol private constructor() {
         const val LIVE_TASK_CANCEL = "live/task-cancel"
         /** `sendMessage` from Live Talk with the shared screen as a read-only PNG descriptor in extras `screenshot`. */
         const val LIVE_SEND_MESSAGE = "live/sendMessage"
+        /**
+         * Live Talk's silent judge ([LiveProactiveJudge]): the settled screen as a read-only PNG descriptor in
+         * extras `screenshot`. It runs in its own single flight, never in the shared call slots.
+         */
+        const val LIVE_PROACTIVE_EVALUATE = "live/proactiveEvaluate"
         private val DRAFT_ACTIONS: Set<String> = java.util.Set.of(COMPOSER_READ, COMPOSER_WRITE, COMPOSER_IMPORT, COMPOSER_MOVE)
         private val UUID_PATTERN = Pattern.compile("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
         @JvmField val ACTIONS: Set<String> = java.util.Set.of("listThreads", "readSession", "createThread",
@@ -60,7 +65,7 @@ internal class AgentGatewayProtocol private constructor() {
             COMPOSER_READ, COMPOSER_WRITE, COMPOSER_IMPORT, COMPOSER_MOVE, COMPOSER_RECEIPT, COMPOSER_ATTACH,
             COMPOSER_REMOVE, COMPOSER_PLUGIN_ADD, COMPOSER_PLUGIN_REMOVE, COMPOSER_OPTIONS_READ, COMPOSER_OPTIONS_WRITE, COMPOSER_SUBMIT, COMPOSER_SETTLE, COMPOSER_RELEASE,
             COMPOSER_HANDOFF, COMPOSER_RESTORE, COMPOSER_RESTORE_TASK, COMPOSER_CREATE_THREAD, COMPOSER_PRESERVE_DRAFT,
-            LIVE_TASK_READ, LIVE_TASK_REPLACE, LIVE_TASK_CANCEL, LIVE_SEND_MESSAGE,
+            LIVE_TASK_READ, LIVE_TASK_REPLACE, LIVE_TASK_CANCEL, LIVE_SEND_MESSAGE, LIVE_PROACTIVE_EVALUATE,
             "connectChatGpt", "cancelChatGpt", "readJev", "connectJev", "enableJev")
         @JvmField val QUESTIONS: Set<String> = java.util.Set.of("phone/askUser", "phone/confirmAction",
             "phone/action/requestApproval", "item/tool/requestUserInput")
@@ -78,6 +83,10 @@ internal class AgentGatewayProtocol private constructor() {
         }
 
         fun isDraftAction(action: String): Boolean = action in DRAFT_ACTIONS
+
+        /** Whether [method] takes one of the provider's shared call slots; the proactive judge has its own. */
+        @JvmStatic
+        fun usesSharedSlots(method: String): Boolean = method != LIVE_PROACTIVE_EVALUATE
 
         private fun draftRequest(action: String, json: String): JSONObject {
             val input = try { JSONObject(json) } catch (_: org.json.JSONException) { throw IOException("INVALID_ARGUMENT") }
@@ -108,6 +117,8 @@ internal class AgentGatewayProtocol private constructor() {
         @Throws(Exception::class)
         fun request(action: String, json: String?): JSONObject {
             if (!ACTIONS.contains(action)) throw IOException("UNSUPPORTED_ACTION")
+            // Every field of the judge's arguments is bounded, so an oversized one is simply invalid.
+            if (action == LIVE_PROACTIVE_EVALUATE) return LiveProactiveJudge.request(json?.takeIf { it.length <= MAX_REQUEST })
             val jsonText = json ?: "{}"
             if (jsonText.length > limit(action)) throw IOException("REQUEST_TOO_LARGE")
             if (isDraftAction(action)) return draftRequest(action, jsonText)
