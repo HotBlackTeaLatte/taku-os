@@ -115,9 +115,9 @@ public final class ProactiveEventsTest {
     static void agentProposalAwaitsUser(File root) throws Exception {
         notified.clear();
         ProactiveEvents events = open(root);
-        JSONObject subscribed = events.tool(A, new JSONObject().put("action", "subscribe").put("source", "calendar").put("matchKey", "*").put("label", "Calendar changes"));
+        JSONObject subscribed = events.tool(A, new JSONObject().put("action", "subscribe").put("source", "agenda").put("matchKey", "*").put("label", "Calendar changes"));
         check(subscribed.getJSONObject("binding").getString("authorization").equals("proposal"), "Agent subscription is a proposal");
-        events.control(new JSONObject().put("action", "publish").put("source", "calendar").put("matchKey", "work").put("payload", new JSONObject().put("title", "Standup moved")));
+        events.control(new JSONObject().put("action", "publish").put("source", "agenda").put("matchKey", "work").put("payload", new JSONObject().put("title", "Standup moved")));
         check(tick(events) == 1, "Proposal job created");
         String id = onlyTask(root);
         File directory = task(root, id);
@@ -133,7 +133,7 @@ public final class ProactiveEventsTest {
         check(read(new File(directory, "request.json")).getString("permissionMode").equals("ask"), "The chosen permission reaches the job");
         rejects("EVENT_PROPOSAL_NOT_OPEN", () -> events.control(new JSONObject().put("action", "decline").put("taskId", id)));
         ProactiveEventJobs.write(new File(directory, "done"), "completed");
-        events.control(new JSONObject().put("action", "publish").put("source", "calendar").put("matchKey", "home").put("payload", new JSONObject()));
+        events.control(new JSONObject().put("action", "publish").put("source", "agenda").put("matchKey", "home").put("payload", new JSONObject()));
         tick(events);
         String second = onlyTask(root);
         events.control(new JSONObject().put("action", "decline").put("taskId", second));

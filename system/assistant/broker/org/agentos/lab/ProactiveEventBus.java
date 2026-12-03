@@ -221,6 +221,7 @@ final class ProactiveEventBus {
             if (!cronBinding && (SOURCE_CRON.equals(source) || SOURCE_TIMER.equals(source)))
                 throw new IllegalArgumentException("EVENT_SOURCE_RESERVED");
             if (before != null && !before.getString("source").equals(source)) throw new IllegalArgumentException("EVENT_BINDING_SOURCE_IMMUTABLE");
+            if (!caller.isUser() && ProactiveEventSources.userGrantOnly(source)) throw new SecurityException("EVENT_SOURCE_USER_GRANT_REQUIRED");
             String cadence = spec.optString("cadence", before == null ? "immediate" : before.getString("cadence"));
             if (!CADENCES.contains(cadence)) throw new IllegalArgumentException("EVENT_CADENCE_INVALID");
             if (before == null) {
@@ -322,10 +323,20 @@ final class ProactiveEventBus {
 
     // ---------------------------------------------------------------- publishing
 
-    /** Producer identity is assigned by the integration layer, never taken from a request body. */
-    record Producer(String kind, String threadId) {
-        static Producer system() { return new Producer("system", null); }
-        static Producer thread(String threadId) { requireThread(threadId); return new Producer(SOURCE_THREAD, threadId); }
+    /**
+     * Producer identity is assigned by the integration layer, never taken from a request body. A
+     * first-party producer carries the verified identity ({@code id}) that {@link ProactiveEventSources}
+     * authorizes per source; its {@code threadId} is the conversation the event originates from, which
+     * the event never wakes (as an agent's own emission never wakes its own conversation).
+     */
+    record Producer(String kind, String threadId, String id) {
+        static final String FIRST_PARTY = "firstParty";
+        static Producer system() { return new Producer("system", null, ""); }
+        static Producer thread(String threadId) { requireThread(threadId); return new Producer(SOURCE_THREAD, threadId, ""); }
+        static Producer firstParty(String id, String originThread) {
+            if (id == null || id.isEmpty()) throw new SecurityException("EVENT_PRODUCER_NOT_AUTHORIZED");
+            return new Producer(FIRST_PARTY, originThread, id);
+        }
     }
 
     /**
@@ -336,13 +347,18 @@ final class ProactiveEventBus {
         String source = source(rawSource);
         if (producer.kind().equals("system") && RESERVED_SOURCES.contains(source)) throw new IllegalArgumentException("EVENT_SOURCE_RESERVED");
         if (producer.kind().equals(SOURCE_THREAD) && !SOURCE_THREAD.equals(source)) throw new IllegalArgumentException("EVENT_SOURCE_RESERVED");
+        // First-party sources (notification, calendar, ...) come only from their verified producer: neither
+        // the generic system surface nor an agent can forge a "notification" event.
+        boolean firstParty = producer.kind().equals(Producer.FIRST_PARTY);
+        if (ProactiveEventSources.firstParty(source) && !firstParty) throw new IllegalArgumentException("EVENT_SOURCE_RESERVED");
+        if (firstParty && !ProactiveEventSources.allowed(producer.id(), source)) throw new SecurityException("EVENT_PRODUCER_NOT_AUTHORIZED");
         String key = matchKey(rawKey, false), dedupe = dedupeKey(rawDedupe);
         Object payload = payload(rawPayload);
         long now = clock.getAsLong();
         String dedupeId = dedupe.isEmpty() ? null : source + "\n" + key + "\n" + dedupe;
         if (dedupeId != null && state.getJSONObject("dedupe").has(dedupeId))
             return new JSONObject().put("duplicate", true).put("eventId", state.getJSONObject("dedupe").getJSONObject(dedupeId).getString("eventId")).put("deliveries", 0);
-        if (producer.kind().equals("system")) {
+        if (producer.kind().equals("system") || firstParty) {
             List<Long> window = sourceWindows.computeIfAbsent(source, s -> new ArrayList<>());
             window.removeIf(at -> now - at >= 60_000);
             if (window.size() >= SOURCE_EVENTS_PER_MINUTE) throw new IllegalStateException("EVENT_RATE_LIMITED");
@@ -408,8 +424,8 @@ final class ProactiveEventBus {
                 if (!bindingKey.equals(key) && !ANY_KEY.equals(bindingKey)) continue;
             }
             String thread = binding.getString("threadId");
-            // An agent's own emission never wakes its own conversation.
-            if (producer.kind().equals(SOURCE_THREAD) && thread.equals(producer.threadId())) continue;
+            // An agent's own emission (or a first-party event about its own task) never wakes its own conversation.
+            if (producer.threadId() != null && thread.equals(producer.threadId())) continue;
             JSONObject current = chosen.get(thread);
             if (current == null || ANY_KEY.equals(current.getString("matchKey")) && !ANY_KEY.equals(bindingKey)) chosen.put(thread, binding);
         }
@@ -417,7 +433,7 @@ final class ProactiveEventBus {
         String eventId = "evt_" + seq(next);
         JSONObject event = new JSONObject().put("id", eventId).put("source", source).put("matchKey", key).put("dedupeKey", dedupe)
                 .put("payload", payload).put("receivedAt", now).put("producer", new JSONObject().put("kind", producer.kind())
-                        .put("threadId", producer.threadId() == null ? "" : producer.threadId()));
+                        .put("threadId", producer.threadId() == null ? "" : producer.threadId()).put("id", producer.id() == null ? "" : producer.id()));
         next.getJSONArray("events").put(event);
         if (!dedupe.isEmpty()) next.getJSONObject("dedupe").put(source + "\n" + key + "\n" + dedupe, new JSONObject().put("eventId", eventId).put("at", now));
         for (JSONObject binding : chosen.values()) {
@@ -473,6 +489,7 @@ final class ProactiveEventBus {
         requireThread(thread);
         String source = source(rawSource);
         if (SOURCE_CRON.equals(source) || SOURCE_TIMER.equals(source)) throw new IllegalArgumentException("EVENT_SOURCE_RESERVED");
+        if (!caller.isUser() && ProactiveEventSources.userGrantOnly(source)) throw new SecurityException("EVENT_SOURCE_USER_GRANT_REQUIRED");
         String key = matchKey(rawKey, true);
         if (timeoutMs < MIN_WAIT_MS || timeoutMs > MAX_WAIT_MS) throw new IllegalArgumentException("EVENT_WAIT_TIMEOUT_OUT_OF_RANGE");
         String text = line(note, 300);
@@ -648,7 +665,7 @@ final class ProactiveEventBus {
             if (next.getJSONObject("dedupe").has(dedupeId)) continue;
             JSONObject payload = new JSONObject().put("scheduledFor", java.time.Instant.ofEpochMilli(due).atZone(schedule.zone).toOffsetDateTime().toString())
                     .put("expr", schedule.expression).put("timeZone", schedule.zone.getId());
-            route(next, new Producer(SOURCE_CRON, null), SOURCE_CRON, id, dedupe, payload, id, now);
+            route(next, new Producer(SOURCE_CRON, null, ""), SOURCE_CRON, id, dedupe, payload, id, now);
         }
     }
 
@@ -664,7 +681,7 @@ final class ProactiveEventBus {
                     new JSONObject().put("source", binding.getString("source")).put("matchKey", binding.getString("matchKey")))
                     .put("expiresAt", java.time.Instant.ofEpochMilli(binding.getLong("expiresAt")).toString());
             binding.put("timedOut", true);
-            route(next, new Producer(SOURCE_TIMER, null), SOURCE_TIMER, id, "timeout", payload, id, now);
+            route(next, new Producer(SOURCE_TIMER, null, ""), SOURCE_TIMER, id, "timeout", payload, id, now);
         }
     }
 

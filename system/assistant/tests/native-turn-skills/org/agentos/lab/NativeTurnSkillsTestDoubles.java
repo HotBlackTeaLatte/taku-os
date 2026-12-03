@@ -22,6 +22,8 @@ final class TaskBroker {
         throw new AssertionError("Unexpected device command");
     }
     static void state(File directory, JSONObject request, String status, String message) {}
+    /** Production also publishes a `subagent` event; the bus is outside this test. */
+    static void finish(File directory, String outcome) throws Exception { write(new File(directory, "done"), outcome); }
     static void controls() {} // The fixture has no queued control tasks.
 }
 final class ModelConnection {

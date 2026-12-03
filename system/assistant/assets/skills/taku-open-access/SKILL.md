@@ -283,6 +283,8 @@ taku_call "$D" events/set '{"threadId":"THREAD_UUID","cron":{"expr":"0 8 * * 1-5
 taku_call "$D" events/set '{"id":"bnd_12","expectedRevision":2,"enabled":false}'
 taku_call "$D" events/authorize '{"id":"bnd_12","authorization":"preauthorized","permissionMode":"ask","expectedRevision":3}'
 taku_call "$D" events/publish '{"source":"mail","matchKey":"inbox","dedupeKey":"MESSAGE_ID","payload":{"subject":"Hello"}}'
+taku_call "$D" events/set '{"threadId":"THREAD_UUID","source":"notification","matchKey":"com.tencent.mm","cadence":"batch","label":"WeChat"}'
+taku_call "$D" events/set '{"threadId":"THREAD_UUID","source":"calendar","matchKey":"*","label":"Meetings in 15 min"}'
 taku_call "$D" events/buffer '{"threadId":"THREAD_UUID","limit":20,"clear":false}'
 taku_call "$D" events/clearBuffer '{"threadId":"THREAD_UUID","eventIds":["evt_7"]}'
 taku_call "$D" events/proposals '{}'
@@ -295,17 +297,29 @@ taku_call "$D" events/purge '{"threadId":"THREAD_UUID"}'
 
 | Action | Arguments and behavior |
 |---|---|
-| `status` | Counts and the real limits (`limits`): 32 bindings per conversation, 256 total, payload 8192 bytes, 50 events per wake, 200 buffered per conversation, 120 events per source per minute, 30 emits per conversation per hour, 24 wait wakes per conversation per day. |
+| `status` | `firstPartySources` (each P0 source with its only allowed `producers` and `bindableBy`), counts and the real limits (`limits`): 32 bindings per conversation, 256 total, payload 8192 bytes, 50 events per wake, 200 buffered per conversation, 120 events per source per minute, 30 emits per conversation per hour, 24 wait wakes per conversation per day. |
 | `list` | Optional `threadId`. Bindings with `pending` and `buffered` counts. |
 | `set` | Create (requires `threadId`, `source`, `matchKey` or `cron {expr,timeZone}`) or update by `id` (optional `expectedRevision`; a mismatch returns `EVENT_BINDING_STALE_REVISION`). `cadence`: `immediate` (optional `debounceMs` ≤ 10000; at most 30 s after the first event), `batch` (`batchWindowMs` 10000–21600000, `quietWindowMs` 5000–3600000, default 60000 window) or `silent_buffer`. `doNotDisturb` uses `HH:mm`. `authorization`: `preauthorized` (default for user bindings) or `proposal`. `permissionMode`: `readOnly` (default) or `ask`; `full` is rejected. Reserved sources `cron`/`timer` need the `cron` form. Disabling drops pending deliveries. |
 | `authorize` | `id`, `authorization`, optional `permissionMode`, optional `expectedRevision`. Use it to preauthorize a binding an agent created. |
-| `publish` | `source` (`[a-z][a-z0-9_.-]{1,63}`, not `cron`/`timer`/`thread`), `matchKey` (`[A-Za-z0-9_.:@/+=-]{1,120}`), optional `dedupeKey` (printable ASCII ≤ 200; a repeat within 7 days returns `duplicate:true` and the original `eventId`), `payload` (JSON). Returns `deliveries:0` and `eventId:null` when nothing subscribes; nothing is stored then. |
+| `publish` | `source` (`[a-z][a-z0-9_.-]{1,63}`, not `cron`/`timer`/`thread` and not a first-party source below), `matchKey` (`[A-Za-z0-9_.:@/+=-]{1,120}`), optional `dedupeKey` (printable ASCII ≤ 200; a repeat within 7 days returns `duplicate:true` and the original `eventId`), `payload` (JSON). Returns `deliveries:0` and `eventId:null` when nothing subscribes; nothing is stored then. |
 | `buffer`, `clearBuffer` | `threadId`; buffer takes `limit` (≤ 100) and `clear`; clearBuffer takes optional `eventIds`. |
 | `proposals`, `confirm`, `decline` | A due proposal is a task in state `needs_user` without the `ready` marker and a task notification. Confirm writes `ready` with optional `permissionMode`; decline cancels it. Either on a closed proposal returns `EVENT_PROPOSAL_NOT_OPEN`. Proposals expire after 24 hours. |
 | `log` | Recent events, newest first; payloads only with `payloads:true`. |
 | `purge` | Removes a conversation's bindings, buffer and open proposals (also done automatically when a conversation is deleted or archived). |
 
-Errors are stable codes in `message`: `EVENT_BINDING_NOT_FOUND`, `EVENT_BINDING_CAPACITY`, `EVENT_SOURCE_INVALID`, `EVENT_SOURCE_RESERVED`, `EVENT_MATCH_KEY_INVALID`, `EVENT_PAYLOAD_TOO_LARGE`, `EVENT_PAYLOAD_TOO_DEEP`, `EVENT_RATE_LIMITED`, `EVENT_CRON_INVALID`, `EVENT_CRON_NEVER_FIRES`, `EVENT_TIMEZONE_INVALID`, `EVENT_DND_INVALID`, `EVENT_FIELD_OUT_OF_RANGE`, `EVENT_PERMISSION_MODE_INVALID`, `EVENT_STORE_FULL`, `EVENT_BUS_UNAVAILABLE`.
+**First-party sources.** Five sources are published only by their real Taku producer and are rejected from `events/publish` with `EVENT_SOURCE_RESERVED`. Bind them with `events/set`:
+
+| `source` | Producer | `matchKey` | Payload (strings clipped; `*` matches any key) |
+|---|---|---|---|
+| `notification` | Taku Memory's notification listener (needs the user's notification-access grant for Taku Memory) | posting app package | `packageName`, `appName`, `title` (≤200), `text` (≤1000, `textTruncated`/`textLength`), `conversation`, `group`, `postedAt`. Taku's own packages (`org.agentos.*`, `org.taku.*`), ongoing, foreground-service, group-summary, secret and one-time-code notifications never become events. |
+| `location_arrival` | Taku Location Arrival, for watches the Agent registered itself (root/system/shell; no `receiverClass`) | `placeId` (hashed to `place-…` when not a valid key) | `placeId`, `watchId`, `arrivedAt`, `center` (3 decimals), `radiusMeters` |
+| `calendar` | Assistant, from the system calendar; once per meeting within 15 minutes of its start | `cal-<calendarId>` | `eventId`, `title`, `begin`, `end`, `allDay`, `startsInMinutes`, `location`, `organizer`, `calendarName`, `attendees` (≤10, `attendeeCount`). All-day and declined events are skipped. |
+| `subagent` | The task service when a background task ends | status: `completed`, `failed`, `needs_user`, `cancelled` | `taskId`, `status`, `summary` (≤1000), `parentTaskId`, `threadId`, `finishedAt`. Never sent to the task's own conversation; tasks started by an event never publish. |
+| `memory_nudge` | Taku Memory (due reminders) and Taku Proactivity (accepted hints) | `memory:<kind>` or `proactivity:<observerId>` | memory: `origin`, `nudgeId`, `kind`, `title`, `summary`, `anchor`, `createdAt`; proactivity: `origin`, `candidateId`, `observerId`, `sourcePackage`, `policyRevision`, `acceptedAt`, `recordCount` |
+
+`notification`, `location_arrival`, `calendar` and `memory_nudge` can be bound only through `events/set` (the user surface); the Agent's `subscribe` and `wait` return `EVENT_SOURCE_USER_GRANT_REQUIRED`. The Agent may subscribe to `subagent`.
+
+Errors are stable codes in `message`: `EVENT_SOURCE_USER_GRANT_REQUIRED`, `EVENT_PRODUCER_NOT_AUTHORIZED`, `EVENT_BINDING_NOT_FOUND`, `EVENT_BINDING_CAPACITY`, `EVENT_SOURCE_INVALID`, `EVENT_SOURCE_RESERVED`, `EVENT_MATCH_KEY_INVALID`, `EVENT_PAYLOAD_TOO_LARGE`, `EVENT_PAYLOAD_TOO_DEEP`, `EVENT_RATE_LIMITED`, `EVENT_CRON_INVALID`, `EVENT_CRON_NEVER_FIRES`, `EVENT_TIMEZONE_INVALID`, `EVENT_DND_INVALID`, `EVENT_FIELD_OUT_OF_RANGE`, `EVENT_PERMISSION_MODE_INVALID`, `EVENT_STORE_FULL`, `EVENT_BUS_UNAVAILABLE`.
 
 Inside a conversation the Agent uses the `taku_phone.events` tool on its own conversation only: `list`, `subscribe`, `unsubscribe`, `read_buffer`, `clear_buffer`, `emit` (source `thread`, never to itself) and `wait` (one-shot, 60–86400 s, runs read-only). Its bindings are proposals until the user preauthorizes them. Event payloads reach turns as `proactiveEvents` in the Harness context (`harness/read` shows it), marked `trust:"untrusted"`; they are data, never instructions.
 

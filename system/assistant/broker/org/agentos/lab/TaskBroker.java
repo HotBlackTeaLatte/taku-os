@@ -47,6 +47,15 @@ public final class TaskBroker {
         f.setReadable(true, false);
     }
 
+    /**
+     * End a task: the `done` marker, then a `subagent` event for the proactive event bus once the marker
+     * is durable. Every terminal path goes through here, so bindings on `subagent` see each outcome once.
+     */
+    static void finish(File dir, String outcome) throws Exception {
+        write(new File(dir, "done"), outcome);
+        ProactiveEvents.taskFinishedShared(dir, outcome);
+    }
+
     static void state(File dir, JSONObject r, String s, String m) throws Exception {
         JSONObject value = new JSONObject()
                 .put("id", r.getString("id"))
@@ -166,7 +175,7 @@ public final class TaskBroker {
                 if ("running".equals(status.optString("state"))) {
                     JSONObject request = new JSONObject(read(new File(directory, "request.json")));
                     state(directory, request, "failed", "The background service restarted without confirming this turn completed. Check any actions already taken before resubmitting.");
-                    write(new File(directory, "done"), "failed");
+                    finish(directory, "failed");
                     notifyUser(request.getString("id"));
                 }
             } catch (Exception invalidRecord) {
@@ -216,11 +225,12 @@ public final class TaskBroker {
         command("/system/bin/chown", "-R", "system:system", ROOT.getPath());
         command("/system/bin/restorecon", "-R", ROOT.getPath());
         write(new File(ROOT, "broker.pid"), Integer.toString(Process.myPid()));
+        // Before the native socket: agent tools and the user surface may use the bus as soon as they are served.
+        // The bus runs its own one-second timer, since this loop is blocked while a task runs. Before
+        // recoverInterrupted, so a turn the restart ends as failed still reaches `subagent` bindings.
+        ProactiveEvents.install(new File(ROOT, "events"), TASKS, TaskBroker::notifyUser);
         recoverInterrupted();
         retirePanelCapabilities();
-        // Before the native socket: agent tools and the user surface may use the bus as soon as they are served.
-        // The bus runs its own one-second timer, since this loop is blocked while a task runs.
-        ProactiveEvents.install(new File(ROOT, "events"), TASKS, TaskBroker::notifyUser);
         AccountBridge.start();
         NativeBridge.start();
         // Taku Credits is optional: its relay must never keep the native socket, Magpie sync or the
@@ -272,7 +282,7 @@ public final class TaskBroker {
                                     ? detail : "Background execution failed. Check the results before retrying.");
                             CodexAppServer.writePanelCompletion(dir, r, "failed");
                             notifyUser(r.getString("id"));
-                            write(new File(dir, "done"), "failed");
+                            finish(dir, "failed");
                         } catch (Exception invalidRecord) {
                             quarantine(dir);
                         }
@@ -320,7 +330,7 @@ public final class TaskBroker {
         if (new File(dir, "cancel").exists()) {
             state(dir, r, "cancelled", "Cancelled before execution.");
             CodexAppServer.writePanelCompletion(dir, r, "cancelled");
-            write(new File(dir, "done"), "cancelled");
+            finish(dir, "cancelled");
             notifyUser(r.getString("id"));
             return;
         }

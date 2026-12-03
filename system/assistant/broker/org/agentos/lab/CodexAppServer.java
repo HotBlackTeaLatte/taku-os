@@ -862,7 +862,7 @@ public final class CodexAppServer implements AutoCloseable {
                 TaskBroker.state(
                         directory, request, "needs_user", "This device has no connected account. Connect an account to start a conversation; your message draft remains on the phone.");
                 writePanelCompletion(directory, request, "needs_user");
-                TaskBroker.write(new File(directory, "done"), "needs_user");
+                TaskBroker.finish(directory, "needs_user");
                 return;
             }
             AgentSkills.refresh(server, false);
@@ -994,7 +994,7 @@ public final class CodexAppServer implements AutoCloseable {
             if (HarnessContext.auditIncomplete) message += TaskBroker.HARNESS_INCOMPLETE;
             TaskBroker.state(directory, request, status, message);
             writePanelCompletion(directory, request, status);
-            TaskBroker.write(new File(directory, "done"), status);
+            TaskBroker.finish(directory, status);
         } finally {
             PhoneGestures.endTurn(activeThread,activeTurn);
             currentRequest = null;
@@ -1042,7 +1042,7 @@ public final class CodexAppServer implements AutoCloseable {
         if (!new File(directory, "cancel").exists()) return false;
         TaskBroker.state(directory, request, "cancelled", "Cancelled before execution.");
         writePanelCompletion(directory, request, "cancelled");
-        TaskBroker.write(new File(directory, "done"), "cancelled");
+        TaskBroker.finish(directory, "cancelled");
         return true;
     }
 }

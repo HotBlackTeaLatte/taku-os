@@ -208,8 +208,19 @@ final class HostRuntime implements SurfaceClient.Listener {
         try {
             if(!event.actionId().equals("accept") || event.revision()!=offer.revision() || !valid(offer)){withdraw(offer.key());return;}
             registry.trace(offer.key(),"accepted",offer.receipt());withdraw(offer.key());
+            publishAccepted(offer);
             send(peers.get(offer.key()),new JSONObject().put("ok",true).put("type","accepted").put("result",offer.receipt()));
         }catch(Exception e){failure=e.getMessage();withdraw(offer.key());}
+    }
+    /** An accepted hint becomes a `memory_nudge` proactive event (origin proactivity): receipt identifiers only, no page content. */
+    private void publishAccepted(Offer offer) {
+        try {
+            JSONObject receipt=offer.receipt();
+            EventSourceClient.publish(context,"memory_nudge",new JSONObject().put("candidateId",receipt.getString("candidateId"))
+                .put("observerId",receipt.getString("observerId")).put("sourcePackage",receipt.optString("sourcePackage"))
+                .put("policyRevision",receipt.optLong("policyRevision")).put("acceptedAt",System.currentTimeMillis())
+                .put("recordCount",receipt.optJSONArray("records")==null?0:receipt.getJSONArray("records").length()));
+        } catch(Exception e){android.util.Log.w("TakuProactivity","Accepted hint event not published",e);}
     }
     private static void send(Messenger reply,JSONObject payload) {
         try{payload.put("version",ProactivityWire.VERSION);}catch(JSONException invalid){return;}

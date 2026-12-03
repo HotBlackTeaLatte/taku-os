@@ -12,6 +12,7 @@
  <uses-permission android:name="org.agentos.audio.USE_AUDIO"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+ <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
@@ -34,6 +35,11 @@
   <receiver android:name=".JevTestTrigger" android:exported="true" android:permission="android.permission.DUMP"/>
   <provider android:name=".AgentOpenAccessProvider" android:authorities="org.agentos.assistant.open-access" android:exported="true"/>
   <provider android:name=".AppPermissionProvider" android:authorities="org.agentos.assistant.permissions" android:exported="true"/>
+  <!-- First-party proactive event producers (platform-signed Taku APKs); the provider verifies the caller's signature in code. -->
+  <provider android:name=".EventSourceProvider" android:authorities="org.agentos.assistant.event-sources" android:exported="true"/>
+  <receiver android:name=".CalendarEventSource" android:exported="false">
+   <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.USER_UNLOCKED"/><action android:name="android.intent.action.TIME_SET"/><action android:name="android.intent.action.TIMEZONE_CHANGED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+  </receiver>
   <provider android:name=".MemoryGatewayProvider" android:authorities="org.agentos.assistant.memory-gateway" android:permission="org.agentos.memory.ACCESS_MEMORY" android:exported="true"/>
   <provider android:name=".AgentGatewayProvider" android:authorities="org.agentos.assistant.agent-gateway" android:permission="org.agentos.permission.AGENT_CLIENT" android:exported="true" android:grantUriPermissions="false"/>
   <provider android:name=".ImeReplyProvider" android:authorities="org.agentos.assistant.ime-replies" android:permission="org.agentos.assistant.permission.IME_REPLIES" android:exported="true"/>

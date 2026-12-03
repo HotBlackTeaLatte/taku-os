@@ -190,12 +190,12 @@ public final class ProactiveEventBusTest {
         rejects("EVENT_BINDING_NOT_FOUND", () -> bus.deleteBinding(agent(B), mine.getString("id")));
         rejects("EVENT_BINDING_NOT_FOUND", () -> bus.setBinding(agent(B), new JSONObject().put("id", mine.getString("id")).put("label", "steal")));
         check(bus.listBindings(agent(B), null).length() == 0 && bus.listBindings(agent(A), null).length() == 1, "Agents list only their own bindings");
-        JSONObject owned = userBinding(bus, A, "calendar", "work", null);
+        JSONObject owned = userBinding(bus, A, "agenda", "work", null);
         check(owned.getString("authorization").equals("preauthorized"), "User bindings default to preauthorized");
         rejects("EVENT_BINDING_USER_OWNED", () -> bus.deleteBinding(agent(A), owned.getString("id")));
         rejects("EVENT_BINDING_USER_OWNED", () -> bus.setBinding(agent(A), new JSONObject().put("id", owned.getString("id")).put("label", "x")));
         bus.publish(system(), "mail", "inbox", "", new JSONObject());
-        bus.publish(system(), "calendar", "work", "", new JSONObject());
+        bus.publish(system(), "agenda", "work", "", new JSONObject());
         List<JSONObject> wakes = flush(bus);
         check(wakes.size() == 2, "Both bindings are due");
         check(wakes.stream().anyMatch(w -> w.getString("bindingId").equals(mine.getString("id")) && w.getString("kind").equals("proposal")), "Agent binding asks first");

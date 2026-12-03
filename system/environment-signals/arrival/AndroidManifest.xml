@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <queries>
         <provider android:authorities="org.agentos.assistant.permissions"/>
+        <provider android:authorities="org.agentos.assistant.event-sources"/>
         <intent><action android:name="org.agentos.environment.arrival.AVAILABLE"/></intent>
     </queries>
     <application android:label="Taku Location Arrival" android:allowBackup="false">

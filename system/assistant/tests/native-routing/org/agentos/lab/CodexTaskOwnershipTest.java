@@ -427,6 +427,8 @@ final class TaskBroker {
         Files.move(temporary.toPath(),file.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
     }
     static void state(File directory,JSONObject request,String state,String message) throws IOException {write(new File(directory,"state.json"),new JSONObject().put("id",request.getString("id")).put("state",state).toString());}
+    /** Production also publishes a `subagent` event; the bus is outside this test. */
+    static void finish(File directory,String outcome) throws IOException {write(new File(directory,"done"),outcome);}
     static String command(String... command) {throw new AssertionError("Device commands are outside this host test");}
     static void controls() {}
 }

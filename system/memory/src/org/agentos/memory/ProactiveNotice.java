@@ -14,12 +14,24 @@ final class ProactiveNotice {
  /** @param extra for message reminders: {message, conflict, package} of the notification that triggered it, used by the feed card. @return the reminder's id */
  static long deliver(Context c,MemoryStore s,String kind,String title,String body,String anchor,String context,long now,org.json.JSONObject extra)throws Exception{
   long id=s.saveNudge(kind,title==null?"":title,body,anchor,context,now);   // Store the original title and localize its framing on display; context preserves what the model saw for assistant handoff.
+  publishEvent(c,id,kind,title,body,anchor,now);
   if(s.prefs.getBoolean("feedCards",false)){Context app=c.getApplicationContext();FEED.execute(()->feed(app,s,id,kind,title,body,now,extra));}
   String heading=heading(c,kind,title);
   if(ObservationService.nudge("nudge-"+id,heading,body))return id;   // Use the island-style hint when system surfaces are available.
   NotificationManager nm=c.getSystemService(NotificationManager.class);if(nm==null)return id;
   nm.notify("nudge",(int)id,build(c,id,heading,body,true));
   return id;
+ }
+ /**
+  * The `memory_nudge` proactive event source: a reminder that just became due, as a structured summary keyed by its kind
+  * and deduplicated by its stored id. The model context it was written from stays in Memory.
+  */
+ static void publishEvent(Context c,long id,String kind,String title,String body,String anchor,long now){
+  try{
+   org.json.JSONObject fields=new org.json.JSONObject().put("nudgeId",id).put("kind",kind).put("title",title==null?"":title)
+    .put("body",body==null?"":body.length()>4000?body.substring(0,4000):body).put("anchor",anchor==null?"":anchor).put("createdAt",now);
+   EventSourceClient.publish(c,"memory_nudge",fields);
+  }catch(Exception e){android.util.Log.w("TakuMemory","Reminder event not published",e);}
  }
  static Notification build(Context c,long id,String heading,String body,boolean ask){
   NotificationManager nm=c.getSystemService(NotificationManager.class);
