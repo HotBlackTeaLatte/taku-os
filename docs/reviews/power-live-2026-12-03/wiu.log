@@ -1,0 +1,5 @@
+--------- beginning of main
+12-03 16:47:03.089  2555  2555 I TakuWiuProbe: assistant-start locked=false invocation=6
+12-03 16:47:06.945  5325  5337 I TakuWiuProbe: recorded locked=false uid=10234 state=3 samples=32000 peak=8 config=true silenced=false
+12-03 16:47:45.653  2555  2555 I TakuWiuProbe: assistant-start locked=true invocation=6
+12-03 16:47:52.204  5325  5460 I TakuWiuProbe: recorded locked=true uid=10234 state=3 samples=32000 peak=8 config=true silenced=false
