@@ -80,7 +80,11 @@ the ordinary engine UID remained 10234. No permission/appops bypass was used.
 | PIN-locked, run 1 | 3438 ms | 32000 | state=3, config=true | false |
 | PIN-locked, run 2 | 3424 ms | 32000 | state=3, config=true | false |
 
-Raw output: `wiu-delayed.log`. Peak 8 is only admission/PCM evidence, not speech
+Raw output: `wiu-delayed.log`. The final crash buffer recorded a separate Google
+Android System Intelligence (`ogle.android.as`, PID 2452) CameraManagerGl SIGABRT
+at 19:17:26; it was not either probe process (assistant 2437, engine 3084).
+Both locked recordings completed, including the second after that crash. The
+AVD and its dedicated Xwayland were stopped after collection. Peak 8 is only admission/PCM evidence, not speech
 quality, provider connectivity or acoustic AEC. The test PIN was cleared using
 its known credential to unlock this disposable AVD after boot, then configured
 again for the locked cases. Keyguard was showing for the locked observations.
