@@ -248,7 +248,8 @@ final class AudioConfigBridge {
   for(Iterator<String> keys=request.keys();keys.hasNext();)if(!fields.contains(keys.next()))throw new AudioConfigFailure("INVALID_ARGUMENT","Invalid voice settings parameters");
   for(String field:fields){
    Object value=request.opt(field);
-   boolean valid=field.equals("enabled")||field.equals("lockScreenWakeEnabled")?value instanceof Boolean
+   boolean valid=field.equals("enabled")||field.equals("lockScreenWakeEnabled")||field.equals("alwaysOnWake")?value instanceof Boolean
+    :field.equals("keywords")?value instanceof JSONArray
     :field.equals("hotTimeoutSec")||field.equals("coldTimeoutSec")?value instanceof Integer
     :field.equals("speed")?value instanceof Number&&Double.isFinite(((Number)value).doubleValue())
     :field.equals("fallbackProfileId")?value instanceof String||JSONObject.NULL.equals(value)
