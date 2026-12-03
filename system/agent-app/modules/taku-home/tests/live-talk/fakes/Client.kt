@@ -10,12 +10,12 @@ class AudioClient(context: Context, val listener: Listener) {
   val calls = mutableListOf<Call>()
   init { latest = this }
   fun connect() {}
-  fun promoteForeground(camera: Boolean = false) = true
+  fun promoteForeground(camera: Boolean = false) = promotionAllowed
   fun call(method: String, params: JSONObject): String {
     val id = "call-${calls.size}"
     calls.add(Call(id, method, params))
     return id
   }
   fun cancel(id: String) {}; fun close() {}
-  companion object { lateinit var latest: AudioClient }
+  companion object { lateinit var latest: AudioClient; var promotionAllowed = true }
 }

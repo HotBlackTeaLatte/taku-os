@@ -359,7 +359,7 @@ Submit attachment IDs in order; attachment-only messages are valid. For follow-u
 
 `composer/restoreTask` with optional `afresh:true` restores the same request and attachments into the empty new-conversation draft. Read its current revision with `composer/read {"threadId":""}` and keep `threadId` set to the conversation that owns the failed task.
 
-Options accept `model,effort,serviceTier,multiAgentMode,permissionMode,responseStyle`; null clears the override. Read `options,effective,models` for available values. Errors: `MODEL_UNAVAILABLE`, `EFFORT_UNSUPPORTED`, `SERVICE_TIER_UNSUPPORTED`. The composer screenshot switch is distinct from Android privacy. Its read/write return `{enabled,invocationScreenshotPending}`; setter needs boolean `enabled`, errors `INVALID_ARGUMENT/SETTINGS_WRITE_FAILED`. `invocationScreenshotPending:true` means the user just long-pressed the power key: the next message the user sends from the assistant overlay that opened then carries that screenshot once, even with the switch off. Only that overlay's own messages (which name its invocation) claim it, so `composer/submit` from the agent or any other conversation never attaches it. It is returned if that message is not sent, spent once it is accepted or queued, and expires with the image after two minutes. Navigation-handle gestures and `cmd voiceinteraction show` do not grant it. `settings --user 0 put secure assist_screenshot_enabled 0` (or `setAssistScreenshots` `false`) turns it off together with every other assistant screenshot. Authorized invocation images last two minutes; `SCREENSHOT_UNAVAILABLE` returns notSent and retains the draft. Reinvoke or turn the preference off. Receipt reads perform no capture or send.
+Options accept `model,effort,serviceTier,multiAgentMode,permissionMode,responseStyle`; null clears the override. Read `options,effective,models` for available values. Errors: `MODEL_UNAVAILABLE`, `EFFORT_UNSUPPORTED`, `SERVICE_TIER_UNSUPPORTED`. The composer screenshot switch is distinct from Android privacy. Its read/write return `{enabled,invocationScreenshotPending}`; setter needs boolean `enabled`, errors `INVALID_ARGUMENT/SETTINGS_WRITE_FAILED`. `invocationScreenshotPending:true` describes an outstanding legacy one-shot screenshot grant. The power key now toggles detached Live Talk and creates no composer invocation or one-shot screenshot grant. Only that overlay's own messages (which name its invocation) claim it, so `composer/submit` from the agent or any other conversation never attaches it. It is returned if that message is not sent, spent once it is accepted or queued, and expires with the image after two minutes. Navigation-handle gestures and `cmd voiceinteraction show` do not grant it. `settings --user 0 put secure assist_screenshot_enabled 0` (or `setAssistScreenshots` `false`) turns it off together with every other assistant screenshot. Authorized invocation images last two minutes; `SCREENSHOT_UNAVAILABLE` returns notSent and retains the draft. Reinvoke or turn the preference off. Receipt reads perform no capture or send.
 
 Interrupt targets the exact active turn, pauses its goal, and returns `TURN_CHANGED` if stale. `cancelQueued` returns `cancellationRequested:true`; re-read task state. Errors: `TASK_THREAD_MISMATCH`, `TASK_FINISHED`, `TURN_STARTED`.
 
@@ -976,6 +976,37 @@ Check recording permission with `cmd appops get org.agentos.audio RECORD_AUDIO` 
 
 `assistant/app-build` takes the current `threadId,turnId` and boolean `active`. Set false on completion. It toggles presentation only; only actual app builds may show a compact pill (also while handed off from the chat). Errors: `INVALID_ARGUMENT`, `STALE_TURN`, `NOT_WORKING`. Read `buildingApp,appBuildTurnId` and `cmd statusbar island state` (`compactVisible`).
 
+Long-pressing the power button (`settings get global power_button_long_press` = `5`,
+Android assistant `invocation_type` = `6`) toggles Live Talk in place. It starts the selected
+Live provider without opening MainActivity or the text overlay; a second long press stops
+that session, including a pending start. `assistant/get` reports `powerButtonLongPress:"live-toggle"`.
+Navigation-handle hold/double-tap retain their voice/text behavior. Other hardware invocations,
+including `cmd voiceinteraction show` without type 6, retain the text overlay.
+
+While unlocked, the Live capsule and screen-edge glow present the detached session. MOSS uses
+its existing automatic screen-sharing policy (`CAPTURE_VIDEO_OUTPUT`, provider support and
+capture/privacy checks); unsupported providers remain audio-only. Read `liveTalk.video` for
+actual capture or its error. Tapping the unlocked capsule opens the new conversation. Stop via
+`assistant/live-stop` or the capsule. This detached session does not require a chat host.
+
+While locked, the entry requires AI and Audio enabled, the selected Live provider configured,
+and `live.standby.lockScreenWakeEnabled:true` (read/change via Taku Audio's existing `settings`
+`read` / `configureLiveStandby`). It starts with no previous chat/history and video `none`;
+unlocking does not automatically enable video for a session entered while locked. D3 blocks
+phone actions and private task details until unlock. The locked capsule contains no captions,
+private history or task details, and offers Stop only; it does not open a conversation.
+Missing policy/configuration yields `POLICY_DISABLED`, `CONFIG_UNAVAILABLE`,
+`PROVIDER_NOT_CONFIGURED` or `DEVICE_LOCKED`; the capsule/API exposes the failure.
+Android must allow the normal microphone foreground-service promotion from the selected
+VoiceInteractionService. A refused promotion yields `FOREGROUND_REQUIRED`; no alternate
+service-start or permission bypass is used. AEC remains mandatory (`AEC_UNAVAILABLE`).
+
+```sh
+taku_call "$A" assistant/live-start '{"detached":true}'
+taku_call "$A" assistant/live-get '{}'
+taku_call "$A" assistant/live-stop '{}'
+```
+
 The chat waveform button starts Live Talk with one tap. The Live Talk panel
 displays the provider disclosure during the session.
 
@@ -985,7 +1016,12 @@ stops and binds (including `ACTION_PROMOTE_LIVE`) require the signature permissi
 foreground start. Shell/root audio protocol calls keep the existing protected CLI
 bridge. A raw `am start-foreground-service` is not a replacement for `live-start`.
 
-`live-start` accepts the visible chat's `threadId`. Pass `""` for a new chat. A repeated
+`live-start` accepts the visible chat's `threadId`. Pass `""` for a new chat.
+For the same fresh, detached entry used by the power key, pass `{"detached":true}`
+with no `threadId`; it creates a fresh conversation without opening any Activity.
+A nonempty `threadId` with `detached:true` or a non-boolean `detached` returns `INVALID_ARGUMENT`.
+Repeated detached starts return the existing system Live session; a different open session returns `VOICE_BUSY`.
+A repeated
 start on the same active or connecting session returns its current state. To reconnect,
 repeat `live-start` while the same chat is visible. Reconnect uses the current
 provider selection and preserves the mute state and confirmed text context.
@@ -1036,14 +1072,15 @@ are off, the task goes as text only and the receipt says so. With MOSS-Live, del
 setter with the same target state makes no change. `live-stop` accepts an optional
 `sessionId` and `threadId`. `live-toggle-mic` accepts an optional `threadId`.
 Wrong IDs return `SESSION_CHANGED`. Missing or mistyped required fields return
-`INVALID_ARGUMENT`. Starting capture requires an unlocked device and the visible chat;
-resuming a connected session requires only an unlocked device.
+`INVALID_ARGUMENT`. Ordinary chat starts require an unlocked device and the visible chat;
+detached starts use the system entry policy above. Resuming a connected session requires an unlocked device.
 
 Once connected, Live Talk keeps running for its own thread when the chat leaves the
 screen (Home, another app, Collapse) or when another conversation opens; only
-`live-stop`, the panel's close or Back, ending from the island, or turning off the
-screen ends it. A session still connecting or handing off from Keep talking ends
-instead. While it runs without its chat, the island shows a separate Live capsule
+`live-stop`, the panel's close or Back, or ending from the island stops it. Lock/screen-off follows
+`lockScreenWakeEnabled`. A chat session still connecting or handing off from Keep talking ends
+instead; a system-entry session keeps its initial connection without a chat host.
+While it runs without its chat, the island shows a separate Live capsule
 (notification tag `taku-island:live`, read it with `cmd statusbar island state`):
 the capsule text is `Live`, `Listening`, `Speaking`, `Muted`, `Connecting` or
 `Disconnected`, and its card offers Open conversation (`live_open`), Pause/Resume mic

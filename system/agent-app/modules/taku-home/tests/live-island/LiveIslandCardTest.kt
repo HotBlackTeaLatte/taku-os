@@ -62,5 +62,11 @@ fun main() {
   check(active.filter { LiveIslandCard.assistantCardCancellable(it) } == listOf("taku-island:thread-1", "taku-island:activity-9")) { "candidate/Hidden cleanup" }
   check(active.filter { LiveIslandCard.assistantCardCancellable(it, keep = "taku-island:thread-1") } == listOf("taku-island:activity-9")) { "card switch cleanup" }
   check(!LiveIslandCard.assistantCardCancellable(LiveIslandCard.TAG, keep = "taku-island:thread-1"))
+  val locked = base.copy(locked = true, input = "private input", output = "private result", task = "private task")
+  val safe = LiveIslandCard.payload(locked)
+  check(IslandPayload.parse(safe.toString(), taku).isValid, "locked payload valid")
+  check(!safe.toString().contains("private"), "locked card contains no captions or task details")
+  check(LiveIslandCard.actions(locked) == listOf(LiveIslandCard.STOP), "locked card only offers stop")
+  check(!safe.getJSONObject("expanded").has("tapAction"), "locked card cannot launch a chat")
   println("PASS LiveIslandCardTest: ${states.size} Live states pass IslandPayload, separate tag, actions and capsule text bounds")
 }

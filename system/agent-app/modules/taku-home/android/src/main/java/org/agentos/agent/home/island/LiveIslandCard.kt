@@ -38,9 +38,10 @@ internal object LiveIslandCard {
     val videoReason: String? = null,
     val connectionPhase: String = "connected",
     val error: String? = null,
+    val locked: Boolean = false,
   ) {
     /** The screen or camera is being sent right now; the capsule must always say so (D1). */
-    val sharing get() = videoActive && !videoMasked && videoSource != "none"
+    val sharing get() = !locked && videoActive && !videoMasked && videoSource != "none"
   }
 
   /** Short capsule text (SystemUI allows 1–16 characters). */
@@ -67,10 +68,17 @@ internal object LiveIslandCard {
 
   /** The latest spoken caption, else the delegated task state, else a hint. */
   fun body(view: View): String = when {
+    view.locked && view.lifecycle in setOf("failed", "disconnected") ->
+      "Live Talk unavailable (${view.error ?: "ENGINE_UNAVAILABLE"}). Unlock to check Taku Audio."
+    view.locked -> "Voice only while locked. Unlock to view the conversation."
     view.lifecycle == "connecting" && view.connectionPhase == "reconnecting" -> "Reconnecting to Live Talk…"
     view.lifecycle == "disconnected" || view.lifecycle == "failed" -> when (view.error) {
       "PROVIDER_BILLING" -> "Insufficient Live credits. Open Taku Audio to check your account."
       "PROVIDER_AUTH_FAILED" -> "Live API key was rejected. Open Taku Audio to update your key."
+      "PROVIDER_NOT_CONFIGURED" -> "Add a key for the selected Live provider in Taku Audio."
+      "POLICY_DISABLED", "POLICY_REVOKED" -> "Voice AI is paused. Enable it in Taku Audio."
+      "FOREGROUND_REQUIRED" -> "Android could not start the microphone. Open Taku Audio and retry."
+      "DEVICE_LOCKED" -> "Unlock the phone or enable Keep listening when locked in Taku Audio."
       else -> "Open the conversation to reconnect."
     }
     view.videoMasked && view.videoReason == "FLAG_SECURE" -> "Screen sharing is paused for protected content."
@@ -88,7 +96,7 @@ internal object LiveIslandCard {
 
   /** Action ids in display order; resume is offered only when the session can still talk. */
   fun actions(view: View): List<String> =
-    if (view.lifecycle == "active") listOf(OPEN, MUTE, STOP) else listOf(OPEN, STOP)
+    if (view.locked) listOf(STOP) else if (view.lifecycle == "active") listOf(OPEN, MUTE, STOP) else listOf(OPEN, STOP)
 
   fun muteLabel(view: View) = if (view.muted) "Resume mic" else "Pause mic"
 
@@ -102,7 +110,7 @@ internal object LiveIslandCard {
         .put("b", JSONObject().put("type", "text").put("text", status(view))))
       .put("expanded", JSONObject().put("template", "basic").put("title", title(view))
         .put("body", body).put("actions", JSONArray(actions(view)))
-        .put("primaryAction", OPEN).put("tapAction", OPEN))
+        .apply { if (!view.locked) put("primaryAction", OPEN).put("tapAction", OPEN) })
   }
 
   private fun bounded(value: String, count: Int) =

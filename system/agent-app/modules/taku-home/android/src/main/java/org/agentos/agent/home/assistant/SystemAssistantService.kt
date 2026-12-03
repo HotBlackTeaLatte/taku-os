@@ -99,12 +99,12 @@ object SystemAssistantEntry {
 
   /**
    * Where a system invocation lands. Navigation-handle gestures carry [TRIGGER]; anything else
-   * (long-press power, `invocation_type` 6, `cmd voiceinteraction show`) is a hardware entry that
-   * opens the text overlay over the current app instead of sending the user to Home. Push-to-talk
+   * The power key (`invocation_type` 6) toggles detached Live Talk. Other hardware entries
+   * open the text overlay over the current app. Push-to-talk
    * flags are deliberately not mapped to a hold: nothing would ever release that hold.
    */
   enum class Route(val mode: String, val navGesture: Boolean) {
-    NavHold("voice", true), NavDoubleTap("text", true), Hardware("text", false)
+    NavHold("voice", true), NavDoubleTap("text", true), PowerLive("live", false), Hardware("text", false)
   }
 
   /** `AssistUtils.INVOCATION_TYPE_KEY`: the system's own record of what invoked the assistant. */
@@ -112,25 +112,17 @@ object SystemAssistantEntry {
   /** `AssistUtils.INVOCATION_TYPE_POWER_BUTTON_LONG_PRESS`. */
   const val POWER_BUTTON_LONG_PRESS = 6
 
-  /**
-   * The first message after a long press of the power key carries that moment's screenshot. Only
-   * the system's power-button invocation type grants it: `cmd voiceinteraction show`, Agent and
-   * unknown launches also open the [Route.Hardware] overlay but carry no screenshot by themselves.
-   */
-  fun autoScreenshot(args: android.os.Bundle?): Boolean =
-    autoScreenshot(args?.getString(TRIGGER), args?.getInt(INVOCATION_TYPE, -1) ?: -1)
+  fun route(args: Bundle?): Route = routeFor(args?.getString(TRIGGER), args?.getInt(INVOCATION_TYPE, -1) ?: -1)
 
-  fun autoScreenshot(trigger: String?, invocationType: Int): Boolean =
-    trigger.isNullOrEmpty() && invocationType == POWER_BUTTON_LONG_PRESS
-
-  fun routeFor(trigger: String?): Route = when (trigger) {
+  fun routeFor(trigger: String?, invocationType: Int = -1): Route = when (trigger) {
     "nav_handle_long_press" -> Route.NavHold
     "nav_handle_double_tap" -> Route.NavDoubleTap
-    else -> Route.Hardware
+    else -> if (trigger.isNullOrEmpty() && invocationType == POWER_BUTTON_LONG_PRESS) Route.PowerLive else Route.Hardware
   }
 
   fun launch(context: Context, args: Bundle?): Intent {
-    val route = routeFor(args?.getString(TRIGGER))
+    val route = route(args)
+    check(route != Route.PowerLive) { "Power Live has no activity" }
     return Intent(context, AssistantOverlayActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra("mode", route.mode)

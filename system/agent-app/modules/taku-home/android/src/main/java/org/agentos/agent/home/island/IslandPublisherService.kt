@@ -137,7 +137,7 @@ class IslandPublisherService : Service() {
     }
     val view = LiveIslandCard.View(live.lifecycle, live.muted, live.speech, live.playback,
       live.input?.text, live.output?.text, live.task?.state, live.standby, live.video.source, live.video.active,
-      live.video.masked, live.video.reason, live.connection.phase, live.error)
+      live.video.masked, live.video.reason, live.connection.phase, live.error, live.lockScreenMode)
     val payload = LiveIslandCard.payload(view)
     val actionIds = LiveIslandCard.actions(view)
     val value = payload.toString() + LiveIslandCard.muteLabel(view) + live.threadId
@@ -155,7 +155,11 @@ class IslandPublisherService : Service() {
     val icon = Icon.createWithResource(this, applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info)
     val notification = Notification.Builder(this, CHANNEL).setSmallIcon(icon)
       .setContentTitle(LiveIslandCard.title(view)).setContentText(LiveIslandCard.body(view).take(200))
-      .setContentIntent(open).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE).setOngoing(true)
+      .apply { if (!view.locked) setContentIntent(open) }
+      .setVisibility(if (view.locked) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
+      .setPublicVersion(Notification.Builder(this, CHANNEL).setSmallIcon(icon).setContentTitle("Taku Live")
+        .setContentText("Unlock to view the conversation.").build())
+      .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE).setOngoing(true)
       .setShortCriticalText(LiveIslandCard.status(view)).setRequestPromotedOngoing(true)
     for (id in actionIds) intents[id]?.let { (label, intent) ->
       val action = Notification.Action.Builder(null as Icon?, label, intent).build()

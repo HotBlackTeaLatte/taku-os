@@ -24,14 +24,15 @@ class SystemAssistantRouteTest {
     assertFalse(menuHoldCanOpen(held = true, locked = true))
   }
 
-  @Test fun powerKeyOpensTextOverlayInPlace() {
+  @Test fun powerKeyStartsLiveWithoutAnOverlay() {
     // Long-press power / invocation_type 6 carries no navigation-handle trigger.
-    val route = SystemAssistantEntry.routeFor(null)
-    assertEquals(Route.Hardware, route)
-    assertEquals("text", route.mode)
+    val route = SystemAssistantEntry.routeFor(null, 6)
+    assertEquals(Route.PowerLive, route)
+    assertEquals("live", route.mode)
     assertFalse("hardware entry is not a held gesture", route.navGesture)
-    assertEquals(Route.Hardware, SystemAssistantEntry.routeFor(""))
-    assertEquals(Route.Hardware, SystemAssistantEntry.routeFor("unknown_trigger"))
+    assertEquals(Route.PowerLive, SystemAssistantEntry.routeFor("", 6))
+    assertEquals(Route.Hardware, SystemAssistantEntry.routeFor(null))
+    assertEquals(Route.Hardware, SystemAssistantEntry.routeFor("unknown_trigger", 6))
   }
 
   @Test fun navigationHandleGesturesKeepTheirModes() {
@@ -45,18 +46,11 @@ class SystemAssistantRouteTest {
     assertTrue(tap.navGesture)
   }
 
-  @Test fun onlyThePowerKeyArmsTheFirstMessageScreenshot() {
+  @Test fun explicitNavigationGesturesTakePrecedenceOverInvocationType() {
     val power = SystemAssistantEntry.POWER_BUTTON_LONG_PRESS
-    assertTrue(SystemAssistantEntry.autoScreenshot(null, power))
-    assertTrue(SystemAssistantEntry.autoScreenshot("", power))
-    // `cmd voiceinteraction show`, Agent and unknown launches open the same overlay without it.
-    assertFalse(SystemAssistantEntry.autoScreenshot(null, -1))
-    assertFalse(SystemAssistantEntry.autoScreenshot(null, 0))
-    assertFalse(SystemAssistantEntry.autoScreenshot("something_new", power))
-    // Navigation-handle gestures report INVOCATION_TYPE_GESTURE (1) with their trigger.
-    assertFalse(SystemAssistantEntry.autoScreenshot("nav_handle_long_press", 1))
-    assertFalse(SystemAssistantEntry.autoScreenshot("nav_handle_double_tap", 1))
-    assertFalse(SystemAssistantEntry.autoScreenshot("nav_handle_long_press", power))
-    assertFalse(SystemAssistantEntry.autoScreenshot("nav_handle_double_tap", power))
+    assertEquals(Route.NavHold, SystemAssistantEntry.routeFor("nav_handle_long_press", power))
+    assertEquals(Route.NavDoubleTap, SystemAssistantEntry.routeFor("nav_handle_double_tap", power))
+    assertEquals(Route.Hardware, SystemAssistantEntry.routeFor(null, -1))
+    assertEquals(Route.Hardware, SystemAssistantEntry.routeFor(null, 0))
   }
 }

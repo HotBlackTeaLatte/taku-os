@@ -181,6 +181,8 @@ class AssistantSession private constructor(private val context: Context, private
   private var pollJob: Job? = null
   private var voiceJob: Job? = null
   private var liveLaunchJob: Job? = null
+  /** This fresh Live session belongs to the system entry, including its initial connection. */
+  private var systemLiveSession: String? = null
   private var handoffOperation: Long? = null
   private var handoffActivityLaunched = false
   private var handoffEditor: Editor? = null
@@ -278,6 +280,7 @@ class AssistantSession private constructor(private val context: Context, private
         // Screen-off can precede Activity.onStop; also cover a missed broadcast or a
         // keyguard transition before attempting any automatic microphone restart.
         live.refreshLock()
+        refreshLiveIsland()
         if (voiceDeviceUnavailable()) {
           // Once per screen-off: a kept Live Talk session must not reset Home's voice state every tick.
           if (!screenOffHandled) { screenOffHandled = true; interruptVoiceForScreenOff() }
@@ -521,7 +524,14 @@ class AssistantSession private constructor(private val context: Context, private
     }
   }
 
-  fun startLiveTalk(threadId: String) {
+  fun startLiveTalk(threadId: String, detached: Boolean = false) {
+    if (detached) {
+      if (threadId.isNotBlank()) throw AssistantException("INVALID_ARGUMENT", "Detached Live starts a fresh conversation")
+      if (live.snapshot?.open == true && systemLiveSession == live.snapshot?.sessionId) return
+      if (live.snapshot?.open == true) throw AssistantException("VOICE_BUSY", "Live Talk is already active")
+      startSystemLiveTalk()
+      return
+    }
     val id = threadId.trim().ifEmpty { null }
     requireLiveHost(id)
     val snapshot = live.snapshot
@@ -531,8 +541,70 @@ class AssistantSession private constructor(private val context: Context, private
     revokeVoice(cancelCapture = false)
     if (voice !is EngineVoiceInput) voice.cancel()
     flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
+    systemLiveSession = null // An explicit chat reconnect now follows the visible-chat path.
     live.begin(id)
     connectLiveTalk()
+  }
+
+  /** Power-key toggle: no activity, no existing chat/history, and no duplicate pending start. */
+  fun toggleSystemLiveTalk() {
+    if (live.snapshot?.open == true) { endLiveTalk(); return }
+    startSystemLiveTalk()
+  }
+
+  private fun startSystemLiveTalk() {
+    if (!EngineVoiceInput.available(context)) throw AssistantException("VOICE_UNAVAILABLE", "Install Taku Audio first")
+    val enteredLocked = voiceDeviceUnavailable()
+    liveLaunchJob?.cancel(); liveLaunchJob = null
+    live.close()
+    handoffOperation = null
+    handoffActivityLaunched = false
+    handoffEditor = null
+    revokeVoice()
+    flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
+    live.begin(null)
+    val current = live.snapshot ?: return
+    systemLiveSession = current.sessionId
+    live.refreshLock()
+    refreshLiveIsland()
+    liveLaunchJob = scope.launch {
+      try {
+        val settings = withContext(Dispatchers.IO) {
+          val response = context.contentResolver.call(android.net.Uri.parse("content://org.agentos.audio.open-access"),
+            "settings", JSONObject().put("action", "read").toString(), null)
+          val envelope = JSONObject(response?.getString("result") ?: "{}")
+          if (!envelope.optBoolean("ok")) throw AssistantException(envelope.optString("code", "CONFIG_UNAVAILABLE"), "Voice settings unavailable")
+          envelope.getJSONObject("result")
+        }
+        if (live.snapshot?.sessionId != current.sessionId || live.snapshot?.open != true) return@launch
+        val locked = voiceDeviceUnavailable()
+        SystemLivePolicy.failure(settings, enteredLocked || locked)?.let { throw AssistantException(it, SystemLivePolicy.message(it)) }
+        // Give the capsule a real, fresh destination; an empty MainActivity intent can reopen an
+        // unrelated previous chat. No history is imported into this new Live conversation.
+        val thread = liveDelivery.createThread()
+        if (live.snapshot?.sessionId != current.sessionId || live.snapshot?.open != true) return@launch
+        live.bindHandoff(thread)
+        ChatVoiceSession.get(context).releaseForLive { released ->
+          if (live.snapshot?.sessionId != current.sessionId || live.snapshot?.open != true) return@releaseForLive
+          val nowLocked = voiceDeviceUnavailable()
+          val failure = SystemLivePolicy.failure(settings, nowLocked)
+          when {
+            failure != null -> failSystemLive(failure)
+            !released -> failSystemLive("RESOURCE_BUSY")
+            else -> live.connect(current.sessionId, audioOnly = enteredLocked || locked || nowLocked)
+          }
+        }
+      } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+      catch (failure: Exception) {
+        if (live.snapshot?.sessionId == current.sessionId && live.snapshot?.open == true)
+          failSystemLive((failure as? AssistantException)?.code ?: "CONFIG_UNAVAILABLE")
+      }
+    }
+  }
+
+  private fun failSystemLive(code: String) {
+    live.failHandoff(code)
+    android.widget.Toast.makeText(context, SystemLivePolicy.message(code), android.widget.Toast.LENGTH_LONG).show()
   }
 
   fun stopLiveTalk(threadId: String? = null, sessionId: String? = null) {
@@ -610,8 +682,11 @@ class AssistantSession private constructor(private val context: Context, private
 
   private fun refreshLiveIsland() {
     val current = live.snapshot
-    liveIslandFlow.value = current != null && current.open && !live.handingOff && current.generation > 0L &&
+    liveIslandFlow.value = current != null && current.open && !live.handingOff &&
+      (current.generation > 0L || systemLiveSession == current.sessionId) &&
       !chatVisible(current.threadId)
+    org.agentos.agent.home.ui.assistant.WorkingGlowOverlay.get(context).request(this,
+      current?.open == true && current.lifecycle in setOf("connecting", "active") && !voiceDeviceUnavailable())
   }
 
   /** The island's Live capsule actions; each acts on the session that is open now. */
@@ -644,6 +719,9 @@ class AssistantSession private constructor(private val context: Context, private
 
   private fun connectLiveTalk() {
     val current = live.snapshot ?: return
+    // Chat focus can arrive while detached admission is reading settings. Only that admission
+    // may open its first connection; focus must not bypass lock/policy checks.
+    if (systemLiveSession == current.sessionId) return
     if (handoffEditor != null && !handoffActivityLaunched) return
     if (live.handingOff || current.lifecycle != "connecting" || !chatVisible(current.threadId)) return
     val chat = ChatVoiceSession.get(context)
@@ -658,12 +736,13 @@ class AssistantSession private constructor(private val context: Context, private
    * A Live Talk session that has connected outside a handoff keeps running when its chat leaves
    * the screen or another conversation opens; the island's Live capsule hosts it until it is
    * stopped. That includes an established conversation that is reconnecting automatically. A
-   * session still making its first connection or handing off needs its chat and ends instead.
+   * A system-entry session also owns its pending first connection. An ordinary chat session
+   * still making its first connection or handing off needs its chat and ends instead.
    */
   private fun liveDetached(): Boolean {
     val current = live.snapshot ?: return false
-    return current.open && current.generation > 0L && !live.handingOff &&
-      (current.lifecycle in DETACHABLE || current.lifecycle == "connecting" && current.connection.phase == "reconnecting")
+    return current.open && !live.handingOff && (systemLiveSession == current.sessionId ||
+      current.generation > 0L && (current.lifecycle in DETACHABLE || current.lifecycle == "connecting" && current.connection.phase == "reconnecting"))
   }
 
   private fun releaseLiveHost() { if (!liveDetached()) endLiveTalk() }
@@ -671,6 +750,7 @@ class AssistantSession private constructor(private val context: Context, private
   private fun endLiveTalk() {
     if (live.snapshot?.open != true) return
     liveLaunchJob?.cancel(); liveLaunchJob = null
+    systemLiveSession = null
     live.close()
     handoffOperation = null
     handoffActivityLaunched = false
@@ -1918,6 +1998,7 @@ class AssistantSession private constructor(private val context: Context, private
       .put("delivery", delivery.current?.let { JSONObject().put("target", it.destination.name).put("state", it.state.name) } ?: JSONObject.NULL)
       .put("retainedResult", s.retainedVoice?.toJson() ?: JSONObject.NULL)
     return JSONObject()
+      .put("powerButtonLongPress", "live-toggle")
       .put("entry", s.entry.name.lowercase())
       .put("island", if (candidateShown) s.island.name.lowercase() else org.agentos.agent.home.island.SystemIslandBridge.presentation(context))
       .put("expansionRequest", s.expansionRequest)

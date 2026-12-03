@@ -50,6 +50,7 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
   private var foreground: String? = null
   private var shown = false
   private var menuVoiceHold = false
+  private var powerLive = false
   /** The assistant UI is already open for this invocation; the capture follows it to the gateway. */
   private var uiStarted = false
   /** A handoff for an already open assistant is running; a hide must not abort it. */
@@ -73,12 +74,20 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
     handoffInFlight = false
     invocationToken = null
     setUiEnabled(false)
-    val route = SystemAssistantEntry.routeFor(args?.getString(SystemAssistantEntry.TRIGGER))
+    val route = SystemAssistantEntry.route(args)
+    powerLive = route == SystemAssistantEntry.Route.PowerLive
+    if (powerLive) {
+      // Live owns its own screen-sharing consent/policy. Never authorize a one-shot screenshot
+      // or read page context for this entry, especially while keyguard is showing.
+      SystemInvocation.end()
+      menuVoiceHold = false
+      return
+    }
     menuVoiceHold = route == SystemAssistantEntry.Route.NavHold &&
       AssistantSession.get(ctx).hasMenuForHold(args?.getString(SystemAssistantEntry.GESTURE_ID))
     if (request?.let(::isSuggestion) != true) {
       val capturedAt = SystemClock.elapsedRealtime()
-      val autoScreenshot = SystemAssistantEntry.autoScreenshot(args)
+      val autoScreenshot = false
       // Named before the UI can open: a message sent before this invocation's capture reaches the
       // gateway names it too, so the gateway sends it as plain text instead of reading the
       // previous invocation's screenshot.
@@ -105,6 +114,13 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
   override fun onShow(args: Bundle?, flags: Int) {
     super.onShow(args, flags)
     shown = true
+    if (powerLive) {
+      try { AssistantSession.get(ctx).toggleSystemLiveTalk() }
+      catch (failure: AssistantException) {
+        android.widget.Toast.makeText(ctx, failure.message, android.widget.Toast.LENGTH_LONG).show()
+      } finally { hide() }
+      return
+    }
     val locked = ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked
     if (menuVoiceHold) {
       val gestureId = request?.getString(SystemAssistantEntry.GESTURE_ID)
@@ -164,7 +180,7 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
 
   override fun onHandleAssist(state: AssistState) {
     super.onHandleAssist(state)
-    if (menuVoiceHold || !state.isFocused || request == null) return
+    if (powerLive || menuVoiceHold || !state.isFocused || request == null) return
     assistReceived = true
     val structure = state.assistStructure
     structure?.activityComponent?.flattenToShortString()?.let { foreground = it }
@@ -178,7 +194,7 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
 
   override fun onHandleScreenshot(screenshot: Bitmap?) {
     super.onHandleScreenshot(screenshot)
-    if (menuVoiceHold || request == null) return
+    if (powerLive || menuVoiceHold || request == null) return
     capture = screenshot
     screenshotReceived = true
     if (shown && captureReady()) proceed()
@@ -276,7 +292,7 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
       super.onHide()
       return
     }
-    generation++; shown = false; uiStarted = false; menuVoiceHold = false; request = null; capture = null; screenshotReceived = false; invocationToken = null
+    generation++; shown = false; uiStarted = false; menuVoiceHold = false; powerLive = false; request = null; capture = null; screenshotReceived = false; invocationToken = null
     super.onHide()
   }
   override fun onDestroy() { main.removeCallbacksAndMessages(null); generation++; super.onDestroy() }
