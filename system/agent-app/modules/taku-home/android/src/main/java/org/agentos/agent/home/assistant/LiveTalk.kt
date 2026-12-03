@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.agentos.audio.AudioClient
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,6 +87,8 @@ internal data class LiveTalkSnapshot(
   val standby: String = "active",
   /** The phone is locked: phone actions and private details wait until it is unlocked. */
   val lockScreenMode: Boolean = false,
+  /** Proactive screen remark diagnostics (style, budgets, last outcome); never screen content. */
+  val proactive: JSONObject? = null,
 ) {
   val open get() = lifecycle != "closed"
   val disclosure get() = when (provider.takeIf { lifecycle == "connecting" || lifecycle == "active" }) {
@@ -105,6 +108,7 @@ internal data class LiveTalkSnapshot(
     .put("lastError", lastError ?: JSONObject.NULL)
     .put("setup", setup ?: JSONObject.NULL).put("video", video.json()).put("connection", connection.json())
     .put("tasks", JSONArray(tasks.map(LiveTaskView::json))).put("standbyState", standby).put("lockScreenMode", lockScreenMode)
+    .put("proactive", proactive?.let { JSONObject(it.toString()) } ?: JSONObject.NULL)
 }
 
 internal class LiveTalk(
@@ -174,6 +178,13 @@ internal class LiveTalk(
     var timing = ConnectTiming("chat")
     /** A conversation still being created for a detached entry; requests wait for it instead of creating another. */
     var pendingThread: kotlinx.coroutines.Deferred<String>? = null
+    val proactive = LiveProactiveGate { android.os.SystemClock.elapsedRealtime() }
+    /** Latest visual sequence of the shared screen; an evaluation for an older one is stale. */
+    var screenSeq = 0L
+    var proactiveJob: Job? = null
+    /** The remark sent to the engine, by offer id, with its topic. */
+    var proactiveOffer: Pair<String, String>? = null
+    var proactiveIds = HashMap<String, String>()
     var client: AudioClient? = null
     var engineId: String? = null
     var openId: String? = null
@@ -472,6 +483,8 @@ internal class LiveTalk(
   }
 
   private fun release(s: Session) {
+    s.proactiveJob?.cancel(); s.proactiveJob = null; s.proactiveOffer = null
+    s.proactive.disconnected()
     s.snapshots.values.forEach { it.complete(null) }
     s.snapshots.clear()
     s.textReplies.values.forEach { it.complete("SESSION_CHANGED") }
@@ -673,6 +686,91 @@ internal class LiveTalk(
     update(s) { it.copy(connection = it.connection.copy(timings = merged)) }
   }
 
+  private fun publishProactive(s: Session) {
+    val diagnostics = s.proactive.json()
+    if (s.view.proactive?.toString() != diagnostics.toString()) update(s) { it.copy(proactive = diagnostics) }
+  }
+
+  /** Why the conversation itself should stay quiet now, or null. */
+  private fun proactiveBlocker(s: Session): String? = when {
+    !s.connected || s.view.muted || s.view.lifecycle != "active" -> "NOT_CONNECTED"
+    locked() -> "DEVICE_LOCKED"
+    s.view.standby != "active" -> "STANDBY"
+    s.view.video.source != "screen" || !s.view.video.active || s.view.video.masked -> "SCREEN_NOT_SHARED"
+    s.view.speech || s.awaitingResponse || s.view.playback == "speaking" || s.announcement != null -> "CONVERSATION_ACTIVE"
+    s.command != null -> "TASK_PENDING"
+    context.getSystemService(android.media.AudioManager::class.java)?.isMusicActive == true -> "MEDIA_PLAYING"
+    else -> null
+  }
+
+  /**
+   * The shared screen settled: within the budgets, take one screenshot and let the System AI vision
+   * judge decide. Anything that changed meanwhile (screen, user speech, lock, a late answer) drops it.
+   */
+  private fun screenSettled(s: Session, seq: Long) {
+    if (s.proactive.admit(proactiveBlocker(s)) != null) { publishProactive(s); return }
+    publishProactive(s)
+    val style = s.proactive.style
+    val started = android.os.SystemClock.elapsedRealtime()
+    val activity = s.activity
+    s.proactiveJob = scope.launch {
+      var outcome = "silent"; var reason = ""
+      try {
+        val shot = snapshot(s)
+        if (shot == null) { outcome = "skipped"; reason = "SCREENSHOT_UNAVAILABLE"; return@launch }
+        val result = try {
+          withTimeoutOrNull(LiveProactiveGate.EVALUATION_DEADLINE_MS) {
+            delivery.proactiveEvaluate(s.view.sessionId, style, seq, s.proactive.recentTopics(), shot)
+          }
+        } catch (failure: GatewayException) { outcome = "error"; reason = failure.code; return@launch }
+        if (result == null) { outcome = "error"; reason = "PROACTIVE_TIMEOUT"; return@launch }
+        if (!result.optBoolean("speak")) { reason = result.optString("reason").ifBlank { "MODEL_DECLINED" }; return@launch }
+        val topic = result.optString("topicKey").take(64)
+        val hook = result.optString("hook").trim().take(120)
+        val observation = result.optString("context").trim().take(600)
+        reason = when {
+          session !== s || !s.view.open -> "SESSION_CHANGED"
+          android.os.SystemClock.elapsedRealtime() - started > LiveProactiveGate.EVALUATION_DEADLINE_MS -> "STALE"
+          s.screenSeq != seq -> "SCREEN_CHANGED"
+          s.activity != activity && (s.view.speech || s.awaitingResponse) -> "USER_SPOKE"
+          proactiveBlocker(s) != null -> proactiveBlocker(s)!!
+          hook.isBlank() || observation.isBlank() -> "INVALID_MODEL_OUTPUT"
+          s.proactive.duplicate(topic) -> "DUPLICATE_TOPIC"
+          else -> ""
+        }
+        if (reason.isNotEmpty()) { outcome = "dropped"; return@launch }
+        val offer = UUID.randomUUID().toString()
+        s.proactiveOffer = offer to topic
+        if (send(s, "audio.live.proactive", JSONObject().put("sessionId", s.engineId).put("offerId", offer)
+            .put("context", observation).put("hook", hook)) == null) { s.proactiveOffer = null; outcome = "error"; reason = "ENGINE_UNAVAILABLE" }
+        else outcome = "offered"
+      } finally {
+        if (session === s) {
+          s.proactive.evaluated(outcome, reason)
+          publishProactive(s)
+        }
+      }
+    }
+  }
+
+  /**
+   * Voice `proactive`: changes only the persisted style, through Taku Audio's authoritative settings
+   * (read-modify-write there keeps cooldown, dwell and the budget). Locked phones are refused before this.
+   */
+  private fun handleLiveProactiveTool(s: Session, callId: String, style: String?) {
+    if (style == null || style !in LiveProactiveGate.STYLES) {
+      toolReply(s, callId, "notSent", "proactiveStyle must be off, helpful or companion.")
+      return
+    }
+    scope.launch {
+      val code = try { withContext(Dispatchers.IO) { delivery.configureProactiveStyle(style) }; null }
+        catch (failure: GatewayException) { failure.code }
+      if (session !== s || !s.view.open) return@launch
+      if (code == null) toolReply(s, callId, "applied", "Unprompted screen remarks are now $style.")
+      else toolReply(s, callId, "failed", "Could not change unprompted screen remarks ($code).", code)
+    }
+  }
+
   private fun syncInitialMute(s: Session, engine: String) {
     if (s.openMuted == s.view.muted) return
     s.openMuted = s.view.muted
@@ -724,6 +822,23 @@ internal class LiveTalk(
           timings = it.connection.timings,
         ))
       }
+      return
+    }
+    if (kind == "ProactiveConfig") {
+      s.proactive.configure(value.getString("style"), value.getInt("cooldownSec"), value.getInt("maxPer10Min"),
+        value.optBoolean("available"), value.optString("reason"))
+      if (value.getString("style") == "off") { s.proactiveJob?.cancel(); s.proactiveJob = null }
+      publishProactive(s)
+      return
+    }
+    if (kind == "ScreenMotion") { s.screenSeq = maxOf(s.screenSeq, value.getLong("seq")); s.proactive.tick(); return }
+    if (kind == "ScreenSettled") { s.screenSeq = maxOf(s.screenSeq, value.getLong("seq")); screenSettled(s, value.getLong("seq")); return }
+    if (kind == "ProactiveResult") {
+      val offer = s.proactiveOffer?.takeIf { it.first == value.getString("offerId") } ?: return
+      s.proactiveOffer = null
+      if (value.optBoolean("spoken")) s.proactive.spoke(offer.second)
+      else s.proactive.note("refused", value.optString("reason"))
+      publishProactive(s)
       return
     }
     if (kind == "Video") {
@@ -779,6 +894,7 @@ internal class LiveTalk(
         val active = value.getBoolean("active")
         if (active) {
           s.awaitingResponse = true
+          s.proactive.userActivity()
         }
         update(s) { it.copy(speech = active) }
       }
@@ -789,6 +905,7 @@ internal class LiveTalk(
         s.awaitingResponse = true
         update(s) { it.copy(input = caption) }
         if (caption.final && caption.text.isNotBlank()) {
+          s.proactive.userActivity()
           s.afterInput = caption.id
           s.seenInputs.add(key)
           s.input = LiveInput(key, caption.text)
@@ -890,6 +1007,7 @@ internal class LiveTalk(
         toolReply(s, call, "applied", "Ending Live Talk.")
         scope.launch { delay(300); if (session === s && s.view.open) close() }
       }
+      action == "proactive" -> handleLiveProactiveTool(s, call, (args.opt("proactiveStyle") as? String)?.takeIf(String::isNotBlank))
       requested != null && owned == null -> toolReply(s, call, "notSent", "No task of this Live Talk session has that taskId.")
       action == "submit" && prior != null -> toolReply(s, call, "notSent", "Another voice request is still being sent. Try again after its receipt.")
       action == "submit" && s.task?.terminal == false && s.background.count { !it.terminal } >= MAX_TASKS - 1 ->

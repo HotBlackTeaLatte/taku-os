@@ -26,6 +26,13 @@ internal class LiveTalkDelivery {
     if (!allowed()) throw GatewayException("INPUT_REVOKED", "request revoked before dispatch")
     return onTask(method, request, taskId)
   }
+  var onProactive: suspend (String, Long, List<String>) -> JSONObject = { _, _, _ -> JSONObject().put("speak", false).put("reason", "MODEL_DECLINED") }
+  val proactiveCalls = mutableListOf<Triple<String, Long, List<String>>>()
+  var styleWrites = mutableListOf<String>(); var styleFailure: String? = null
+  suspend fun proactiveEvaluate(sessionId: String, style: String, seq: Long, recentTopics: List<String>, screenshot: ParcelFileDescriptor): JSONObject {
+    screenshot.close(); proactiveCalls.add(Triple(style, seq, recentTopics)); return onProactive(style, seq, recentTopics)
+  }
+  fun configureProactiveStyle(style: String) { styleFailure?.let { throw GatewayException(it, "refused") }; styleWrites.add(style) }
   private var threadCount = 0
   suspend fun createThread() = "thread-${++threadCount}"
   suspend fun submit(request: LiveRequest, allowed: () -> Boolean, screenshot: ParcelFileDescriptor?): LiveReceipt {
