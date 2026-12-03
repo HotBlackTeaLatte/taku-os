@@ -1,0 +1,13 @@
+--------- beginning of main
+12-03 19:16:29.939  2437  2437 I TakuWiuProbe: assistant-hidden invocation=6
+12-03 19:16:33.331  2437  2437 I TakuWiuProbe: assistant-start locked=false invocation=6 afterHideMs=3429
+12-03 19:16:40.406  3084  3129 I TakuWiuProbe: recorded locked=false uid=10234 state=3 samples=32000 peak=8 config=true silenced=false
+12-03 19:16:48.666  2437  2437 I TakuWiuProbe: assistant-hidden invocation=6
+12-03 19:16:52.745  2437  2437 I TakuWiuProbe: assistant-start locked=false invocation=6 afterHideMs=4107
+12-03 19:16:56.736  3084  3375 I TakuWiuProbe: recorded locked=false uid=10234 state=3 samples=32000 peak=8 config=true silenced=false
+12-03 19:17:19.633  2437  2437 I TakuWiuProbe: assistant-hidden invocation=6
+12-03 19:17:23.044  2437  2437 I TakuWiuProbe: assistant-start locked=true invocation=6 afterHideMs=3438
+12-03 19:17:26.726  3084  3658 I TakuWiuProbe: recorded locked=true uid=10234 state=3 samples=32000 peak=8 config=true silenced=false
+12-03 19:17:39.143  2437  2437 I TakuWiuProbe: assistant-hidden invocation=6
+12-03 19:17:42.464  2437  2437 I TakuWiuProbe: assistant-start locked=true invocation=6 afterHideMs=3424
+12-03 19:17:48.325  3084  3826 I TakuWiuProbe: recorded locked=true uid=10234 state=3 samples=32000 peak=8 config=true silenced=false
