@@ -833,6 +833,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             }
             is LiveAudioCommand.SetStandby -> setStandby(command.mode)
             is LiveAudioCommand.Mute -> Unit
+            is LiveAudioCommand.ProactiveSpeak -> Unit // TODO(proactive): implemented with the fence
         }
     }
 

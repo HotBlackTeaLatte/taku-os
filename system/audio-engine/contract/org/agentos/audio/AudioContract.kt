@@ -59,6 +59,22 @@ sealed interface LiveAudioEvent {
      */
     data class Connection(val phase: String, val rttMs: Int? = null, val quality: String = "unknown", val uploadQueueBytes: Long = 0L,
         val timings: Map<String, Any?>? = null) : LiveAudioEvent
+    /**
+     * The shared screen (never the camera) stayed still for [dwellMs] after it changed, and its coarse
+     * fingerprint differs from the last evaluated one. [seq] increases with every visual change; an
+     * evaluation for an older [seq] is stale. Carries no pixels.
+     */
+    data class ScreenSettled(val seq: Long, val visualHash: String, val dwellMs: Int) : LiveAudioEvent
+    /** Visual motion on the shared screen (a page change or scrolling); [seq] is the new visual sequence. */
+    data class ScreenMotion(val seq: Long) : LiveAudioEvent
+    /**
+     * Authoritative `liveProactive` settings (pushed on connect and whenever they change) plus whether the
+     * engine can watch the screen at all ([available] false with [reason], e.g. `NO_CAPTURE_VIDEO_OUTPUT`).
+     */
+    data class ProactiveConfig(val style: String, val cooldownSec: Int, val dwellMs: Int, val maxPer10Min: Int,
+        val available: Boolean = true, val reason: String = "") : LiveAudioEvent
+    /** Outcome of an [LiveAudioCommand.ProactiveSpeak]: [spoken] false carries why (`SPEAKING`, `MEDIA_PLAYING`, ...). */
+    data class ProactiveResult(val offerId: String, val spoken: Boolean, val reason: String = "") : LiveAudioEvent
 }
 sealed interface LiveAudioCommand {
     data class Mute(val muted: Boolean) : LiveAudioCommand
@@ -76,6 +92,12 @@ sealed interface LiveAudioCommand {
      * and the receipt never counts as conversation activity.
      */
     data class SetStandby(val mode: String, val callId: String? = null) : LiveAudioCommand
+    /**
+     * Speak one short unprompted remark about the shared screen. [context] (≤ 600 chars) is an
+     * untrusted screen observation kept as model context; [hook] (≤ 120 chars) is what to say. The
+     * engine re-checks every gate atomically and the remark can never invoke a tool by itself.
+     */
+    data class ProactiveSpeak(val offerId: String, val context: String, val hook: String) : LiveAudioCommand
 }
 data class LiveHistoryTurn(val role: String, val text: String)
 data class DictationBackend(
