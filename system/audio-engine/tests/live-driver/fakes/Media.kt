@@ -39,7 +39,7 @@ internal class LiveVideoIo(context: Context, private val listener: Listener) {
   }
   fun start(source: String, codec: String) { listener.started(source) }
   fun requestKeyframe() {}; fun stop() {}; fun release() {}
-  companion object { const val CAPTURE_VIDEO_OUTPUT = "android.permission.CAPTURE_VIDEO_OUTPUT" }
+  companion object { const val CAPTURE_VIDEO_OUTPUT = "android.permission.CAPTURE_VIDEO_OUTPUT"; var hash: Long? = 0L; fun screenHash(context: Context): Long? = hash }
 }
 internal object EngineConfig {
   /** A fixture key lets openConnection() run; no network is used (newWebSocket is a fake). */

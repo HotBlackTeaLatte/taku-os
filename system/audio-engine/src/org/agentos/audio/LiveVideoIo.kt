@@ -515,6 +515,50 @@ internal class LiveVideoIo(private val context: Context, private val listener: L
         }
 
         /**
+         * One coarse 64-bit difference hash of the screen for the proactive dwell check: a single 36x32
+         * mirror (status and navigation bars excluded), averaged to a 9x8 luminance grid. Null without
+         * the system build's `CAPTURE_VIDEO_OUTPUT` or when no frame arrives within 400 ms. Never kept
+         * or sent anywhere; `FLAG_SECURE` windows mirror black like in [snapshot].
+         */
+        fun screenHash(context: Context): Long? {
+            if(context.checkSelfPermission(CAPTURE_VIDEO_OUTPUT) != PackageManager.PERMISSION_GRANTED) return null
+            val w = 36; val h = 32
+            val thread = HandlerThread("audio-live-dwell-hash").apply { start() }
+            val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 2)
+            val grid = java.util.concurrent.atomic.AtomicReference<IntArray?>()
+            val done = java.util.concurrent.CountDownLatch(1)
+            reader.setOnImageAvailableListener({ source ->
+                source.acquireLatestImage()?.use { image ->
+                    if(done.count == 0L) return@use
+                    val plane = image.planes[0]
+                    val buf = plane.buffer
+                    val top = h * 6 / 100; val bottom = h * 92 / 100
+                    val sums = LongArray(72); val counts = IntArray(72)
+                    for(y in top until bottom) {
+                        val gy = ((y - top) * 8 / (bottom - top)).coerceIn(0, 7)
+                        for(x in 0 until w) {
+                            val off = y * plane.rowStride + x * plane.pixelStride
+                            val luma = ((buf.get(off).toInt() and 0xff) * 299 + (buf.get(off + 1).toInt() and 0xff) * 587 +
+                                (buf.get(off + 2).toInt() and 0xff) * 114) / 1000
+                            val cell = gy * 9 + (x * 9 / w).coerceIn(0, 8)
+                            sums[cell] += luma.toLong(); counts[cell]++
+                        }
+                    }
+                    grid.set(IntArray(72) { if(counts[it] == 0) 0 else (sums[it] / counts[it]).toInt() })
+                    done.countDown()
+                }
+            }, Handler(thread.looper))
+            val display = runCatching { context.getSystemService(DisplayManager::class.java).createVirtualDisplay(
+                "taku-live-dwell-hash", w, h, 160, reader.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR) }.getOrNull()
+            return try {
+                if(display == null || !done.await(400, java.util.concurrent.TimeUnit.MILLISECONDS)) null
+                else grid.get()?.let(LiveScreenDwellDetector::dHash)
+            } finally {
+                runCatching { display?.release() }; runCatching { reader.close() }; thread.quitSafely()
+            }
+        }
+
+        /**
          * One still image of the screen the user is sharing, as a PNG on the read end of a pipe. It
          * mirrors the default display through its own non-secure virtual display, so `FLAG_SECURE`
          * windows stay black. Requires the system build's `CAPTURE_VIDEO_OUTPUT`. Blocks up to 1.5 s.
