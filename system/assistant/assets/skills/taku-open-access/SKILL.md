@@ -1059,13 +1059,25 @@ after Taku Audio accepted it; otherwise it fails with the engine's code (`INVALI
 `SESSION_CHANGED`, `TIMEOUT`, or `LIVE_CONNECTING` in cold standby or while reconnecting: the engine
 starts waking, and you send the text again once `standbyState` is `active`). Call it off the main thread.
 `live-get` returns the same snapshot without changing anything, including `result.liveTalk.connection`
-(`phase`, `attempt`, `maxAttempts`, `rttMs`, `quality`, `uploadQueueBytes`), `error`, and `lastError`
-(retained across `closed`), and `result.liveTalk.proactive` for proactive screen remarks: `style`
-(the saved style), `available` (boolean: unlocked, screen shared, System AI on with an image model),
-`lastOutcome` and `lastReason` (the latest evaluation's result and reason code, or null),
-`spokenInWindow` and `evalsInWindow` (remarks spoken and screens evaluated in the last ten minutes),
-`consecutiveIgnores` (remarks in a row the user did not respond to; each doubles the cooldown up to
-300 s) and `cooldownUntilMs` (epoch ms before which no remark is spoken, or null). These are counters
+(`phase`, `attempt`, `maxAttempts`, `rttMs`, `quality`, `uploadQueueBytes`, and `timings`), `error`, and `lastError`
+(retained across `closed`). `connection.timings` is the breakdown of the latest connect attempt, kept after a
+failure and after close: `entry` (`chat`, `keep_talking`, `power_key`, `always_on_wake`, `wake`, `reconnect`,
+`unmute`), `ok`, `failure`, app stages `settingsReadMs`, `createThreadMs`, `releaseForLiveMs`, `preConnectMs`,
+`bindAndCapsMs`, `spareClient`, `configRefreshMs`, `configCacheHit`, engine stages `credentialMs`, `dnsMs`, `tcpMs`,
+`tlsMs`, `wsUpgradeMs`, `connectionReused`, `attachRttMs`, `configureRttMs`, `updateRttMs`, `resumeRejected`,
+`attempts`, `audioIoStartMs`, `routeMs`, `recordAecMs`, `trackMs`, `audioParallel`, `audioWaitMs`, `videoStartMs`,
+`totalEngineMs`, and `totalConnectMs` (milliseconds; a stage not reached, or skipped by a pooled connection, is null).
+Taku Audio's `audio.session.status` carries the engine part as `connectTiming`, also after a failed connect.
+`result.liveTalk.proactive` describes proactive screen remarks: `style` (the saved style pushed by Taku Audio),
+`available` (false when the system build cannot watch the screen, e.g. no `CAPTURE_VIDEO_OUTPUT`, or Live is not
+connected), `lastOutcome` (`none`, `skipped`, `evaluating`, `silent`, `dropped`, `offered`, `spoken`, `refused`,
+`error`, `off`) and `lastReason` (a code such as `COOLDOWN`, `EVALUATION_INTERVAL`, `EVALUATION_BUDGET`,
+`SPOKEN_BUDGET`, `MEDIA_PLAYING`, `DEVICE_LOCKED`, `SCREEN_CHANGED`, `STALE`, `DUPLICATE_TOPIC`,
+`IMAGE_MODEL_UNCONFIGURED`, `APP_AI_DISABLED`, `SYSTEM_AI_DISABLED`, `PROACTIVE_TIMEOUT`, or empty),
+`spokenInWindow` and `evalsInWindow` (remarks spoken and screens evaluated in the last ten minutes; at most one
+evaluation every 15 s and 16 per ten minutes), `consecutiveIgnores` (remarks in a row the user did not answer within
+15 s; each doubles the cooldown up to 300 s) and `cooldownUntilMs` (elapsed-realtime ms before which no remark is
+spoken, or null). These are counters
 and codes only: never screenshots, screen text or what was said. Distinct failure codes include `PROVIDER_BILLING` (HTTP 402 / insufficient
 credits), `PROVIDER_AUTH_FAILED` (401/403), `PROVIDER_RATE_LIMITED` (429), `PROVIDER_NOT_CONFIGURED`,
 `PROVIDER_PROTOCOL_ERROR`, `CONNECT_TIMEOUT`, `NETWORK_FAILED`, `PERMISSION_DENIED`, `AEC_UNAVAILABLE`,
