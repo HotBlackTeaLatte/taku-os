@@ -87,7 +87,6 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
       AssistantSession.get(ctx).hasMenuForHold(args?.getString(SystemAssistantEntry.GESTURE_ID))
     if (request?.let(::isSuggestion) != true) {
       val capturedAt = SystemClock.elapsedRealtime()
-      val autoScreenshot = false
       // Named before the UI can open: a message sent before this invocation's capture reaches the
       // gateway names it too, so the gateway sends it as plain text instead of reading the
       // previous invocation's screenshot.
@@ -96,14 +95,14 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
       IO.execute {
         if (version != generation) return@execute
         try {
-          val result = try { gateway("assistInvocation", begin(capturedAt, autoScreenshot, invocationId)) }
+          val result = try { gateway("assistInvocation", begin(capturedAt, invocationId)) }
           catch (rejected: IllegalStateException) {
-            // A gateway without the one-shot grant (#57) or invocation IDs answers INVALID_ARGUMENT
-            // to the field; the screenshot is still worth delivering, the user can attach it themselves.
+            // An older gateway without invocation IDs answers INVALID_ARGUMENT to the field;
+            // the screenshot is still worth delivering for the user to attach manually.
             if (rejected.message != "INVALID_ARGUMENT") throw rejected
             Log.w("TakuSystemAssistant", "Gateway refused the invocation fields; requesting a plain capture")
             SystemInvocation.unsupported(invocationId)
-            gateway("assistInvocation", begin(capturedAt, false, null))
+            gateway("assistInvocation", begin(capturedAt, null))
           }
           if (version == generation) invocationToken = result.getString("token")
         } catch (failure: Exception) { Log.w("TakuSystemAssistant", "Invocation capture authorization unavailable", failure) }
@@ -270,9 +269,8 @@ class SystemAssistantSession(private val ctx: Context) : VoiceInteractionSession
     }
   }
 
-  private fun begin(capturedAt: Long, autoScreenshot: Boolean, invocationId: String?): JSONObject =
+  private fun begin(capturedAt: Long, invocationId: String?): JSONObject =
     JSONObject().put("operation", "begin").put("capturedAt", capturedAt)
-      .apply { if (autoScreenshot) put("autoScreenshot", true) }
       .apply { if (invocationId != null) put("invocationId", invocationId) }
 
   private fun gateway(method: String, payload: JSONObject, extras: Bundle? = null): JSONObject {

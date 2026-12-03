@@ -18,6 +18,7 @@ internal object SystemLivePolicy {
     "PROVIDER_NOT_CONFIGURED" -> "Add a key for the selected Live provider in Taku Audio."
     "RESOURCE_BUSY" -> "Another recording is using the microphone. Stop it and retry."
     "FOREGROUND_REQUIRED" -> "Android could not start the Live microphone. Open Taku Audio and retry."
-    else -> "Live Talk could not start ($code). Check Taku Audio and retry."
+    "CONFIG_UNAVAILABLE" -> "Voice settings could not be read. Check Taku Audio and retry."
+    else -> "Live Talk could not start ($code). Please retry."
   }
 }

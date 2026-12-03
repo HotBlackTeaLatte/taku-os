@@ -243,6 +243,13 @@ internal class LiveTalk(
     s.handoffText = text?.takeIf(String::isNotBlank)
   }
 
+  /** A terminal error is retryable on the next entry; only a running/pending session stops. */
+  fun toggleEntry(start: () -> Unit, stop: () -> Unit) {
+    val current = snapshot
+    if (current?.open == true && current.lifecycle !in setOf("failed", "disconnected")) stop()
+    else start()
+  }
+
   fun connect(sessionId: String, audioOnly: Boolean = false) {
     val s = session?.takeIf { it.view.sessionId == sessionId && it.view.lifecycle == "connecting" && !it.handoff && it.client == null } ?: return
     s.reconnectJob?.cancel(); s.reconnectJob = null
@@ -292,7 +299,9 @@ internal class LiveTalk(
     }
     try {
       // Promote AudioEngineService from our foreground process before binding so Android grants WIU mic/camera access.
-      if (!client.promoteForeground(camera = s.videoIntent == "camera")) {
+      // Reconnect keeps the engine's existing foreground ownership. A failed best-effort
+      // re-promotion must not prevent the normal bind/open path from rechecking admission.
+      if (!client.promoteForeground(camera = s.videoIntent == "camera") && generation == 1L) {
         disconnect(s, "FOREGROUND_REQUIRED")
         return
       }

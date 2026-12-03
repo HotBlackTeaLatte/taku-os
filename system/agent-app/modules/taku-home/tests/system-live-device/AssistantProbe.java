@@ -18,14 +18,22 @@ public class AssistantProbe extends VoiceInteractionService {
     @Override public void onPrepareShow(Bundle args, int flags) { super.onPrepareShow(args, flags); setUiEnabled(false); }
     @Override public void onShow(Bundle args, int flags) {
       super.onShow(args, flags);
+      int invocation = args == null ? -1 : args.getInt("invocation_type", -1);
+      long hiddenAt = android.os.SystemClock.elapsedRealtime();
+      hide();
+      Log.i("TakuWiuProbe", "assistant-hidden invocation=" + invocation);
+      // Production hides the session before asynchronous settings/thread/release admission.
+      // Exercise that ordering after a conservative delay, with no visible assistant/activity.
+      new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> startAudio(invocation, hiddenAt), 3000);
+    }
+    private void startAudio(int invocation, long hiddenAt) {
       boolean locked = context.getSystemService(KeyguardManager.class).isKeyguardLocked();
       try {
         context.startForegroundService(new Intent().setClassName("org.taku.wiu.engine", "org.taku.wiu.EngineProbe")
-          .putExtra("locked", locked).putExtra("invocation", args == null ? -1 : args.getInt("invocation_type", -1)));
+          .putExtra("locked", locked).putExtra("invocation", invocation));
         Log.i("TakuWiuProbe", "assistant-start locked=" + locked + " invocation="
-          + (args == null ? -1 : args.getInt("invocation_type", -1)));
+          + invocation + " afterHideMs=" + (android.os.SystemClock.elapsedRealtime() - hiddenAt));
       } catch (Exception error) { Log.e("TakuWiuProbe", "assistant-start-refused locked=" + locked, error); }
-      finally { hide(); }
     }
   }
   public static class Recognition extends RecognitionService {

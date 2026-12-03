@@ -359,7 +359,7 @@ Submit attachment IDs in order; attachment-only messages are valid. For follow-u
 
 `composer/restoreTask` with optional `afresh:true` restores the same request and attachments into the empty new-conversation draft. Read its current revision with `composer/read {"threadId":""}` and keep `threadId` set to the conversation that owns the failed task.
 
-Options accept `model,effort,serviceTier,multiAgentMode,permissionMode,responseStyle`; null clears the override. Read `options,effective,models` for available values. Errors: `MODEL_UNAVAILABLE`, `EFFORT_UNSUPPORTED`, `SERVICE_TIER_UNSUPPORTED`. The composer screenshot switch is distinct from Android privacy. Its read/write return `{enabled,invocationScreenshotPending}`; setter needs boolean `enabled`, errors `INVALID_ARGUMENT/SETTINGS_WRITE_FAILED`. `invocationScreenshotPending:true` describes an outstanding legacy one-shot screenshot grant. The power key now toggles detached Live Talk and creates no composer invocation or one-shot screenshot grant. Only that overlay's own messages (which name its invocation) claim it, so `composer/submit` from the agent or any other conversation never attaches it. It is returned if that message is not sent, spent once it is accepted or queued, and expires with the image after two minutes. Navigation-handle gestures and `cmd voiceinteraction show` do not grant it. `settings --user 0 put secure assist_screenshot_enabled 0` (or `setAssistScreenshots` `false`) turns it off together with every other assistant screenshot. Authorized invocation images last two minutes; `SCREENSHOT_UNAVAILABLE` returns notSent and retains the draft. Reinvoke or turn the preference off. Receipt reads perform no capture or send.
+Options accept `model,effort,serviceTier,multiAgentMode,permissionMode,responseStyle`; null clears the override. Read `options,effective,models` for available values. Errors: `MODEL_UNAVAILABLE`, `EFFORT_UNSUPPORTED`, `SERVICE_TIER_UNSUPPORTED`. The composer screenshot switch is distinct from Android privacy. Its read/write return `{enabled,invocationScreenshotPending}`; setter needs boolean `enabled`, errors `INVALID_ARGUMENT/SETTINGS_WRITE_FAILED`. `invocationScreenshotPending` is retained for compatibility with outstanding one-shot grants. No current assistant entry creates such a grant: the power key toggles detached Live Talk, and navigation gestures and `cmd voiceinteraction show` use manual attachment only. `settings --user 0 put secure assist_screenshot_enabled 0` (or `setAssistScreenshots` `false`) turns it off together with every other assistant screenshot. Authorized invocation images last two minutes; `SCREENSHOT_UNAVAILABLE` returns notSent and retains the draft. Reinvoke or turn the preference off. Receipt reads perform no capture or send.
 
 Interrupt targets the exact active turn, pauses its goal, and returns `TURN_CHANGED` if stale. `cancelQueued` returns `cancellationRequested:true`; re-read task state. Errors: `TASK_THREAD_MISMATCH`, `TASK_FINISHED`, `TURN_STARTED`.
 
@@ -979,7 +979,8 @@ Check recording permission with `cmd appops get org.agentos.audio RECORD_AUDIO` 
 Long-pressing the power button (`settings get global power_button_long_press` = `5`,
 Android assistant `invocation_type` = `6`) toggles Live Talk in place. It starts the selected
 Live provider without opening MainActivity or the text overlay; a second long press stops
-that session, including a pending start. `assistant/get` reports `powerButtonLongPress:"live-toggle"`.
+that session, including a pending start. After a failed or disconnected session, the next
+long press immediately starts a new session instead of only dismissing the error. `assistant/get` reports `powerButtonLongPress:"live-toggle"`.
 Navigation-handle hold/double-tap retain their voice/text behavior. Other hardware invocations,
 including `cmd voiceinteraction show` without type 6, retain the text overlay.
 
@@ -998,7 +999,8 @@ private history or task details, and offers Stop only; it does not open a conver
 Missing policy/configuration yields `POLICY_DISABLED`, `CONFIG_UNAVAILABLE`,
 `PROVIDER_NOT_CONFIGURED` or `DEVICE_LOCKED`; the capsule/API exposes the failure.
 Android must allow the normal microphone foreground-service promotion from the selected
-VoiceInteractionService. A refused promotion yields `FOREGROUND_REQUIRED`; no alternate
+VoiceInteractionService. A refused first-connection promotion yields `FOREGROUND_REQUIRED`; reconnects retain the
+existing bind/open admission path if re-promotion fails. No alternate
 service-start or permission bypass is used. AEC remains mandatory (`AEC_UNAVAILABLE`).
 
 ```sh
@@ -1019,6 +1021,8 @@ bridge. A raw `am start-foreground-service` is not a replacement for `live-start
 `live-start` accepts the visible chat's `threadId`. Pass `""` for a new chat.
 For the same fresh, detached entry used by the power key, pass `{"detached":true}`
 with no `threadId`; it creates a fresh conversation without opening any Activity.
+If admission fails after that conversation was created (for example, `RESOURCE_BUSY`), an empty conversation may remain.
+Gateway failures retain their original error code, separate from Audio settings errors.
 A nonempty `threadId` with `detached:true` or a non-boolean `detached` returns `INVALID_ARGUMENT`.
 Repeated detached starts return the existing system Live session; a different open session returns `VOICE_BUSY`.
 A repeated

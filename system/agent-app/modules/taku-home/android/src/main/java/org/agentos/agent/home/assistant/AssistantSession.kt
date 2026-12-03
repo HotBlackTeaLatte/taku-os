@@ -548,8 +548,7 @@ class AssistantSession private constructor(private val context: Context, private
 
   /** Power-key toggle: no activity, no existing chat/history, and no duplicate pending start. */
   fun toggleSystemLiveTalk() {
-    if (live.snapshot?.open == true) { endLiveTalk(); return }
-    startSystemLiveTalk()
+    live.toggleEntry(start = ::startSystemLiveTalk, stop = ::endLiveTalk)
   }
 
   private fun startSystemLiveTalk() {
@@ -597,7 +596,11 @@ class AssistantSession private constructor(private val context: Context, private
       } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
       catch (failure: Exception) {
         if (live.snapshot?.sessionId == current.sessionId && live.snapshot?.open == true)
-          failSystemLive((failure as? AssistantException)?.code ?: "CONFIG_UNAVAILABLE")
+          failSystemLive(when (failure) {
+            is AssistantException -> failure.code
+            is GatewayException -> failure.code
+            else -> "CONFIG_UNAVAILABLE"
+          })
       }
     }
   }
@@ -686,7 +689,7 @@ class AssistantSession private constructor(private val context: Context, private
       (current.generation > 0L || systemLiveSession == current.sessionId) &&
       !chatVisible(current.threadId)
     org.agentos.agent.home.ui.assistant.WorkingGlowOverlay.get(context).request(this,
-      current?.open == true && current.lifecycle in setOf("connecting", "active") && !voiceDeviceUnavailable())
+      liveIslandFlow.value && current?.lifecycle in setOf("connecting", "active") && !voiceDeviceUnavailable())
   }
 
   /** The island's Live capsule actions; each acts on the session that is open now. */

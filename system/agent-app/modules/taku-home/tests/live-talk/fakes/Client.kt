@@ -9,7 +9,8 @@ class AudioClient(context: Context, val listener: Listener) {
   data class Call(val id: String, val method: String, val params: JSONObject)
   val calls = mutableListOf<Call>()
   init { latest = this }
-  fun connect() {}
+  var connectCalls = 0
+  fun connect() { connectCalls++ }
   fun promoteForeground(camera: Boolean = false) = promotionAllowed
   fun call(method: String, params: JSONObject): String {
     val id = "call-${calls.size}"

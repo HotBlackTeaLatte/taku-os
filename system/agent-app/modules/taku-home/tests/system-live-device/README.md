@@ -2,7 +2,9 @@
 
 This disposable-device probe checks one platform prerequisite for detached Live:
 a selected `VoiceInteractionService` starts a microphone foreground service in
-another ordinary application UID, without starting an Activity. It uses the same
+another ordinary application UID, without starting an Activity. The session first calls
+`hide()`, waits 3 seconds to cover asynchronous settings/thread/release admission, then
+starts the FGS; logs include `afterHideMs`. It uses the same
 explicit `startForegroundService` entry as `AudioClient.promoteForeground`.
 The service reads real `AudioRecord` data and reports whether Android silenced it.
 It never changes appops, uses a privileged UID, or bypasses while-in-use rules.
