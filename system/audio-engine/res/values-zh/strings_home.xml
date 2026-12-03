@@ -104,6 +104,7 @@
  <string name="audio_wake_state_battery">低電量或省電模式時暫停</string>
  <string name="audio_wake_state_locked">鎖屏期間暫停</string>
  <string name="audio_wake_state_audio_busy">音訊使用期間暫停</string>
+ <string name="audio_wake_state_recording">本機錄音期間暫停</string>
  <string name="audio_wake_state_connecting">正在連接即時語音</string>
  <string name="audio_wake_state_permission_unavailable">麥克風或通知權限不可用</string>
  <string name="audio_wake_state_configuration_unavailable">音訊設定不可用</string>

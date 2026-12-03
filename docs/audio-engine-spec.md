@@ -572,7 +572,7 @@ Recording status includes `lastStopReason` for unexpected stops. Temporary confi
 The switch is opt-in, and enabling must happen while unlocked with Android microphone foreground
 service access. It is not a boot receiver. A saved preference is not proof of an active listener:
 `result.live.standby.alwaysOnState` shows the current engine state (`off`, `listening`, `paused`,
-`call`, `media`, `battery`, `locked`, `audio_busy`, `connecting`, or an unavailable reason).
+`call`, `media`, `battery`, `locked`, `audio_busy`, `recording`, `connecting`, or an unavailable reason).
 After process death or reboot, the saved preference is retained but the state is explicitly `rearm_required`; open Taku Audio and turn the switch on again. Fresh arming requires Taku Audio settings to be visible; a background provider enable returns `FOREGROUND_REQUIRED` rather than starting a microphone FGS without while-in-use access. The public foreground
 notification offers Pause/Resume and Stop, with no transcripts. Stop disarms the current service.
 The same `settings` provider accepts `{"action":"wakeControl","mode":"pause"}`
@@ -590,7 +590,10 @@ in a 1.5-second ring; a short-lived single-use request identifier binds the hand
 Taku Agent. No ambient PCM crosses Binder or reaches a provider before a wake. Wake opens a new
 conversation with no prior history, no video, and the same D3 locked action gate as normal Live Talk.
 Calls, media, low battery, saver, disabled settings, lock preference and active audio leases
-pause passive capture; it resumes after the blocking condition clears. Hardware AEC remains mandatory.
+pause passive capture; it resumes after the blocking condition clears. Local recording owns the
+passive microphone while it is on and not manually paused: wake listening reports `recording` and
+resumes within about 0.5 s after recording is paused or stopped. A Live conversation, including one
+started by a wake word, still pauses recording for its duration. Hardware AEC remains mandatory.
 The ring provides 1.5 seconds before detection, and the same recorder continues a bounded
 local handoff buffer (at most eight additional seconds) while the provider negotiates. The
 Live driver releases the passive recorder before acquiring the AEC route and sends the

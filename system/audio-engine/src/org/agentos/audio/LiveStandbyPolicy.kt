@@ -158,7 +158,7 @@ internal object AlwaysOnWakePolicy {
 
     fun block(paused: Boolean, visible: Boolean, configured: Boolean, enabled: Boolean, providerReady: Boolean,
         lockAllowed: Boolean, locked: Boolean, batteryPercent: Int, charging: Boolean, saver: Boolean,
-        leaseBusy: Boolean, call: Boolean, media: Boolean, aec: Boolean): String? = when {
+        leaseBusy: Boolean, recording: Boolean, call: Boolean, media: Boolean, aec: Boolean): String? = when {
         paused -> "paused"
         !visible -> "permission_unavailable"
         !configured -> "configuration_unavailable"
@@ -167,6 +167,9 @@ internal object AlwaysOnWakePolicy {
         !lockAllowed && locked -> "locked"
         LiveStandbyPolicy.mustEnd(batteryPercent, charging, saver) -> "battery"
         leaseBusy -> "audio_busy"
+        // Local recording is a visible, user-confirmed capture. One passive recorder at a time:
+        // wake listening pauses while recording claims the microphone and resumes after it stops.
+        recording -> "recording"
         call -> "call"
         media -> "media"
         !aec -> "aec_unavailable"
@@ -175,7 +178,7 @@ internal object AlwaysOnWakePolicy {
 
     // Environmental yields are not user pauses; reconcile against current conditions.
     fun retryState(reason: String): String? = when(reason) {
-        "CALL", "MEDIA", "BATTERY_LOW", "DEVICE_LOCKED", "WAKE_REVOKED" -> null
+        "CALL", "MEDIA", "BATTERY_LOW", "DEVICE_LOCKED", "WAKE_REVOKED", "RECORDING" -> null
         "VAD_UNAVAILABLE" -> "model_unavailable"
         else -> "capture_failed"
     }

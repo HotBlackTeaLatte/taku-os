@@ -40,6 +40,8 @@ internal object RecordingCapture {
     @Volatile private var tearingDown = false
 
     fun configure(next: RecordingConfig) { config = next }
+    /** Recording keeps the microphone while it is on and not manually paused; see [AlwaysOnWakePolicy.block]. */
+    fun claimsMicrophone(): Boolean = session.snapshot().claimsMicrophone
     fun settings(): RecordingConfig = config
     fun status(): JSONObject {
         val state = session.snapshot()

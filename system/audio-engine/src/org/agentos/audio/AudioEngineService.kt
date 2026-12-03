@@ -161,7 +161,7 @@ class AudioEngineService : Service(), LiveVideoHost {
             providerReady=liveConfigured(config) && liveProfile(config)==AudioProfiles.LIVE_MOSS,
             lockAllowed=settings.lockScreenWakeEnabled, locked=AlwaysOnWake.locked(this),
             batteryPercent=battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), charging=battery.isCharging,
-            saver=power.isPowerSaveMode, leaseBusy=runtime.resources("wake").busy,
+            saver=power.isPowerSaveMode, leaseBusy=runtime.resources("wake").busy, recording=RecordingCapture.claimsMicrophone(),
             call=audio.mode in listOf(android.media.AudioManager.MODE_IN_CALL,android.media.AudioManager.MODE_RINGTONE,android.media.AudioManager.MODE_IN_COMMUNICATION),
             media=audio.isMusicActive, aec=android.media.audiofx.AcousticEchoCanceler.isAvailable())
     }
@@ -224,6 +224,7 @@ class AudioEngineService : Service(), LiveVideoHost {
                 !wakeArmed || wakePaused || !current.alwaysOnWake || !AlwaysOnWake.visible(this) -> "WAKE_REVOKED"
                 !current.lockScreenWakeEnabled && AlwaysOnWake.locked(this) -> "DEVICE_LOCKED"
                 LiveStandbyPolicy.mustEnd(battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),battery.isCharging,power.isPowerSaveMode) -> "BATTERY_LOW"
+                RecordingCapture.claimsMicrophone() -> "RECORDING"
                 else -> null
             }
         })

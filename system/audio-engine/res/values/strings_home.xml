@@ -104,6 +104,7 @@
  <string name="audio_wake_state_battery">Paused to save battery</string>
  <string name="audio_wake_state_locked">Paused while locked</string>
  <string name="audio_wake_state_audio_busy">Paused while audio is in use</string>
+ <string name="audio_wake_state_recording">Paused while local recording is on</string>
  <string name="audio_wake_state_connecting">Connecting to Live Talk</string>
  <string name="audio_wake_state_permission_unavailable">Microphone or notification permission unavailable</string>
  <string name="audio_wake_state_configuration_unavailable">Audio configuration unavailable</string>
