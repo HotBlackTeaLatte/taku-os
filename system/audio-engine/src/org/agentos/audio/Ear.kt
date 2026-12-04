@@ -10,7 +10,8 @@ import org.json.JSONObject
  * instead of being sent with a hole in it.
  */
 internal class PcmFrameQueue(private val capacity: Int) {
-    class Frame(val data: ByteArray, val count: Int, val gapBefore: Boolean, val reset: Boolean = false)
+    /** [gapBefore]: audio immediately before this frame was dropped, so it does not continue the previous one. */
+    class Frame(val data: ByteArray, val count: Int, var gapBefore: Boolean, val reset: Boolean = false)
     private val lock = Object()
     private val frames = ArrayDeque<Frame>()
     private var gap = false
@@ -21,12 +22,17 @@ internal class PcmFrameQueue(private val capacity: Int) {
 
     init { require(capacity > 0) }
 
-    /** Queues a copy of [count] bytes. Returns false when an older window had to be dropped. */
+    /**
+     * Queues a copy of [count] bytes. Returns false when an older window had to be dropped; the gap is
+     * marked on the oldest window still queued, the first one that no longer follows its predecessor.
+     */
     fun push(data: ByteArray, count: Int = data.size): Boolean = synchronized(lock) {
         require(count in 0..data.size)
         var kept = true
         while (frames.size >= capacity) {
-            frames.removeFirst(); dropped++; gap = true; kept = false
+            frames.removeFirst(); dropped++; kept = false
+            val head = frames.firstOrNull()
+            if (head != null) head.gapBefore = true else gap = true
         }
         frames.addLast(Frame(data.copyOf(count), count, gap))
         gap = false
@@ -67,6 +73,14 @@ internal object EarRestore {
         currentBoot >= 0 && armedBoot == currentBoot -> Decision.Restore
         else -> Decision.RearmRequired
     }
+
+    /**
+     * The reminder is shown once per boot while re-enabling is still wanted. The arm record itself is
+     * kept until the user re-arms (new boot) or turns wake off, so ignoring a reminder and rebooting
+     * again reminds again.
+     */
+    fun remind(decision: Decision, remindedBoot: Int, currentBoot: Int): Boolean =
+        decision == Decision.RearmRequired && (currentBoot < 0 || remindedBoot != currentBoot)
 }
 
 /** The local cue played the moment the wake word is heard, before the provider has connected. */

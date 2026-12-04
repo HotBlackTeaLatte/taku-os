@@ -477,8 +477,10 @@ internal class LiveTalk(
     dropSpare()
   }
 
-  /** Whether the open conversation is (being) attached to engine session [engineSession]. */
-  fun attachedTo(engineSession: String): Boolean = session?.let { it.view.open && it.attachTo == engineSession } == true
+  /** Whether a live engine connection of the open conversation is (being) attached to [engineSession]. */
+  fun attachedTo(engineSession: String): Boolean = session?.let {
+    it.view.open && it.client != null && it.attachTo == engineSession && it.view.lifecycle !in setOf("failed", "disconnected", "closed")
+  } == true
 
   fun failHandoff(code: String) {
     session?.let { disconnect(it, code) }
@@ -528,6 +530,8 @@ internal class LiveTalk(
     runCatching { client?.close() }
     s.engineId = null
     s.openId = null
+    // The engine session id is process-local: after this connection is gone the same id may name a new session.
+    s.attachTo = null
     s.muteId = null
     s.afterInput = ""
     s.announcement = null

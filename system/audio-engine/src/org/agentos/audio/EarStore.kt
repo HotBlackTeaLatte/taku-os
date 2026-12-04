@@ -23,8 +23,22 @@ internal class EarStore(context: Context) {
     private val prefs = context.createDeviceProtectedStorageContext().getSharedPreferences("ear", Context.MODE_PRIVATE)
     val armed: Boolean get() = prefs.getBoolean("armed", false)
     val boot: Int get() = prefs.getInt("boot", -1)
-    fun arm(boot: Int) { prefs.edit().putBoolean("armed", true).putInt("boot", boot).commit() }
-    fun clear() { prefs.edit().putBoolean("armed", false).remove("boot").commit() }
+    /** The boot in which the re-enable reminder was last shown. */
+    val reminded: Int get() = prefs.getInt("reminded", -1)
+    fun arm(boot: Int) { prefs.edit().putBoolean("armed", true).putInt("boot", boot).remove("reminded").commit() }
+    fun clear() { prefs.edit().putBoolean("armed", false).remove("boot").remove("reminded").commit() }
+    fun markReminded(boot: Int) { prefs.edit().putInt("reminded", boot).commit() }
+
+    /** After a reboot: remind once in this boot; never arms. Returns whether a reminder was posted. */
+    fun remindIfNeeded(context: Context): Boolean {
+        val current = bootCount(context)
+        val decision = EarRestore.decide(armed, boot, current)
+        if (!EarRestore.remind(decision, reminded, current)) return false
+        markReminded(current)
+        LiveTransitionLog.shared(context).record("wake", "rearm_required", "reboot")
+        EarReminder.post(context)
+        return true
+    }
 
     companion object {
         fun bootCount(context: Context): Int = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
@@ -56,11 +70,7 @@ internal object EarReminder {
 class EarBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        val store = EarStore(context)
-        if (EarRestore.decide(store.armed, store.boot, EarStore.bootCount(context)) != EarRestore.Decision.RearmRequired) return
-        store.clear()
-        LiveTransitionLog.shared(context).record("wake", "rearm_required", "reboot")
-        EarReminder.post(context)
+        EarStore(context).remindIfNeeded(context)
     }
 }
 

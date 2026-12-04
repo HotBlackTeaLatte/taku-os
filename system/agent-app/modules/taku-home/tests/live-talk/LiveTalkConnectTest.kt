@@ -127,8 +127,20 @@ fun main() {
     liveEvent(woken, JSONObject().put("kind", "Mic").put("muted", false))
     liveEvent(woken, JSONObject().put("kind", "Connection").put("phase", "connected").put("timings", engineTimings(true)))
     check(talk.snapshot!!.lifecycle == "active") { "attached wake session is active: ${talk.snapshot!!.lifecycle}" }
+    check(talk.attachedTo("audio-7")) { "a repeated notice for the live attachment is a no-op" }
+    // The audio process dies: the connection ends, and a new process may reuse the same session id.
+    engineEvent(woken, JSONObject().put("kind", "Closed").put("reason", "ENGINE_UNAVAILABLE"))
+    check(talk.snapshot!!.lifecycle in setOf("failed", "disconnected"))
+    check(!talk.attachedTo("audio-7")) { "an ended connection no longer counts as attached to its old id" }
     talk.close()
     check(!talk.attachedTo("audio-7"))
+    talk.begin(null, entry = "always_on_wake")
+    talk.connect(talk.snapshot!!.sessionId, attachTo = "audio-7")
+    val reborn = AudioClient.latest
+    check(reborn !== woken) { "the new engine session gets its own connection" }
+    reborn.listener.connected()
+    check(reborn.calls.single { it.method == "audio.session.attach" }.params.getString("sessionId") == "audio-7") { "attach is sent again" }
+    talk.close()
     // A wake session that ended before Live Talk reached it fails the attach like a refused open.
     talk.begin(null, entry = "always_on_wake")
     talk.connect(talk.snapshot!!.sessionId, attachTo = "audio-9")

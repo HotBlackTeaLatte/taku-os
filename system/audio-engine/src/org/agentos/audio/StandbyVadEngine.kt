@@ -220,6 +220,8 @@ internal class StandbyVadEngine(
                     continue
                 }
                 if(!running.get() || frame.count < WINDOW * 2) continue
+                // Audio before this window was dropped: start detection afresh rather than across the hole.
+                if(frame.gapBefore) { ring.clear(); detector.reset(); vad.reset(); keywordGate.reset(); kws?.reset() }
                 val bytes = frame.data
                 ring.write(bytes)
                 var sum = 0.0

@@ -81,9 +81,8 @@ class AudioEngineService : Service(), LiveVideoHost {
     private fun restoreWake() {
         when(EarRestore.decide(earStore.armed,earStore.boot,EarStore.bootCount(this))) {
             EarRestore.Decision.Off -> Unit
-            EarRestore.Decision.RearmRequired -> {
-                earStore.clear();transitions.record("wake","rearm_required","reboot");EarReminder.post(this)
-            }
+            // Kept (not cleared) so a reminder ignored now comes back after the next reboot.
+            EarRestore.Decision.RearmRequired -> earStore.remindIfNeeded(this)
             EarRestore.Decision.Restore -> {
                 wakeArmed=true;AlwaysOnWake.armed=true;wakePaused=false;wakeRetryAt=0
                 transitions.record("wake","restored")
@@ -113,6 +112,8 @@ class AudioEngineService : Service(), LiveVideoHost {
         LiveStandbyPolicy.current=AudioLiveStandby.from(next.optJSONObject("live")?.optJSONObject("standby"))
         LiveProactivePolicy.current=LiveProactiveConfig.from(next.optJSONObject("live")?.optJSONObject("proactive"))
         if(wakeArmed && (!LiveStandbyPolicy.current.alwaysOnWake || !next.optBoolean("enabled") || !next.optBoolean("audioEnabled")))disarmWake()
+        // A reboot leaves the arm record for its reminder; turning wake off ends that too.
+        else if(!wakeArmed && !LiveStandbyPolicy.current.alwaysOnWake && earStore.armed) { earStore.clear();EarReminder.dismiss(this) }
         for((binder,value) in clients.toMap()) {
             val uid=value.first.substringBefore(':').toInt()
             if(!allowedConfig(uid)) {

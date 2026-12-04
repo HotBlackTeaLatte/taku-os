@@ -18,10 +18,20 @@ fun main() {
     check(queue.push(byteArrayOf(1, 2)) && queue.push(byteArrayOf(3, 4)) && queue.push(byteArrayOf(5, 6)), "fits")
     check(!queue.push(byteArrayOf(7, 8)), "a full queue drops the oldest window")
     check(queue.dropped == 1L && queue.highWater == 3, "drop and depth are counted")
-    check(queue.take(0)!!.data.toList() == listOf<Byte>(3, 4), "oldest kept window first")
-    check(!queue.take(0)!!.gapBefore, "no gap between kept windows")
-    check(queue.take(0)!!.gapBefore, "the window after a drop carries the gap")
+    val firstKept = queue.take(0)!!
+    check(firstKept.data.toList() == listOf<Byte>(3, 4), "oldest kept window first")
+    check(firstKept.gapBefore, "the gap is marked where it is: before the oldest kept window")
+    check(!queue.take(0)!!.gapBefore && !queue.take(0)!!.gapBefore, "later windows are contiguous, including the newest")
     check(queue.take(0) == null, "empty")
+    // A wake found well after a drop is whole: the newest windows carry no gap.
+    val long = PcmFrameQueue(64)
+    for (i in 0..64) long.push(byteArrayOf(i.toByte(), 0))
+    val gaps = generateSequence { long.take(0) }.map { it.gapBefore }.toList()
+    check(gaps.size == 64 && gaps.first() && gaps.drop(1).none { it }, "one dropped window marks only the first kept one: $gaps")
+    // Several drops while the queue is empty after removal still mark the next pushed window.
+    val tiny = PcmFrameQueue(1)
+    tiny.push(byteArrayOf(1, 1)); tiny.push(byteArrayOf(2, 2))
+    check(tiny.take(0)!!.gapBefore, "single-slot queue marks the replacement")
     val source = byteArrayOf(9, 9, 9, 9)
     queue.push(source, 2); source[0] = 0
     check(queue.take(0)!!.data.toList() == listOf<Byte>(9, 9), "push copies only count bytes")
@@ -41,6 +51,12 @@ fun main() {
     check(EarRestore.decide(true, 7, 7) == EarRestore.Decision.Restore, "same boot: process death restores")
     check(EarRestore.decide(true, 7, 8) == EarRestore.Decision.RearmRequired, "reboot requires the user")
     check(EarRestore.decide(true, -1, -1) == EarRestore.Decision.RearmRequired, "unknown boot count never restores")
+    // The reminder appears once per boot until the user re-arms or turns wake off.
+    val rearm = EarRestore.Decision.RearmRequired
+    check(EarRestore.remind(rearm, -1, 8), "first boot after arming reminds")
+    check(!EarRestore.remind(rearm, 8, 8), "a process restart in the same boot does not remind twice")
+    check(EarRestore.remind(rearm, 8, 9), "an ignored reminder comes back after the next reboot")
+    check(!EarRestore.remind(EarRestore.Decision.Off, -1, 9) && !EarRestore.remind(EarRestore.Decision.Restore, -1, 9), "nothing to remind")
     println("PASS Ear restore: killed process re-arms in the same boot; reboot asks the user again")
 
     // Hit cue follows the ringer and Do Not Disturb.
