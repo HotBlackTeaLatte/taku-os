@@ -78,15 +78,26 @@ internal class LiveAudioIo(
             if(change < 0) failure.compareAndSet(null, "AUDIO_FOCUS_LOST")
         }.build()
     private val deviceListener = AudioManager.OnCommunicationDeviceChangedListener { device ->
-        reroute(device?.let { LiveAudioRoute.Device(it.id, it.type) }, "platform_changed")
+        platformChanged(device?.let { LiveAudioRoute.Device(it.id, it.type) })
     }
     private val deviceCallback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = reroute(null, "device_added", arrivals = true)
-        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = reroute(null, "device_removed")
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = devicesAdded()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = devicesRemoved(removed.mapTo(HashSet()) { it.id })
     }
-    /** Communication device ids seen so far; a headset outside this set is a new arrival. */
+    /**
+     * Communication device ids already accounted for; a headset outside this set is a new arrival.
+     * Only the device-added and device-removed callbacks change it, so a platform report handled
+     * first cannot swallow a headset whose added callback is still queued.
+     */
     private var knownDevices = emptySet<Int>()
-    /** Route switch made on the main thread, reported by the worker on its next [capture]. */
+    /**
+     * Our latest selection until the platform reports it back. Reports of other usable devices before
+     * that are stale (queued from an earlier route), not a user choice. [announce] is set while the
+     * switch still has to be reported because the route had not changed yet when it was accepted.
+     */
+    private class Selection(val device: LiveAudioRoute.Device, val reason: String, val announce: Boolean)
+    private var applying: Selection? = null
+    /** Route switch confirmed on the main thread, reported by the worker on its next [capture]. */
     private val pendingRoute = AtomicReference<LiveAudioEvent.Route?>()
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var player: AudioTrack? = null
@@ -184,6 +195,8 @@ internal class LiveAudioIo(
         lock.withLock {
             routeDevice = selected.id
             knownDevices = available.mapTo(HashSet()) { it.id }
+            // The platform reports a changed route once; until then older reports are stale.
+            applying = if(oldDevice?.id == selected.id) null else Selection(chosen, "open", announce = false)
         }
         manager.addOnCommunicationDeviceChangedListener(context.mainExecutor, deviceListener)
         deviceListenerAdded = true
@@ -238,36 +251,97 @@ internal class LiveAudioIo(
      * Follows headsets and USB audio while Live runs, on the main thread (audio callbacks). A newly
      * connected headset takes over, a device the platform switched to is kept unless it is the
      * earpiece, and a device that disappears falls back to the next best one. Only when no usable
-     * device is left does Live end, with `AUDIO_ROUTE_UNAVAILABLE`. [release] holds [lock] while it
-     * gives the route back, so nothing is switched after that.
+     * device accepts the route does Live end, with `AUDIO_ROUTE_UNAVAILABLE`. [release] holds [lock]
+     * while it gives the route back, so nothing is switched after that.
      */
-    private fun reroute(reported: LiveAudioRoute.Device?, reason: String, arrivals: Boolean = false) {
+    private fun routing(): Boolean = routeOwned && routeDevice != 0 && !stopped.get()
+
+    private fun devicesAdded() {
         lock.withLock {
-            if(!routeOwned || routeDevice == 0 || stopped.get()) return
+            if(!routing()) return
             val devices = runCatching { manager.availableCommunicationDevices }.getOrElse { return }
             val available = devices.map { LiveAudioRoute.Device(it.id, it.type) }
-            val prefer = if(arrivals) LiveAudioRoute.arrived(knownDevices, available) else reported
-            knownDevices = available.mapTo(HashSet()) { it.id }
-            // Our own selection echoed back by the platform.
-            if(reported != null && reported.id == routeDevice) return
-            val chosen = LiveAudioRoute.choose(available, routeDevice, prefer)
-            if(chosen == null) {
-                Log.w("AudioLive", "route unavailable reason=$reason")
-                failure.compareAndSet(null, "AUDIO_ROUTE_UNAVAILABLE")
-                return
-            }
-            val active = reported?.id ?: runCatching { manager.communicationDevice?.id }.getOrNull()
-            if(chosen.id == routeDevice && active == chosen.id) return
-            val previous = routeDevice
-            routeDevice = chosen.id
-            if(!runCatching { manager.setCommunicationDevice(devices.first { it.id == chosen.id }) }.getOrDefault(false)) {
-                Log.w("AudioLive", "route select failed device=${LiveAudioRoute.name(chosen.type)} reason=$reason")
-                failure.compareAndSet(null, "AUDIO_ROUTE_UNAVAILABLE")
-                return
-            }
-            Log.i("AudioLive", "route device=${LiveAudioRoute.name(chosen.type)} reason=$reason")
-            if(chosen.id != previous) pendingRoute.set(LiveAudioEvent.Route(LiveAudioRoute.name(chosen.type), reason))
+            // Registration replays every present device; they are all known, so nothing switches.
+            val arrival = LiveAudioRoute.arrived(knownDevices, available)
+            knownDevices = knownDevices + available.map { it.id }
+            reroute(devices, arrival, null, "device_added")
         }
+    }
+
+    private fun devicesRemoved(removed: Set<Int>) {
+        lock.withLock {
+            if(!routing()) return
+            knownDevices = knownDevices - removed
+            val devices = runCatching { manager.availableCommunicationDevices }.getOrElse { return }
+            reroute(devices, null, null, "device_removed")
+        }
+    }
+
+    private fun platformChanged(reported: LiveAudioRoute.Device?) {
+        lock.withLock {
+            if(!routing()) return
+            val devices = runCatching { manager.availableCommunicationDevices }.getOrElse { return }
+            val pending = applying
+            if(reported != null && reported.id == routeDevice) {
+                // The platform reports our selection: it is in effect, so a switch not yet reported is reported now.
+                if(pending != null && pending.device.id == reported.id) {
+                    applying = null
+                    if(pending.announce) announce(pending.device, pending.reason)
+                }
+                return
+            }
+            var refused = emptySet<Int>()
+            if(pending != null && devices.any { it.id == pending.device.id }) {
+                // While our selection is being applied, a usable device in the report is a stale echo of the
+                // previous route, not a user choice. A fallback to the earpiece means the selection failed.
+                if(reported != null && LiveAudioRoute.usable(reported.type)) return
+                refused = setOf(pending.device.id)
+            }
+            reroute(devices, reported, reported?.id, "platform_changed", refused)
+        }
+    }
+
+    /**
+     * Picks and applies a route under [lock]. A device the platform refuses (it may vanish between
+     * reading the list and selecting it) is skipped and the list re-read, a bounded number of times.
+     */
+    private fun reroute(first: List<AudioDeviceInfo>, prefer: LiveAudioRoute.Device?, reportedId: Int?, reason: String,
+                        refused: Set<Int> = emptySet()) {
+        val skipped = HashSet(refused)
+        var devices = first
+        var active = reportedId ?: runCatching { manager.communicationDevice?.id }.getOrNull()
+        repeat(MAX_ROUTE_ATTEMPTS) {
+            val available = devices.filter { it.id !in skipped }.map { LiveAudioRoute.Device(it.id, it.type) }
+            val chosen = LiveAudioRoute.choose(available, routeDevice, prefer) ?: return routeUnavailable(reason)
+            if(chosen.id == routeDevice && active == chosen.id) return
+            val info = devices.first { it.id == chosen.id }
+            if(runCatching { manager.setCommunicationDevice(info) }.getOrDefault(false)) {
+                val previous = routeDevice
+                routeDevice = chosen.id
+                val applied = runCatching { manager.communicationDevice?.id }.getOrNull() == chosen.id
+                val announce = chosen.id != previous || applying?.let { it.device.id == chosen.id && it.announce } == true
+                Log.i("AudioLive", "route device=${LiveAudioRoute.name(chosen.type)} reason=$reason applied=$applied")
+                if(applied && announce) announce(chosen, reason)
+                applying = Selection(chosen, reason, announce && !applied)
+                return
+            }
+            Log.w("AudioLive", "route select refused device=${LiveAudioRoute.name(chosen.type)} reason=$reason")
+            skipped += chosen.id
+            devices = runCatching { manager.availableCommunicationDevices }.getOrElse { devices }
+            active = runCatching { manager.communicationDevice?.id }.getOrNull()
+        }
+        routeUnavailable(reason)
+    }
+
+    private companion object { const val MAX_ROUTE_ATTEMPTS = 3 }
+
+    private fun routeUnavailable(reason: String) {
+        Log.w("AudioLive", "route unavailable reason=$reason")
+        failure.compareAndSet(null, "AUDIO_ROUTE_UNAVAILABLE")
+    }
+
+    private fun announce(device: LiveAudioRoute.Device, reason: String) {
+        pendingRoute.set(LiveAudioEvent.Route(LiveAudioRoute.name(device.type), reason))
     }
 
     /** Starts the prepared recorder once the provider is ready. */
@@ -491,12 +565,16 @@ internal class LiveAudioIo(
             if(runCatching { manager.unregisterAudioDeviceCallback(deviceCallback) }.isFailure) restored = false
             deviceCallbackAdded = false
         }
-        pendingRoute.set(null)
+        pendingRoute.set(null); applying = null
         if(routeOwned) {
             if(runCatching {
-                val previous = oldDevice
-                if(previous != null) { if(!manager.setCommunicationDevice(previous)) restored = false }
-                else manager.clearCommunicationDevice()
+                // A device unplugged during the session cannot be restored; give the route back to the platform.
+                val previous = oldDevice?.takeIf { old -> manager.availableCommunicationDevices.any { it.id == old.id } }
+                if(previous == null || !manager.setCommunicationDevice(previous)) {
+                    val gone = previous != null && manager.availableCommunicationDevices.none { it.id == previous.id }
+                    if(previous != null && !gone) restored = false
+                    manager.clearCommunicationDevice()
+                }
                 manager.mode = oldMode
             }.isFailure) restored = false
             routeOwned = false

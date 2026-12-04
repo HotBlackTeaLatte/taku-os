@@ -42,6 +42,12 @@ PY
 "$KOTLINC" system/audio-engine/src/org/agentos/audio/LiveAudioRoute.kt system/audio-engine/tests/LiveAudioRouteTest.kt \
   -classpath "$ANDROID_JAR" -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/live-route.jar
 "$JDK/bin/java" -cp system/audio-engine/out/tests/live-route.jar org.agentos.audio.LiveAudioRouteTestKt
+# The real LiveAudioIo route handling against a scriptable AudioManager: callback order, refused
+# selections, late apply, and release after the opening device was unplugged.
+"$KOTLINC" system/audio-engine/tests/live-audio-io/fakes/*.kt system/audio-engine/tests/live-audio-io/LiveAudioIoRouteTest.kt \
+  system/audio-engine/contract/org/agentos/audio/AudioContract.kt system/audio-engine/src/org/agentos/audio/LiveAudioIo.kt \
+  system/audio-engine/src/org/agentos/audio/LiveAudioRoute.kt -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/live-audio-io.jar
+"$JDK/bin/java" -cp system/audio-engine/out/tests/live-audio-io.jar org.agentos.audio.LiveAudioIoRouteTestKt
 # Live connect timing hooks against the real OkHttp 4.12 jar (WebSocket calls ignore EventListener).
 python3 system/audio-engine/network/prepare.py
 LIVE_HTTP_CP="system/audio-engine/out/network/okhttp-4.12.0.jar:system/audio-engine/out/network/okio-jvm-3.6.0.jar"
