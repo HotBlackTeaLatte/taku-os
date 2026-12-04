@@ -30,6 +30,7 @@ class EngineConfig {
 }
 internal object AlwaysOnWake {
     var armed = false
+    var state = "off"
     fun effectiveState(enabled: Boolean) = "off"
     fun locked(context: Context) = false
     fun visible(context: Context) = true
@@ -46,3 +47,8 @@ internal class DictationResolver(private val context: Context) {
     fun inspect(snapshot: JSONObject) = DictationSettingsView(null, null, null, null, true, null, emptyList())
 }
 internal fun DictationSettingsView.toJson(): JSONObject = JSONObject().put("isDefault", isDefault)
+/** The real transition log is file backed; the provider's `live` method is not under test here. */
+class LiveTransitionLog {
+    fun read(): org.json.JSONObject = org.json.JSONObject().put("entries", org.json.JSONArray())
+    companion object { fun shared(context: Context) = LiveTransitionLog() }
+}
