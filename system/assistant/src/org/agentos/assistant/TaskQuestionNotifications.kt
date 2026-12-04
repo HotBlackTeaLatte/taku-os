@@ -19,6 +19,7 @@ import org.json.JSONObject
 object TaskQuestionNotifications {
     const val CHANNEL = "task_questions"
     private const val ID = 7
+    private const val GROUP = "taku-question-"
 
     /**
      * Reads the broker and reconciles; true only if both succeeded. Call off the main thread. A
@@ -52,30 +53,27 @@ object TaskQuestionNotifications {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.task_questions_channel),
             NotificationManager.IMPORTANCE_HIGH).apply {
             description = context.getString(R.string.task_questions_channel_description)
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         })
     }
 
+    /**
+     * The notification never carries the question: whatever the phone's lock-screen setting, it
+     * shows only that Taku has a question, and the card itself is read after unlocking. It has its
+     * own group, so Android does not fold it into Taku's other notices, whose summary opens elsewhere.
+     */
     private fun build(context: Context, question: Question): Notification {
-        val title = context.getString(if (question.confirmation) R.string.task_question_confirm_title else R.string.task_question_title)
         val open = Intent(context, PanelActivity::class.java)
             .setData(Uri.fromParts("taku-question", question.key, null))
             .putExtra("conversationId", question.threadId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val link = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)
-        // The lock screen shows only that Taku is asking; the question itself needs an unlock.
-        val public = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(context.getString(R.string.task_question_title))
-            .build()
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(title)
-            .setContentText(question.text)
-            .setStyle(Notification.BigTextStyle().bigText(question.text))
+            .setContentTitle(context.getString(R.string.task_question_title))
+            .setContentText(context.getString(R.string.task_question_text))
             .setCategory(Notification.CATEGORY_REMINDER)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(public)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setGroup(GROUP + question.key)
             .setContentIntent(link)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)

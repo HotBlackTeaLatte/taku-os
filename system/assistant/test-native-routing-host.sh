@@ -65,6 +65,13 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/tests/native-routing/org/agentos/lab/CodexTaskOwnershipTest.java
 "$JDK/bin/java" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.CodexTaskOwnershipTest | tee "$task_out/task-ownership-result.txt"
 
+# Compile the production broker exactly as build.sh does: android.jar's org.json has checked
+# JSONException, which the host json jar above does not, so only this catches a missing throws.
+compile_jvm "$task_out/production-broker" "$ANDROID_JAR" \
+ system/assistant/broker/org/agentos/lab/*.java \
+ system/assistant/broker/org/agentos/lab/*.kt \
+ system/ai/client/org/agentos/ai/NotebookSocialSource.java \
+ tooling/app-kit/apk-shell/src/org/agentos/runtime/AppApiClient.java
 # Compile the production broker to catch drift in the native screen lease and callback adapters.
 compile_jvm "$task_out/dining" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/*.java \

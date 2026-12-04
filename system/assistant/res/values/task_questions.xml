@@ -3,5 +3,5 @@
  <string name="task_questions_channel">Questions from Taku</string>
  <string name="task_questions_channel_description">Taku stopped and is waiting for your answer</string>
  <string name="task_question_title">Taku has a question for you</string>
- <string name="task_question_confirm_title">Taku needs your confirmation</string>
+ <string name="task_question_text">Open Taku to see and answer it</string>
 </resources>

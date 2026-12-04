@@ -3,5 +3,5 @@
  <string name="task_questions_channel">Taku 的提问</string>
  <string name="task_questions_channel_description">Taku 暂停了任务，正在等你回答</string>
  <string name="task_question_title">Taku 有问题要问你</string>
- <string name="task_question_confirm_title">Taku 需要你确认</string>
+ <string name="task_question_text">打开 Taku 查看并回答</string>
 </resources>

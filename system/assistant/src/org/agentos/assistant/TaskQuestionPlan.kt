@@ -1,15 +1,14 @@
 package org.agentos.assistant
 
 import org.json.JSONArray
-import org.json.JSONObject
 
 /** Which question notifications should show, from the broker's pending list. No Android types. */
 object TaskQuestionPlan {
     const val TAG_PREFIX = "task-question:"
     private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
-    /** What a pending card shows: the key that identifies it and the thread that opens it. */
-    data class Question(val key: String, val threadId: String, val confirmation: Boolean, val text: String)
+    /** A pending card: the key that identifies it and the conversation its notification opens. */
+    data class Question(val key: String, val threadId: String)
 
     /** Parses the broker's `pendingPhoneQuestions` reply; malformed entries are skipped, not shown. */
     @JvmStatic
@@ -22,9 +21,7 @@ object TaskQuestionPlan {
                 val params = request.optJSONObject("params") ?: continue
                 val thread = params.optString("threadId")
                 if (!UUID.matches(key) || !UUID.matches(thread)) continue
-                val confirmation = request.optString("method") == "phone/confirmAction"
-                val arguments = params.optJSONObject("arguments") ?: JSONObject()
-                add(Question(key, thread, confirmation, arguments.optString(if (confirmation) "title" else "question").take(160)))
+                add(Question(key, thread))
             }
         }
     }

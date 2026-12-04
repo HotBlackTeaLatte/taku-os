@@ -23,8 +23,6 @@ fun main() {
         .put(JSONObject().put("key", ASK))
     val questions = TaskQuestionPlan.parse(list)
     check(questions.map { it.key } == listOf(ASK, CONFIRM), "Only well-formed cards become notifications: $questions")
-    check(questions[0].text == "Which joint?" && !questions[0].confirmation, "ask_user shows its question")
-    check(questions[1].text == "Move the arm" && questions[1].confirmation, "confirm_action shows its title")
     check(questions[0].threadId == THREAD, "The notification opens the question's conversation")
     check(TaskQuestionPlan.parse(null).isEmpty(), "No reply means nothing pending")
 

@@ -325,7 +325,7 @@ final class NativeBridge {
   }
  }
  /** Unanswered ask_user / confirm_action cards of active turns: {key,threadId,turnId,deadline}, oldest first. */
- static List<JSONObject> pendingQuestions() {
+ static List<JSONObject> pendingQuestions() throws JSONException {
   List<JSONObject> out = new ArrayList<>();
   try (CleanupWork.Held held = lock()) {
    for (JSONObject request : requests.values()) {
