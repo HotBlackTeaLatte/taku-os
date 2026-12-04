@@ -1,14 +1,14 @@
 # Taku OS 安全加固后续待办清单（2026-12-03）
 
-> 基于 [#137](https://github.com/Taku-OS/taku-os/pull/137)（`feat/sec-enforcing-user-hardening`）已落地的 `user/release-keys` + Enforcing SELinux + 非 root 守护进程基线，以及 [security-hardening-audit-2026-12-03.md](security-hardening-audit-2026-12-03.md) 的实机验证与代码审计结果，梳理后续所有待办事项、依赖关系与验收标准。**Track B（B1 ~ B3）已在叠层分支 `feat/sec-p0-fixes` 完成代码实现、主机单测，并在 Pixel 10a (`stallion`) `user/release-keys` + Enforcing 真机（构建 `20261203172136`）完成闭环实机与对抗探针验收；Track C / D 尚未启动。**
+> 基于 [#137](https://github.com/Taku-OS/taku-os/pull/137)（`feat/sec-enforcing-user-hardening`）已落地的 `user/release-keys` + Enforcing SELinux + 非 root 守护进程基线，以及 [security-hardening-audit-2026-12-03.md](security-hardening-audit-2026-12-03.md) 的实机验证与代码审计结果，梳理后续所有待办事项、依赖关系与验收标准。**Track B（B1 ~ B3）已在 [#145](https://github.com/Taku-OS/taku-os/pull/145)（`feat/sec-p0-fixes`）完成代码实现、主机单测、CI 全绿与 Pixel 10a (`stallion`) 真机 Enforcing 闭环验收（构建 `20261203172136`）；Track C（C1 ~ C5）已在叠层分支 `feat/sec-p1-defense-in-depth` 完成代码实现、主机单测与 Pixel 10a (`stallion`) 真机 Enforcing + 对抗探针闭环验收（构建 `20261203195054`）；Track D 尚未启动。**
 
 ## 总览路线图
 
 | 阶段 | 主题 | 包含项 | 状态 | 前置依赖 |
 | --- | --- | --- | --- | --- |
 | Track A | PR #137 合并与发版衔接 | A1 ~ A3 | 进行中（等 Review） | `@programmerguys` Review |
-| Track B | P0 安全缺陷清零 | B1 ~ B3（P0-1 ~ P0-3） | 代码、单测与真机 Enforcing 验收已完成（`feat/sec-p0-fixes`） | #137 合入 `main` |
-| Track C | P1 纵深防御与运行时密钥隔离 | C1 ~ C5（P1-5 ~ P1-8） | 未开始 | Track B 完成 |
+| Track B | P0 安全缺陷清零 | B1 ~ B3（P0-1 ~ P0-3） | PR #145 CI 全绿 + 真机 Enforcing 验收已完成（等 Review） | #137 合入 `main` |
+| Track C | P1 纵深防御与运行时密钥隔离 | C1 ~ C5（P1-5 ~ P1-8） | 代码、单测与真机 Enforcing 验收已完成（`feat/sec-p1-defense-in-depth`） | Track B 完成 |
 | Track D | 目标机型验收、锁 BL 与发版治理 | D1 ~ D4（P0-4、P2-9） | 未开始 | Track A/B（锁 BL 建议在 Track C 后） |
 
 ---
@@ -49,33 +49,27 @@
 
 ---
 
-## Track C：P1 纵深防御与运行时密钥隔离
+## Track C：P1 纵深防御与运行时密钥隔离（已完成真机 Enforcing 闭环验收）
 
-- [ ] **C1（P1-5a）. 运行时密钥隔离：拆分 `taku_secret_file` 与 `taku_agent_worker` 域**
-  - **现状**：[image/sepolicy/taku_broker.te](../image/sepolicy/taku_broker.te#L52) 通过 `execute_no_trans` 拉起 Codex，LLM worker 及其执行的工具子进程运行在 `u:r:taku_broker:s0` 同域，可直接读 `taku_data_file` 下的明文 API Key、`auth.json`、`web.key`；一旦遭遇间接 Prompt 注入，明文凭据可被直接读出。
-  - **目标**：
-    1. 定义独立文件类型 `taku_secret_file` 存放所有明文凭据与 `web.key`，仅放行 `taku_broker` / `taku_magpie` 访问；
-    2. 新增受限 SELinux 域 `taku_agent_worker`（`domain_auto_trans` 切换），禁止 `taku_agent_worker` 读取 `taku_secret_file`；
-    3. 确保模型上游鉴权完全由 `taku_broker` / `taku_magpie` 代理层注入，worker 进程环境与可读目录不含明文上游密钥。
-  - **验收**：从 Codex worker 子进程尝试读取凭据文件在 Enforcing 下返回 `EACCES`；正常 Agent 对话、工具调用、MCP/技能执行不受影响。
+- [x] **C1（P1-5a）. 运行时密钥隔离：拆分 `taku_secret_file` 与 `taku_agent_worker` 域**
+  - **已落地**（`feat/sec-p1-defense-in-depth`）：在 [image/sepolicy/file.te](../image/sepolicy/file.te) 与 [image/sepolicy/file_contexts](../image/sepolicy/file_contexts) 定义独立文件类型 `taku_secret_file`（覆盖 `/data/local/agentos/{magpie,ai/credentials,private}(/.*)?`）及 `taku_codex_exec`；新增 [image/sepolicy/taku_agent_worker.te](../image/sepolicy/taku_agent_worker.te) 通过 `domain_auto_trans(taku_broker, taku_codex_exec, taku_agent_worker)` 隔离 Codex 及其工具子进程，以编译期 `neverallow` 禁止 `taku_agent_worker` 与 `taku_system_app` 访问 `taku_secret_file`，并禁止 `taku_agent_worker` 直连 `taku_system_app:unix_stream_socket connectto`（Supabase JWT socket）；补充 [image/apply-system-uid-cli-patch.py](../image/apply-system-uid-cli-patch.py) 与 [system-uid-cli-package.patch](../image/system-uid-cli/system-uid-cli-package.patch) 修复 AOSP `SettingsService` / `DeviceConfigService` / `Content` 对非 root `Process.SYSTEM_UID`（1000）返回 `null` callingPackage 触发 `AppOpsService.checkPackage` NPE 的框架缺陷，恢复 `taku_broker` / `taku_agent_worker` 标准 `settings` / `content` / `device_config` 写入能力。
+  - **真机验收通过**（Pixel 10a `20261203195054` `user/release-keys` Enforcing）：Codex 运行在 `u:r:taku_agent_worker:s0`，常态 `taku-plugin list` / `status` 与 `taku-device displays.status` 零 AVC；通过 `taku-plugin install /data/local/agentos/magpie/gateway.key probe` 触发 `taku_agent_worker` 访问 `taku_secret_file` 时返回 `Permission denied (os error 13)` 并产生内核 Enforcing 审计 `avc: denied { search } scontext=u:r:taku_agent_worker:s0 tcontext=u:object_r:taku_secret_file:s0 tclass=dir permissive=0`。
 
-- [ ] **C2（P1-5b）. 收窄 `system_app.te` 对 `taku_data_file` 的访问范围**
-  - **现状**：[image/sepolicy/system_app.te](../image/sepolicy/system_app.te#L1-L2) 允许系统内**所有** `system_app` 读写 `taku_data_file`，扩大了被攻破的非 Taku 系统 App 的爆炸半径。
-  - **目标**：通过 `seapp_contexts` 为需要访问 `/data/local/agentos/runtime` 的 Taku 系统 App 定义专用域（如 `taku_system_app`），并收回通用 `system_app` 对 `taku_data_file` 的读写权限。
-  - **验收**：非 Taku 的 AOSP/Lineage `system_app` 无法列举或读写 `/data/local/agentos/*`；Taku 附件上传、任务详情读取正常。
+- [x] **C2（P1-5b）. 收窄 `system_app.te` 对 `taku_data_file` 的访问范围**
+  - **已落地**（`feat/sec-p1-defense-in-depth`）：新增 [image/sepolicy/seapp_contexts](../image/sepolicy/seapp_contexts) 与 [image/sepolicy/taku_system_app.te](../image/sepolicy/taku_system_app.te) 将 `org.agentos.assistant` 切入专用域 `taku_system_app` 并删除通用 `image/sepolicy/system_app.te`；同步更新 [taku_broker.te](../image/sepolicy/taku_broker.te)、[taku_display.te](../image/sepolicy/taku_display.te) 与 [tests/sepolicy-contract.test.py](../tests/sepolicy-contract.test.py)。
+  - **真机验收通过**（Pixel 10a `20261203195054` Enforcing）：`org.agentos.assistant` 运行在 `u:r:taku_system_app:s0:c512,c768` 且全程零 AVC；`system_ext_sepolicy.cil` 确认已无通用 `system_app` 访问 `taku_data_file` / `taku_broker` 的规则；`readSystemAi`、`accounts/read`、`taku_account/status`、`jev/status` 与 `appPermissions` 全部正常。
 
-- [ ] **C3（P1-6）. 移除 `untrusted_app_all` 对 `taku_broker` 的直连权限**
-  - **现状**：[image/sepolicy/taku_broker.te](../image/sepolicy/taku_broker.te#L7) 与第 81 行允许 `untrusted_app_all` 直接 `binder_call` / `connectto` `taku_broker`，虽有 [NativeBridge.java](../system/assistant/broker/org/agentos/lab/NativeBridge.java#L124-L174) 拒绝未授权 UID，但仍暴露 `accept()` 队列和 `apps` 有界线程池（2 线程 / 队列 8）DoS 攻击面。
-  - **目标**：第三方插件请求全部收口到 ContentProvider/Binder 网关（`AppPermissionProvider` / `AgentOpenAccessProvider`），从 `taku_broker.te` 删除 `untrusted_app_all`。
-  - **验收**：第三方 App 直连 broker socket 在内核 SELinux 层被拒；经 Permission Center 授权的插件仍可通过公开 Provider 正常工作。
+- [x] **C3（P1-6）. 移除 `untrusted_app_all` 对 `taku_broker` 的直连权限**
+  - **已落地**（`feat/sec-p1-defense-in-depth`）：从 [image/sepolicy/taku_broker.te](../image/sepolicy/taku_broker.te) 删除 `untrusted_app_all` 的 `binder_call` 与 `unix_stream_socket connectto`；收紧 [PluginCli.java](../system/assistant/broker/org/agentos/lab/PluginCli.java) 对端 UID 校验（仅放行 `0` / `SYSTEM_UID`）。
+  - **真机验收通过**（Pixel 10a `20261203195054` Enforcing）：临时第三方对抗探针 APK（`u:r:untrusted_app_34`，UID ≥ 10000）直连 `@taku-agent-native` / `@taku-agent-account` / `@taku-audio-config` 全部在内核 SELinux 层返回 `IOException: Permission denied`（`avc: denied { connectto } scontext=u:r:untrusted_app_34... tcontext=u:r:taku_broker:s0 permissive=0`）；默认 `deny` 下 `content://org.agentos.assistant.open-access` 返回 `PERMISSION_DENIED`，经 Permission Center 临时授权后经 `taku_system_app` Binder 网关正常返回 `readSystemAi`（测后已恢复 `deny` 并卸载探针 APK）。
 
-- [ ] **C4（P1-7）. `taku-netguard` IPv6 fail-closed & `magpie:3425` 应用层 Bearer Token**
-  - **现状**：[image/runtime/taku-netguard](../image/runtime/taku-netguard#L47-L49) 在 `ip6tables-wrapper-1.0` 失败时仅打日志继续运行（IPv6 fail-open）；`magpie:3425` 仅依赖 UID iptables，没有应用层鉴权（对比 `TakuProxyRelay:3426` 已使用 256-bit 随机 token）。
-  - **目标**：`ip6tables-wrapper-1.0` 失败时 fail-closed（并核验 `magpie` 严格仅监听 IPv4 `127.0.0.1`）；给 `magpie:3425` 加上每启动随机生成的 `0600 system:system` bearer token（或改用受保护文件系统 socket）。
+- [x] **C4（P1-7）. `taku-netguard` IPv6 fail-closed & `magpie:3425` 应用层 Bearer Token**
+  - **已落地**（`feat/sec-p1-defense-in-depth`）：[image/runtime/taku-netguard](../image/runtime/taku-netguard) 对 `ip6tables-wrapper-1.0` 严格 fail-closed，并新增 `oem_taku_ai_internal` 将内部端口 `127.0.0.1:3427` 锁定给 `uid=0` 与 `uid=1000, gid=2950`（仅 `taku_magpie`）；新增纯 C11 IPv4-only 鉴权代理 [adapters/magpie-runtime/magpie-gate.c](../adapters/magpie-runtime/magpie-gate.c)（[taku-magpie.rc](../adapters/magpie-runtime/taku-magpie.rc) 以 `group 2950 system inet` 启动并在 `post-fs-data` 清理旧密钥），每次启动生成 256-bit `0600` `/data/local/agentos/magpie/gateway.key`（位于 `taku_secret_file` 目录）并在 `127.0.0.1:3425` 执行常量时间 Bearer 校验后转发至 `magpie-runtime`（`127.0.0.1:3427`）；通过 [MagpieGatewayAuth.java](../system/assistant/broker/org/agentos/lab/MagpieGatewayAuth.java) 接入全部 6 处 broker/Codex 客户端，并新增 [tests/magpie-gate.test.py](../tests/magpie-gate.test.py) 与扩展 [tests/taku-netguard.test.py](../tests/taku-netguard.test.py) 接入 `npm run verify`。
+  - **真机验收通过**（Pixel 10a `20261203195054` Enforcing）：`taku-magpie-gate` 与 `magpie-runtime` 运行在 `u:r:taku_magpie:s0`（`uid=1000, gid=2950`），监听仅限 IPv4 `127.0.0.1:{3425,3427,3430}`；`taku_broker` 持每启动 `gateway.key` 经 `taku-magpie-gate` 鉴权通过（`readSystemAi` 返回 `"connected":true`）；第三方 `untrusted_app_34` 与 `shell`（UID 2000）访问 `127.0.0.1:{3425,3427,3430}` 和 `[::1]:{3425,3427,3430}` 均在 1–63 ms 内被 `taku-netguard` IPv4/IPv6 链即时 TCP RST 拒绝（`ECONNREFUSED`）。
 
-- [ ] **C5（P1-8）. 加固 `AppPermissionPolicy` `auto` 模式的第三方 `android:label` 注入面**
-  - **现状**：[AppPermissionPolicy.java](../system/assistant/broker/org/agentos/lab/AppPermissionPolicy.java#L673-L698) 将第三方 APK 清单中攻击者可控的 `android:label` 传入 LLM gatekeeper 参与自动授权决策。
-  - **目标**：对 `android:label` 做单行清洗、控制字符剥离、严格长度上限，并在 prompt 中明确标识为不可信字段；或在加固版中禁止 `auto` 模式自动授予 `taku.control`。
+- [x] **C5（P1-8）. 加固 `AppPermissionPolicy` `auto` 模式的第三方 `android:label` 注入面**
+  - **已落地**（`feat/sec-p1-defense-in-depth`）：加固 [AppPermissionPolicy.java](../system/assistant/broker/org/agentos/lab/AppPermissionPolicy.java) `auto` 模式：对 `android:label` 执行单行清洗（剥离 ISO 控制字符、BiDi/零宽字符与换行分隔符，48 字符截断），用 `<UNTRUSTED_APP_METADATA_JSON>` 显式隔离不可信元数据，并对所有具备联网能力的非本地安装第三方 App 直接确定性拒绝全部权限（不触发 LLM gatekeeper）；在 [AppPermissionPolicyTest.java](../system/assistant/tests/org/agentos/lab/AppPermissionPolicyTest.java) 补充回归单测。
+  - **真机验收通过**（Pixel 10a `20261203195054` Enforcing）：商店归因（`-i com.android.vending`）且携带 `INTERNET` 与多行 Prompt 注入 `android:label` 的第三方探针 APK 在 `mode="auto"` 下被确定性拒绝全部 4 项权限（`PERMISSION_DENIED`，`autoReason="Network-capable third-party app; manual approval required."`）。
 
 ---
 

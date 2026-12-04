@@ -97,7 +97,7 @@ class TakuCoreTest(unittest.TestCase):
             'TakuSurfaces', 'TakuArrival', 'TakuNotebook', 'TakuSurf', 'TakuSurfBrowserOverlay',
             'TakuMemory', 'TakuInputMethod', 'TakuAssistant', 'TakuAgent', 'TakuClock',
             'TakuWeather', 'TakuAudioEngine', 'taku-netguard', 'taku-codex-runtime',
-            'taku-code-mode-host', 'taku-magpie-runtime',
+            'taku-code-mode-host', 'taku-magpie-gate', 'taku-magpie-runtime',
         }
         forbidden_hardened_debug = {
             'taku-godmode-plugin-sdk', 'taku-godmode-host', 'taku-godmode-host-launcher',

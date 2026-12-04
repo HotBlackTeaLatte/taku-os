@@ -71,7 +71,7 @@ class ArtifactBoundary(unittest.TestCase):
                 if name=='vbmeta':
                     content=bytearray(256);content[:4]=b'AVB0';struct.pack_into('>I',content,120,vbmeta_flags)
                 if name!=omit:z.writestr('IMAGES/'+name+'.img',content)
-            for name in ['priv-app/TakuAssistant/TakuAssistant.apk','framework/agentos-task-broker.jar','framework/agentos-virtual-display.jar','framework/agentos-resolver-bridge.jar','bin/phone-display','bin/taku-device','bin/device-probe.sh','bin/taku-runtime-start','bin/taku-netguard','bin/codex-aarch64-unknown-linux-musl','bin/codex-code-mode-host','bin/magpie','bin/magpie-runtime','etc/init/taku-magpie.rc','etc/magpie-LICENSE']:
+            for name in ['priv-app/TakuAssistant/TakuAssistant.apk','framework/agentos-task-broker.jar','framework/agentos-virtual-display.jar','framework/agentos-resolver-bridge.jar','bin/phone-display','bin/taku-device','bin/device-probe.sh','bin/taku-runtime-start','bin/taku-netguard','bin/codex-aarch64-unknown-linux-musl','bin/codex-code-mode-host','bin/magpie','bin/taku-magpie-gate','bin/magpie-runtime','etc/init/taku-magpie.rc','etc/magpie-LICENSE']:
                 content=b'contract fixture only'
                 if name=='etc/init/taku-magpie.rc' and init_rc_text is not None:
                     content=init_rc_text.encode()

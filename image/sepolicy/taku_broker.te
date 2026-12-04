@@ -4,7 +4,7 @@ domain_trans(init, taku_runtime_exec, taku_broker)
 net_domain(taku_broker)
 binder_use(taku_broker)
 userfaultfd_use(taku_broker)
-binder_call(taku_broker, { system_server surfaceflinger servicemanager platform_app_all system_app priv_app untrusted_app_all })
+binder_call(taku_broker, { system_server surfaceflinger servicemanager platform_app_all taku_system_app priv_app })
 allow taku_broker {
     activity_service
     package_service
@@ -66,7 +66,7 @@ allow taku_broker tmpfs:file rw_file_perms;
 dontaudit taku_broker tmpfs:file execute;
 
 binder_call(system_server, taku_broker)
-binder_call({ platform_app_all system_app priv_app }, taku_broker)
+binder_call({ platform_app_all taku_system_app priv_app }, taku_broker)
 allow system_server taku_broker:fifo_file { getattr read write };
 allow surfaceflinger taku_broker:fifo_file { getattr read write };
 
@@ -74,9 +74,15 @@ allow taku_broker node:tcp_socket node_bind;
 allow taku_broker port:tcp_socket name_bind;
 allow taku_broker taku_data_file:dir create_dir_perms;
 allow taku_broker taku_data_file:{ file lnk_file sock_file } create_file_perms;
+allow taku_broker taku_secret_file:dir create_dir_perms;
+allow taku_broker taku_secret_file:{ file lnk_file } create_file_perms;
 allow taku_broker self:unix_stream_socket { create_stream_socket_perms connectto };
 allow taku_broker taku_magpie:unix_stream_socket connectto;
 allow taku_broker taku_display:unix_stream_socket connectto;
-allow taku_broker system_app:unix_stream_socket connectto;
+allow taku_broker taku_system_app:unix_stream_socket connectto;
 
-allow { system_app platform_app_all priv_app untrusted_app_all shell } taku_broker:unix_stream_socket connectto;
+# TurnProcesses scans /proc/<pid>/{stat,environ} of Codex and its descendants and terminates them on cancel/close.
+r_dir_file(taku_broker, taku_agent_worker)
+allow taku_broker taku_agent_worker:process { signal sigkill sigstop signull };
+
+allow { taku_system_app platform_app_all priv_app shell taku_agent_worker } taku_broker:unix_stream_socket connectto;

@@ -15,7 +15,7 @@ export MAGPIE_ADDR=127.0.0.1:3425
 export CODEX_HOME=/data/local/agentos/home/.codex
 unset MAGPIE_NO_ACCOUNTS
 export PATH=/system_ext/bin:/system/bin:/system/xbin:/vendor/bin
-# Loopback ports 3425/3426/3430 are guarded by boot-time oneshot taku_netguard.
+# Loopback ports 3425/3426/3427/3430 are guarded by boot-time oneshot taku_netguard.
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$TMPDIR"
 mkdir -p "$XDG_CONFIG_HOME/magpie"
 if [ ! -f "$XDG_CONFIG_HOME/magpie/settings.json" ]; then
@@ -35,4 +35,19 @@ if [ "${1-}" = serve ] || [ ! -s "$key" ]; then
     mv "$key.tmp" "$key"
 fi
 export MAGPIE_WEB_KEY="$(cat "$key")"
+if [ "${1-}" = serve ]; then
+    # Per-boot 256-bit bearer token (cleared in post-fs-data on every boot).
+    # taku-magpie-gate enforces constant-time bearer auth on IPv4 127.0.0.1:3425 and forwards
+    # to magpie-runtime on 127.0.0.1:3427 (locked to taku_magpie primary GID 2950 by taku-netguard).
+    gw_key=/data/local/agentos/magpie/gateway.key
+    if [ ! -s "$gw_key" ]; then
+        od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$gw_key.tmp"
+        mv "$gw_key.tmp" "$gw_key"
+    fi
+    export MAGPIE_ADDR=127.0.0.1:3427
+    export TAKU_MAGPIE_GATE_LISTEN=127.0.0.1:3425
+    export TAKU_MAGPIE_GATE_UPSTREAM=127.0.0.1:3427
+    export TAKU_MAGPIE_GATE_KEY_FILE="$gw_key"
+    exec /system_ext/bin/taku-magpie-gate /system_ext/bin/magpie-runtime "$@"
+fi
 exec /system_ext/bin/magpie-runtime "$@"

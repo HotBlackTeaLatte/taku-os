@@ -123,7 +123,7 @@ final class ImeReplies {
  static void checkFlight(ImeReplyReuse.Flight f,long revision)throws Exception{if(f.canceled||Thread.currentThread().isInterrupted())throw new IOException("Suggestions dismissed");SystemAi.current("ime",revision);}
  static JSONObject http(ImeReplyReuse.Flight flight,long revision,JSONObject body)throws Exception{
   HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:3425/v1/chat/completions").openConnection(Proxy.NO_PROXY);flight.hook(c::disconnect);checkFlight(flight,revision);
-  c.setConnectTimeout(1800);c.setReadTimeout(25000);c.setInstanceFollowRedirects(false);c.setRequestProperty("Authorization","Bearer taku-ime-replies");c.setRequestProperty("Content-Type","application/json; charset=utf-8");
+  c.setConnectTimeout(1800);c.setReadTimeout(25000);c.setInstanceFollowRedirects(false);c.setRequestProperty("Authorization",MagpieGatewayAuth.bearerHeader());c.setRequestProperty("Content-Type","application/json; charset=utf-8");
   try{byte[] b=body.toString().getBytes(StandardCharsets.UTF_8);c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(b.length);try(OutputStream o=c.getOutputStream()){o.write(b);}
    int status=c.getResponseCode();if(status!=200){String error="";try(InputStream in=c.getErrorStream()){if(in!=null)error=NativeBridge.read(in,16384);}catch(Exception ignored){}throw ImeReplyError.http(status,error);}try(InputStream in=c.getInputStream()){return new JSONObject(NativeBridge.read(in,2000000));}
   }finally{c.disconnect();}

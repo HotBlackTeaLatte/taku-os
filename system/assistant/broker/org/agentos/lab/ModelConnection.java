@@ -41,7 +41,7 @@ final class ModelConnection {
                 .openConnection(Proxy.NO_PROXY);
         connection.setConnectTimeout(1500);
         connection.setReadTimeout(4000);
-        connection.setRequestProperty("Authorization", "Bearer taku-android");
+        connection.setRequestProperty("Authorization", MagpieGatewayAuth.bearerHeader(ROOT));
         connection.setRequestProperty("User-Agent", "taku-android/1");
         try {
             if (connection.getResponseCode() != 200) throw new IOException("Local Magpie is not ready");

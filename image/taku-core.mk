@@ -36,6 +36,7 @@ _taku_core_packages := \
     taku-code-mode-host \
     taku-plugin \
     taku-magpie-launcher \
+    taku-magpie-gate \
     taku-magpie-runtime \
     taku-codex-license \
     taku-codex-notice \

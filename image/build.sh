@@ -105,6 +105,9 @@ PY
         python3 /taku/image/apply-display-audio-patch.py --source-root /src --results-dir /results
     fi
     python3 /taku/image/apply-display-power-patch.py --source-root /src --results-dir /results
+    if [ -f /taku/image/apply-system-uid-cli-patch.py ]; then
+        python3 /taku/image/apply-system-uid-cli-patch.py --source-root /src --results-dir /results
+    fi
     integrate_home_policy
     # Complete snapshots contain the pinned island implementation; historical narrow snapshots do not.
     if [ -f /taku/image/island/manifest.json ]; then
@@ -134,6 +137,9 @@ elif [[ "${1:-}" = "--resume" || "${1:-}" = "--verify-only" ]]; then
         python3 /taku/image/apply-display-audio-patch.py --source-root /src --results-dir /results --verify-only
     fi
     python3 /taku/image/apply-display-power-patch.py --source-root /src --results-dir /results --verify-only
+    if [ -f /taku/image/apply-system-uid-cli-patch.py ]; then
+        python3 /taku/image/apply-system-uid-cli-patch.py --source-root /src --results-dir /results --verify-only
+    fi
     python3 /taku/image/apply-launcher-patches.py --source-root /src --results-dir /results --verify-only
     if [ -f /taku/image/island/manifest.json ]; then
         python3 /taku/image/apply-island-patches.py --source-root /src --results-dir /results --verify-only

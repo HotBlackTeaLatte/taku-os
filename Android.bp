@@ -241,6 +241,18 @@ sh_binary {
     system_ext_specific: true,
 }
 
+cc_binary {
+    name: "taku-magpie-gate",
+    srcs: ["adapters/magpie-runtime/magpie-gate.c"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-std=c11",
+    ],
+    system_ext_specific: true,
+}
+
 cc_prebuilt_binary {
     name: "taku-magpie-runtime",
     stem: "magpie-runtime",

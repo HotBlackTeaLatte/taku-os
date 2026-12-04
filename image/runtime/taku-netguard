@@ -5,6 +5,7 @@
 # Uses AOSP iptables-wrapper-1.0 / ip6tables-wrapper-1.0 (netutils_wrapper) with
 # oem_* chains so filter-table xt_bpf rules can be reloaded in Enforcing mode.
 set -eu
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then log -t TakuNetguard "Loopback guard setup failed (exit=$rc); failing closed" 2>/dev/null || true; fi' EXIT
 
 resolve_system_uid() {
     local pkg="$1"
@@ -36,6 +37,16 @@ install_loopback_guards() {
         "$ipt" -w 2 -I OUTPUT -o lo -p tcp --dport 3425 -j oem_taku_ai
     "$ipt" -w 2 -C OUTPUT -o lo -p tcp --dport 3426 -j oem_taku_ai 2>/dev/null || \
         "$ipt" -w 2 -I OUTPUT -o lo -p tcp --dport 3426 -j oem_taku_ai
+
+    # Magpie's unauthenticated internal loopback listener (127.0.0.1:3427) is reachable ONLY
+    # by taku-magpie-gate inside taku_magpie (UID 1000, primary GID 2950) and root.
+    "$ipt" -w 2 -N oem_taku_ai_internal 2>/dev/null || true
+    "$ipt" -w 2 -F oem_taku_ai_internal
+    "$ipt" -w 2 -A oem_taku_ai_internal -m owner --uid-owner 0 -j RETURN
+    "$ipt" -w 2 -A oem_taku_ai_internal -m owner --uid-owner 1000 --gid-owner 2950 -j RETURN
+    "$ipt" -w 2 -A oem_taku_ai_internal -p tcp -j REJECT --reject-with tcp-reset
+    "$ipt" -w 2 -C OUTPUT -o lo -p tcp --dport 3427 -j oem_taku_ai_internal 2>/dev/null || \
+        "$ipt" -w 2 -I OUTPUT -o lo -p tcp --dport 3427 -j oem_taku_ai_internal
 
     "$ipt" -w 2 -N oem_taku_ai_web 2>/dev/null || true
     "$ipt" -w 2 -F oem_taku_ai_web
@@ -86,8 +97,10 @@ install_loopback_guards() {
 }
 
 install_loopback_guards /system/bin/iptables-wrapper-1.0
-if [ -x /system/bin/ip6tables-wrapper-1.0 ]; then
-    install_loopback_guards /system/bin/ip6tables-wrapper-1.0 || log -t TakuNetguard 'IPv6 loopback guard setup failed'
+if [ ! -x /system/bin/ip6tables-wrapper-1.0 ]; then
+    log -t TakuNetguard 'IPv6 loopback guard binary missing; failing closed'
+    exit 1
 fi
+install_loopback_guards /system/bin/ip6tables-wrapper-1.0
 
 /system/bin/setprop sys.taku.netguard_done 1

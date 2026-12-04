@@ -37,6 +37,8 @@ on post-fs-data
     mkdir /data/local/agentos/work 0700 system system
     mkdir /data/local/agentos/tmp 0700 system system
     mkdir /data/local/agentos/ai 0700 system system
+    mkdir /data/local/agentos/ai/credentials 0700 system system
+    mkdir /data/local/agentos/private 0700 system system
     mkdir /data/local/agentos/magpie 0700 system system
     mkdir /data/local/agentos/virtual-display 0700 system system
     mkdir /data/local/agentos/runtime 0750 system system

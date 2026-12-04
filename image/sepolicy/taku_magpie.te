@@ -11,6 +11,8 @@ allow taku_magpie self:netlink_route_socket create_socket_perms_no_ioctl;
 r_dir_file(taku_magpie, keychain_data_file)
 allow taku_magpie taku_data_file:dir create_dir_perms;
 allow taku_magpie taku_data_file:{ file lnk_file } create_file_perms;
+allow taku_magpie taku_secret_file:dir create_dir_perms;
+allow taku_magpie taku_secret_file:{ file lnk_file } create_file_perms;
 allow taku_magpie self:unix_stream_socket create_stream_socket_perms;
 allow taku_magpie taku_broker:unix_stream_socket connectto;
 allow taku_magpie node:tcp_socket node_bind;

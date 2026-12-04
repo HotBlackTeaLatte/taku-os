@@ -17,7 +17,14 @@ WRAPPER_ALLOWED = (
 
 
 class TakuNetguardTests(unittest.TestCase):
-    def run_netguard(self, packages_stdout='', auto_proxy=False):
+    def run_netguard(
+        self,
+        packages_stdout='',
+        auto_proxy=False,
+        ip6_missing=False,
+        ip6_fail=False,
+        expect_rc=0,
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
             bin_dir = base / 'bin'
@@ -41,17 +48,26 @@ class TakuNetguardTests(unittest.TestCase):
             cmd_stub.chmod(0o755)
 
             for wrapper, real_name in (('iptables-wrapper-1.0', 'iptables'), ('ip6tables-wrapper-1.0', 'ip6tables')):
+                if wrapper == 'ip6tables-wrapper-1.0' and ip6_missing:
+                    continue
                 stub = bin_dir / wrapper
-                stub.write_text(
-                    '#!/bin/sh\n'
-                    f'printf "/system/bin/{real_name} %s\\n" "$*" >> "{log_file}"\n'
-                    'case " $* " in\n'
-                    '  *" -C "*|*" -D "*) exit 1 ;;\n'
-                    'esac\n'
-                    'exit 0\n',
-                    encoding='utf-8',
-                )
+                if wrapper == 'ip6tables-wrapper-1.0' and ip6_fail:
+                    stub.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+                else:
+                    stub.write_text(
+                        '#!/bin/sh\n'
+                        f'printf "/system/bin/{real_name} %s\\n" "$*" >> "{log_file}"\n'
+                        'case " $* " in\n'
+                        '  *" -C "*|*" -D "*) exit 1 ;;\n'
+                        'esac\n'
+                        'exit 0\n',
+                        encoding='utf-8',
+                    )
                 stub.chmod(0o755)
+
+            log_stub = bin_dir / 'log'
+            log_stub.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+            log_stub.chmod(0o755)
 
             setprop_stub = bin_dir / 'setprop'
             setprop_stub.write_text(
@@ -65,6 +81,7 @@ class TakuNetguardTests(unittest.TestCase):
                 SOURCE.replace('#!/system/bin/sh', '#!/bin/sh', 1)
                 .replace('/system/bin/', str(bin_dir) + '/')
                 .replace('/data/local/agentos', str(agentos_dir))
+                .replace('log -t ', str(log_stub) + ' -t ')
             )
             script.write_text(rewritten, encoding='utf-8')
             script.chmod(0o755)
@@ -75,8 +92,8 @@ class TakuNetguardTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            lines = log_file.read_text(encoding='utf-8').splitlines()
+            self.assertEqual(result.returncode, expect_rc, result.stderr)
+            lines = log_file.read_text(encoding='utf-8').splitlines() if log_file.exists() else []
             for line in lines:
                 if line.startswith('/system/bin/ip'):
                     self.assertTrue(
@@ -129,6 +146,23 @@ class TakuNetguardTests(unittest.TestCase):
         self.assertFalse(any('-I OUTPUT -o lo -p tcp --sport 7890' in l for l in lines))
         self.assertIn('/system/bin/iptables -w 2 -D OUTPUT -o lo -p tcp --sport 7890 -j oem_taku_proxy', lines)
         self.assertIn('/system/bin/iptables -w 2 -X oem_taku_proxy', lines)
+
+    def test_magpie_internal_port_3427_locked_to_magpie_primary_gid(self):
+        lines = self.run_netguard(packages_stdout='package:org.agentos.agent uid:10120\n', auto_proxy=False)
+        for tool in ('/system/bin/iptables', '/system/bin/ip6tables'):
+            self.assertIn(f'{tool} -w 2 -A oem_taku_ai_internal -m owner --uid-owner 0 -j RETURN', lines)
+            self.assertIn(
+                f'{tool} -w 2 -A oem_taku_ai_internal -m owner --uid-owner 1000 --gid-owner 2950 -j RETURN',
+                lines,
+            )
+            self.assertIn(f'{tool} -w 2 -A oem_taku_ai_internal -p tcp -j REJECT --reject-with tcp-reset', lines)
+            self.assertIn(f'{tool} -w 2 -I OUTPUT -o lo -p tcp --dport 3427 -j oem_taku_ai_internal', lines)
+
+    def test_ipv6_guard_failure_or_absence_fails_closed(self):
+        lines_missing = self.run_netguard(ip6_missing=True, expect_rc=1)
+        self.assertNotIn('setprop sys.taku.netguard_done 1', lines_missing)
+        lines_failed = self.run_netguard(ip6_fail=True, expect_rc=1)
+        self.assertNotIn('setprop sys.taku.netguard_done 1', lines_failed)
 
 
 if __name__ == '__main__':

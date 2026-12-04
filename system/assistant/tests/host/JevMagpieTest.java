@@ -30,8 +30,9 @@ public final class JevMagpieTest {
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("taku-magpie-decisions-");
         Path store = root.resolve("config/magpie/providers.json"); Files.createDirectories(store.getParent());
-        String secret = "sk-or-v1-0123456789abcdefghijklmnopqr", web = "a".repeat(64);
+        String secret = "sk-or-v1-0123456789abcdefghijklmnopqr", web = "a".repeat(64), gw = "b".repeat(64);
         Files.writeString(root.resolve("web.key"), web);
+        Files.writeString(root.resolve("gateway.key"), gw);
         JSONObject original = new JSONObject().put("providers", new JSONArray().put(
                 new JSONObject().put("id", "existing").put("preset", "deepseek").put("key", "existing-fixture")))
                 .put("groups", new JSONArray().put(new JSONObject().put("id", "keep-me")));
@@ -48,7 +49,7 @@ public final class JevMagpieTest {
                 if (path.equals("/v1/models")) {
                     gets.incrementAndGet();
                     check("1".equals(exchange.getRequestHeaders().getFirst("X-Magpie-Deciders")), "decision header missing");
-                    check("Bearer taku-android".equals(exchange.getRequestHeaders().getFirst("Authorization")), "wrong local identity");
+                    check(("Bearer " + gw).equals(exchange.getRequestHeaders().getFirst("Authorization")), "wrong gateway bearer token");
                     answer = new JSONObject().put("data", new JSONArray()
                             .put(new JSONObject().put("id", "chat/jev-router"))
                             .put(new JSONObject().put("id", "fixture/jev").put("kind", "decision").put("magpie_label", "Jev fixture")
@@ -172,6 +173,11 @@ public final class JevMagpieTest {
             check(MagpieDecisions.pickJev(catalog, "taku-jev-openrouter/").equals("taku-jev-openrouter/typesafe/jev-1.14"), "provider Jev not chosen");
             check(MagpieDecisions.pickJev(catalog, "missing/").isEmpty(), "model invented for an unlisted provider");
             reject(() -> gateway.control(new JSONObject().put("action", "connect").put("key", "not-a-key")), "invalid Jev key accepted");
+            // Missing or malformed gateway.key must fail closed.
+            Files.writeString(root.resolve("gateway.key"), "not-64-hex\n");
+            reject(gateway::models, "malformed gateway.key accepted");
+            Files.delete(root.resolve("gateway.key"));
+            reject(gateway::models, "missing gateway.key accepted");
             if (serverFailure.get() != null) throw new AssertionError(serverFailure.get());
             System.out.println("PASS JevMagpieTest: " + checks + " checks; real HTTP, synthetic gateway and credentials");
         } finally {

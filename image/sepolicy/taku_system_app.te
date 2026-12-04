@@ -1,0 +1,16 @@
+type taku_system_app, domain, coredomain;
+app_domain(taku_system_app)
+net_domain(taku_system_app)
+
+allow taku_system_app system_app_data_file:dir create_dir_perms;
+allow taku_system_app system_app_data_file:{ file lnk_file } create_file_perms;
+
+allow taku_system_app app_api_service:service_manager find;
+allow taku_system_app system_api_service:service_manager find;
+
+allow taku_system_app self:unix_stream_socket create_stream_socket_perms;
+allow taku_system_app taku_data_file:dir create_dir_perms;
+allow taku_system_app taku_data_file:{ file lnk_file sock_file } create_file_perms;
+allow taku_system_app taku_broker:unix_stream_socket connectto;
+allow taku_system_app taku_display:unix_stream_socket connectto;
+binder_call(taku_system_app, taku_broker)

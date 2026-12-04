@@ -102,7 +102,7 @@ The following 9 issues were verified against the hardened source tree and runtim
 ### P1 — High-Priority Defense-in-Depth
 
 #### P1-5. Codex LLM Worker & `system_app` Share Plaintext Secret Access (`taku_data_file`)
-- **Where:** [image/sepolicy/taku_broker.te](../image/sepolicy/taku_broker.te#L52), [image/sepolicy/taku_broker.te](../image/sepolicy/taku_broker.te#L75-L76), [image/sepolicy/system_app.te](../image/sepolicy/system_app.te#L1-L2)
+- **Where:** [image/sepolicy/taku_broker.te](../image/sepolicy/taku_broker.te#L52), [image/sepolicy/taku_broker.te](../image/sepolicy/taku_broker.te#L75-L76), `image/sepolicy/system_app.te` (removed and replaced by [taku_system_app.te](../image/sepolicy/taku_system_app.te) + [seapp_contexts](../image/sepolicy/seapp_contexts))
 - **Finding:**
   1. `taku_broker` executes Codex (`codex-aarch64-unknown-linux-musl`) via `execute_no_trans`, so the LLM worker and its child tool processes run inside `u:r:taku_broker:s0` — the exact domain with read/write access to `taku_data_file` (where plaintext `0600` provider API keys, `auth.json`, and Magpie `web.key` reside). Indirect prompt injection leading to shell/file access can read those keys directly.
   2. `system_app.te` grants **every** `system_app` process full `create_dir_perms` / `create_file_perms` over `taku_data_file`, widening the blast radius to any compromised AOSP/Lineage `system_app`.
