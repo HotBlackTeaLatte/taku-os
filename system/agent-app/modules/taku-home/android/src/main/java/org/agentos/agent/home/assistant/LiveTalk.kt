@@ -250,11 +250,11 @@ internal class LiveTalk(
     else start()
   }
 
-  fun connect(sessionId: String, audioOnly: Boolean = false) {
+  fun connect(sessionId: String, wakeToken: String? = null, audioOnly: Boolean = false) {
     val s = session?.takeIf { it.view.sessionId == sessionId && it.view.lifecycle == "connecting" && !it.handoff && it.client == null } ?: return
     s.reconnectJob?.cancel(); s.reconnectJob = null
     // A fresh locked entry never requests video, including if keyguard appeared during admission.
-    if (audioOnly || locked() && s.view.generation == 0L) s.videoIntent = "none"
+    if (wakeToken != null || audioOnly || locked() && s.view.generation == 0L) s.videoIntent = "none"
     refreshLock()
     val generation = s.view.generation + 1
     val connPhase = if (s.reconnecting) "reconnecting" else "connecting"
@@ -275,7 +275,7 @@ internal class LiveTalk(
         s.openMuted = s.view.muted
         // A replacement connection restores the conversation's video choice before any capture starts.
         s.openId = send(s, "audio.session.open", JSONObject().put("purpose", "LIVE_TALK")
-          .put("requestKey", UUID.randomUUID().toString()).put("muted", s.view.muted).put("history", history)
+          .put("requestKey", wakeToken ?: UUID.randomUUID().toString()).put("muted", s.view.muted).put("history", history)
           .apply { s.videoIntent?.let { put("video", it) } })
       }
 
@@ -301,7 +301,7 @@ internal class LiveTalk(
       // Promote AudioEngineService from our foreground process before binding so Android grants WIU mic/camera access.
       // Reconnect keeps the engine's existing foreground ownership. A failed best-effort
       // re-promotion must not prevent the normal bind/open path from rechecking admission.
-      if (!client.promoteForeground(camera = s.videoIntent == "camera") && generation == 1L) {
+      if (wakeToken == null && !client.promoteForeground(camera = s.videoIntent == "camera") && generation == 1L) {
         disconnect(s, "FOREGROUND_REQUIRED")
         return
       }

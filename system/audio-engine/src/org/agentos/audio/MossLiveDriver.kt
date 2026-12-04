@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReference
  * `response.audio.stop` does, and the driver answers with `playback.stopped`. Every chunk and turn
  * that actually played is acknowledged so the provider's context matches what the user heard.
  */
-internal class MossLiveDriver(private val context: Context, request: AudioRequest) : AudioDriver {
+internal class MossLiveDriver(private val context: Context, request: AudioRequest, initialWakeCapture: StandbyVadEngine? = null) : AudioDriver {
     private sealed interface Work {
         data class Open(val generation: Long, val socket: WebSocket) : Work
         data class Message(val generation: Long, val json: String) : Work
@@ -123,7 +123,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     private var lastActivity = SystemClock.elapsedRealtime()
     private var standbyCheckedAt = 0L
     private var batteryCheckedAt = 0L
-    private var standbyVad: StandbyVadEngine? = null
+    private var standbyVad: StandbyVadEngine? = initialWakeCapture
+    private var newWakeHandoff = initialWakeCapture != null
     /** Speech that woke cold standby, replayed to the provider before live capture. */
     private var preroll: ByteArray? = null
     /** Video paused by hot standby (not by privacy masking); resumes when the conversation does. */
@@ -269,7 +270,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
             credential?.close()
             socket?.close(1000, null); socket?.cancel(); socket = null
             io?.let { restored = it.release() && restored; it.clear() }
-            standbyVad?.stop(); standbyVad = null
+            standbyVad?.stop(); standbyVad = null; preroll=null
             if(videoCreated) video.release()
             screenShared = false
             work.clear(); calls.clear(); history.clear(); turns.clear()
@@ -480,6 +481,30 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     }
 
     private fun ready() {
+        // Handoff keeps post-keyword speech locally while the socket negotiates. Release before AEC.
+        if(deviceLocked() && !LiveStandbyPolicy.current.lockScreenWakeEnabled)throw AudioFailure("DEVICE_LOCKED","Wake disabled while locked")
+        standbyVad?.let { capture ->
+            val battery=context.getSystemService(android.os.BatteryManager::class.java)
+            if(LiveStandbyPolicy.mustEnd(battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY),battery.isCharging,power.isPowerSaveMode))
+                throw AudioFailure("BATTERY_LOW","Wake disabled at low battery")
+            try {
+                preroll=capture.takeWakeAudio()
+            } catch(error: AudioFailure) {
+                // Only a new wake session requires the entire command. Never send partial PCM.
+                if(newWakeHandoff || error.code!="WAKE_CAPTURE_EXPIRED")throw error
+                preroll=null
+                standbyVad=null
+                if(capture.yieldReason()!=null) {
+                    // The passive recorder has stopped; do not seize the communication route
+                    // during a call/media yield. Resume the existing cold conversation.
+                    standbyState=LiveStandbyPolicy.HOT
+                    enterCold("wake_audio_dropped")
+                    return
+                }
+                emit(LiveAudioEvent.Standby(LiveStandbyPolicy.ACTIVE,"wake_audio_dropped"))
+            }
+            standbyVad=null;newWakeHandoff=false
+        }
         val audio = io ?: LiveAudioIo(context, failure, stopped, ::captureAllowed, listener, outputRate).also { io = it }
         if(!audio.active) audio.start()
         if(!captureAllowed()) return
@@ -491,7 +516,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         preroll?.let { pcm ->
             // The words that woke cold standby go first, so nothing the user said is lost.
             var offset = 0
-            while(offset < pcm.size) { val count = minOf(1280, pcm.size - offset); sendBinary(MossWireProtocol.encodeAudio(pcm.copyOfRange(offset, offset + count), count)); offset += count }
+            while(offset < pcm.size) { val count = minOf(1280, pcm.size - offset); if(!sendBinary(MossWireProtocol.encodeAudio(pcm.copyOfRange(offset, offset + count), count)))throw AudioFailure("NETWORK_FAILED","Wake audio could not be sent"); offset += count }
             Log.i("AudioLive", "provider=moss-live standby preroll bytes=${pcm.size}")
         }
         preroll = null
@@ -760,7 +785,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     private fun touchActivity() { if(standbyState == LiveStandbyPolicy.ACTIVE) lastActivity = SystemClock.elapsedRealtime() }
 
     private fun checkStandby(now: Long) {
-        if(standbyState != LiveStandbyPolicy.ACTIVE && now - batteryCheckedAt >= BATTERY_CHECK_MS) {
+        if((standbyState != LiveStandbyPolicy.ACTIVE || standbyVad!=null) && now - batteryCheckedAt >= BATTERY_CHECK_MS) {
             batteryCheckedAt = now
             val battery = context.getSystemService(android.os.BatteryManager::class.java)
             if(LiveStandbyPolicy.mustEnd(battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY), battery.isCharging, power.isPowerSaveMode))
@@ -781,7 +806,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         }
     }
 
-    private fun coldAvailable(): Boolean = !coldUnavailable && ModelResources.vadReady(ModelResources.root(context))
+    private fun coldAvailable(): Boolean = !coldUnavailable && ModelResources.vadReady(ModelResources.root(context)) &&
+        (LiveStandbyPolicy.current.wakeMode == "speech" || ModelResources.kwsReady(ModelResources.root(context)))
 
     /**
      * Changes standby on request. With [callId] (the model asked through its tool) the receipt is sent
@@ -867,6 +893,7 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         if(standbyState != LiveStandbyPolicy.HOT) return
         pendingColdCall = null
         standbyState = LiveStandbyPolicy.COLD
+        newWakeHandoff = false
         connected = false; connectDeadline = 0
         generation.incrementAndGet()
         socket?.close(1000, null); socket?.cancel(); socket = null
@@ -880,7 +907,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         input = null; output = null; audioContext = null; turns.clear(); calls.clear(); seenCalls.clear(); lastFinalInput = null
         backpressure.resetVideo()
         val engine = StandbyVadEngine(context, ModelResources.vadModel(ModelResources.root(context)),
-            onWake = { pcm -> offer(Work.Wake("speech_wake", pcm)) }, onPaused = { why -> offer(Work.StandbyPaused(why)) })
+            onWake = { pcm -> offer(Work.Wake("speech_wake", pcm)) }, onPaused = { why -> offer(Work.StandbyPaused(why)) },
+            keywords = LiveStandbyPolicy.current.takeIf { it.wakeMode == "keyword" }?.keywords)
         standbyVad = engine
         engine.start()
         sink.live(LiveAudioEvent.Standby(LiveStandbyPolicy.COLD, reason))
@@ -891,10 +919,10 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
     private fun wake(reason: String, speech: ByteArray?) {
         if(standbyState == LiveStandbyPolicy.HOT) { enterActive(reason); return }
         if(standbyState != LiveStandbyPolicy.COLD || muted.get()) return
-        standbyVad?.stop(); standbyVad = null
+        if(speech==null) { standbyVad?.stop();standbyVad=null }
         standbyState = LiveStandbyPolicy.ACTIVE
         lastActivity = SystemClock.elapsedRealtime()
-        preroll = speech
+        preroll = null
         sink.live(LiveAudioEvent.Standby(LiveStandbyPolicy.ACTIVE, reason))
         Log.i("AudioLive", "provider=moss-live standby=wake reason=$reason preroll=${speech?.size ?: 0}")
         openConnection()

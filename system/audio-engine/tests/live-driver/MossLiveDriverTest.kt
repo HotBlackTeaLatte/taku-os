@@ -18,8 +18,8 @@ private fun MossLiveDriver.drain() {
 private fun MossLiveDriver.sent(): List<JSONObject> = (get("socket") as WebSocket).messages.map(::JSONObject)
 /** Live events every test driver emitted, in order. */
 private val liveEvents = mutableListOf<LiveAudioEvent>()
-private fun readyDriver(video: String? = null): MossLiveDriver {
-  val driver = MossLiveDriver(Context(), AudioRequest(purpose = "LIVE_TALK", profileId = "moss-live", video = video))
+private fun readyDriver(video: String? = null, capture: StandbyVadEngine? = null): MossLiveDriver {
+  val driver = MossLiveDriver(Context(), AudioRequest(purpose = "LIVE_TALK", profileId = "moss-live", video = video), capture)
   driver.set("sink", object : AudioDriver.Sink {
     override fun ready() {}; override fun text(text: String, final: Boolean) {}
     override fun completed() {}; override fun failed(code: String) { error(code) }; override fun released(restored: Boolean) {}
@@ -45,6 +45,38 @@ private fun List<JSONObject>.responseCreates() = filter { it.optString("action")
  * sockets and audio hardware are fakes under fakes/; this does not exercise real capture or playback.
  */
 fun main() {
+  val handoff=StandbyVadEngine(Context(),"",{}, {})
+  val wake=readyDriver("none",handoff)
+  check(handoff.taken && wake.get("standbyVad")==null)
+  check((wake.get("socket") as WebSocket).binary.single().toList()==listOf<Byte>(0,1,2,3,4))
+  check(wake.get("videoSending")==false)
+  val expired=StandbyVadEngine(Context(),"",{}, {}).apply{this.expired=true}
+  try { readyDriver("none",expired);error("expired wake buffer must not open audio") }
+  catch(error: java.lang.reflect.InvocationTargetException){check((error.cause as? AudioFailure)?.code=="WAKE_CAPTURE_EXPIRED")}
+  val resumed=readyDriver("none")
+  resumed.invoke("enterHot","manual");resumed.invoke("enterCold","manual")
+  val coldCapture=resumed.get("standbyVad") as StandbyVadEngine
+  coldCapture.expired=true
+  try { resumed.invoke("wake","speech_wake",byteArrayOf(1,2));error("fixture must not use real credentials") }
+  catch(error: java.lang.reflect.InvocationTargetException) {
+    check(error.cause?.message=="No credentials or network are used by this harness")
+  }
+  resumed.set("socket",WebSocket())
+  resumed.invoke("ready")
+  check(resumed.get("connected")==true && resumed.get("standbyState")=="active")
+  check((resumed.get("socket") as WebSocket).binary.isEmpty())
+  resumed.invoke("enterHot","manual");resumed.invoke("enterCold","manual")
+  (resumed.get("standbyVad") as StandbyVadEngine).apply { this.expired=true;blocked="CALL" }
+  try { resumed.invoke("wake","speech_wake",byteArrayOf(1,2));error("fixture must not use real credentials") }
+  catch(error: java.lang.reflect.InvocationTargetException) {
+    check(error.cause?.message=="No credentials or network are used by this harness")
+  }
+  resumed.set("socket",WebSocket())
+  resumed.invoke("ready")
+  check(resumed.get("connected")==false && resumed.get("standbyState")=="cold_standby")
+  println("PASS cold standby: expired preroll does not end the existing conversation")
+  println("PASS wake handoff: drains local buffer once, sends audio first, fails on interrupted/expired capture")
+
   // M1 hot: receipt first, exactly once, standby reached; confirmation and reply tails never wake it.
   val hot = readyDriver()
   check(hot.get("videoSending") == true)

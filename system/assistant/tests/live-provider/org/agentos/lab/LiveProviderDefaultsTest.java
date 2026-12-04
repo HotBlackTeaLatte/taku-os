@@ -51,6 +51,13 @@ public final class LiveProviderDefaultsTest {
       .put("coldTimeoutSec", 120).put("lockScreenWakeEnabled", false));
     JSONObject read = AudioConfigBridge.standby(savedStandby);
     check(!read.getBoolean("enabled") && read.getInt("hotTimeoutSec") == 30 && read.getInt("coldTimeoutSec") == 120, "saved standby");
+    check(!read.getBoolean("alwaysOnWake") && read.getString("wakeMode").equals("keyword") &&
+      read.getJSONArray("keywords").length()==2,"legacy settings use opt-in defaults");
+    savedStandby.getJSONObject("liveStandby").put("alwaysOnWake",true).put("wakeMode","speech")
+      .put("keywords",new org.json.JSONArray().put("嘿 Taku"));
+    JSONObject wake=AudioConfigBridge.standby(savedStandby);
+    check(wake.getBoolean("alwaysOnWake") && wake.getString("wakeMode").equals("speech") &&
+      wake.getJSONArray("keywords").getString(0).equals("嘿 Taku"),"saved wake settings");
     for (Object[] bad : new Object[][]{{4, 60}, {121, 60}, {15, 14}, {15, 601}, {"15", 60}, {15.5, 60}}) {
       JSONObject invalid = new JSONObject().put("liveStandby", new JSONObject().put("enabled", true).put("hotTimeoutSec", bad[0])
         .put("coldTimeoutSec", bad[1]).put("lockScreenWakeEnabled", true));

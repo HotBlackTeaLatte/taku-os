@@ -5,8 +5,9 @@ import okio.ByteString
 import java.util.concurrent.TimeUnit
 open class WebSocket {
   val messages = mutableListOf<String>()
+  val binary = mutableListOf<ByteArray>()
   fun send(value: String): Boolean { messages.add(value); return true }
-  fun send(value: ByteString) = true
+  fun send(value: ByteString): Boolean { binary.add(value.toByteArray());return true }
   fun queueSize() = 0L
   fun close(code: Int, message: String?) = true
   fun cancel() {}

@@ -22,6 +22,10 @@
  <item type="id" name="audio_remove_moss_key"/>
  <item type="id" name="audio_moss_key_input"/>
  <item type="id" name="audio_live_standby"/>
+ <item type="id" name="audio_always_wake"/>
+ <item type="id" name="audio_wake_mode"/>
+ <item type="id" name="audio_wake_words"/>
+ <item type="id" name="audio_wake_pause"/>
  <item type="id" name="audio_live_lock_wake"/>
  <item type="id" name="audio_live_standby_timeouts"/>
  <item type="id" name="audio_media"/>

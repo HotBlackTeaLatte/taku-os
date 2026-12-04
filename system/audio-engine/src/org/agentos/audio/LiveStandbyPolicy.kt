@@ -5,9 +5,11 @@ import org.json.JSONObject
 
 /** Two-level Live Talk standby: hot keeps the provider connection, cold closes it and listens locally. */
 internal data class AudioLiveStandby(val enabled: Boolean = true, val hotTimeoutSec: Int = 15, val coldTimeoutSec: Int = 60,
-    val lockScreenWakeEnabled: Boolean = true) {
+    val lockScreenWakeEnabled: Boolean = true, val alwaysOnWake: Boolean = false, val wakeMode: String = "keyword",
+    val keywords: List<String> = WakeKeywords.defaults) {
     fun toJson(): JSONObject = JSONObject().put("enabled", enabled).put("hotTimeoutSec", hotTimeoutSec)
         .put("coldTimeoutSec", coldTimeoutSec).put("lockScreenWakeEnabled", lockScreenWakeEnabled)
+        .put("alwaysOnWake", alwaysOnWake).put("wakeMode", wakeMode).put("keywords", org.json.JSONArray(keywords))
     companion object {
         val HOT_RANGE = 5..120
         val COLD_RANGE = 15..600
@@ -18,7 +20,9 @@ internal data class AudioLiveStandby(val enabled: Boolean = true, val hotTimeout
             val enabled = value.opt("enabled") as? Boolean
             val lock = value.opt("lockScreenWakeEnabled") as? Boolean
             if (hot == null || cold == null || enabled == null || lock == null || hot !in HOT_RANGE || cold !in COLD_RANGE) return AudioLiveStandby()
-            return AudioLiveStandby(enabled, hot, cold, lock)
+            return AudioLiveStandby(enabled, hot, cold, lock, value.opt("alwaysOnWake") as? Boolean ?: false,
+                value.optString("wakeMode", "keyword").takeIf { it in setOf("keyword", "speech") } ?: "keyword",
+                WakeKeywords.parse(value.optJSONArray("keywords")) ?: WakeKeywords.defaults)
         }
     }
 }
@@ -112,4 +116,90 @@ internal object LiveStandbyPolicy {
             const val NEAR_FIELD_RMS = 300.0
         }
     }
+}
+
+/** Supported pronunciation presets, not arbitrary text interpreted as model tokens. */
+internal object WakeKeywords {
+    val defaults = listOf("Hey Taku", "嘿 Taku")
+    private val tokens = mapOf(
+        "Hey Taku" to listOf("HH EY1 T AA1 K UW0","HH EY1 T AA1 K UW1"),
+        "嘿 Taku" to listOf("h ēi T AA1 K UW0","h ēi T AA1 K UW1","h ēi T AE1 K UW1"))
+    fun parse(value: org.json.JSONArray?): List<String>? {
+        if(value == null || value.length() !in 1..defaults.size) return null
+        val words = List(value.length()) { value.opt(it) as? String ?: return null }
+        return words.takeIf { it.distinct().size == it.size && it.all(defaults::contains) }
+    }
+    fun encoded(words: List<String>) = words.flatMap { word -> tokens.getValue(word).map { it + " @" + defaults.indexOf(word) } }.joinToString("\n")
+}
+
+/** Decode only during near-field speech and a bounded tail (KWS needs trailing blanks). */
+internal class KeywordWindow(private val tailWindows: Int = 32) {
+    private var remaining = 0
+    enum class Feed { Skip, Start, Continue, Reset }
+    fun next(speech: Boolean): Feed {
+        if(speech) {
+            val first = remaining == 0
+            remaining = tailWindows
+            return if(first) Feed.Start else Feed.Continue
+        }
+        if(remaining == 0) return Feed.Skip
+        remaining--
+        return if(remaining == 0) Feed.Reset else Feed.Continue
+    }
+    fun reset() { remaining = 0 }
+}
+
+/** Admission decisions shared by the service's polling and final wake-token claim. */
+internal object AlwaysOnWakePolicy {
+    fun displayState(preference: Boolean, armed: Boolean, state: String): String =
+        if(armed) state else if(preference) "rearm_required" else "off"
+
+    fun canConfigure(armed: Boolean, settingsForeground: Boolean): Boolean = armed || settingsForeground
+
+    fun block(paused: Boolean, visible: Boolean, configured: Boolean, enabled: Boolean, providerReady: Boolean,
+        lockAllowed: Boolean, locked: Boolean, batteryPercent: Int, charging: Boolean, saver: Boolean,
+        leaseBusy: Boolean, recording: Boolean, call: Boolean, media: Boolean, aec: Boolean): String? = when {
+        paused -> "paused"
+        !visible -> "permission_unavailable"
+        !configured -> "configuration_unavailable"
+        !enabled -> "disabled"
+        !providerReady -> "provider_unavailable"
+        !lockAllowed && locked -> "locked"
+        LiveStandbyPolicy.mustEnd(batteryPercent, charging, saver) -> "battery"
+        leaseBusy -> "audio_busy"
+        // Local recording is a visible, user-confirmed capture. One passive recorder at a time:
+        // wake listening pauses while recording claims the microphone and resumes after it stops.
+        recording -> "recording"
+        call -> "call"
+        media -> "media"
+        !aec -> "aec_unavailable"
+        else -> null
+    }
+
+    // Environmental yields are not user pauses; reconcile against current conditions.
+    fun retryState(reason: String): String? = when(reason) {
+        "CALL", "MEDIA", "BATTERY_LOW", "DEVICE_LOCKED", "WAKE_REVOKED", "RECORDING" -> null
+        "VAD_UNAVAILABLE" -> "model_unavailable"
+        else -> "capture_failed"
+    }
+
+    fun claim(token: String, expected: String?, expires: Long, now: Long, armed: Boolean,
+        blocked: Boolean, agent: Boolean, freshLive: Boolean): Boolean =
+        armed && !blocked && agent && freshLive && expected!=null && token==expected && now<expires
+}
+
+/** Short, process-local wake handoff. Never discard the start of an accepted command or send a
+ * partial command on overflow/revocation; fail the handoff instead. */
+internal class WakeAudioBuffer(initial: ByteArray, private val capacity: Int = 48_000 + 8 * 32_000) {
+    private val data=ByteArray(capacity)
+    private var size=0
+    private var valid=initial.size<=capacity
+    init { if(valid) { initial.copyInto(data);size=initial.size } }
+    @Synchronized fun append(bytes: ByteArray, count: Int = bytes.size): Boolean {
+        require(count in 0..bytes.size && count%2==0)
+        if(!valid || size+count>capacity) { invalidate();return false }
+        bytes.copyInto(data,size,0,count);size+=count;return true
+    }
+    @Synchronized fun invalidate() { valid=false;data.fill(0,0,size);size=0 }
+    @Synchronized fun take(): ByteArray? = if(!valid)null else data.copyOf(size).also { invalidate() }
 }

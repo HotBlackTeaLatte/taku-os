@@ -565,3 +565,38 @@ and Pause require an interactive, unlocked device. The locked status exposes
 only capture/pause state and non-private configuration, never archive contents.
 
 Recording status includes `lastStopReason` for unexpected stops. Temporary configuration broker unavailability pauses capture without granting new consent; explicit policy disable stops it. VAD segments are sealed after 30 seconds of silence or the configured wall-clock interval, whichever comes first. A stopped service posts a non-content reason notification when notifications are available.
+
+### Local wake words (MOSS Live)
+`configureWake` on `content://org.agentos.audio.open-access` method `settings` accepts exactly
+`{"action":"configureWake","alwaysOnWake":true,"wakeMode":"keyword","keywords":["Hey Taku","嘿 Taku"]}`.
+The switch is opt-in, and enabling must happen while unlocked with Android microphone foreground
+service access. It is not a boot receiver. A saved preference is not proof of an active listener:
+`result.live.standby.alwaysOnState` shows the current engine state (`off`, `listening`, `paused`,
+`call`, `media`, `battery`, `locked`, `audio_busy`, `recording`, `connecting`, or an unavailable reason).
+After process death or reboot, the saved preference is retained but the state is explicitly `rearm_required`; open Taku Audio and turn the switch on again. Fresh arming requires Taku Audio settings to be visible; a background provider enable returns `FOREGROUND_REQUIRED` rather than starting a microphone FGS without while-in-use access. The public foreground
+notification offers Pause/Resume and Stop, with no transcripts. Stop disarms the current service.
+The same `settings` provider accepts `{"action":"wakeControl","mode":"pause"}`
+or `"resume"` (`WAKE_NOT_ARMED` if not running). Microphone and visible notifications
+must be permitted; otherwise no passive capture starts.
+`wakeMode` selects `keyword` (default) or `speech` for cold standby only; unopened Live always uses
+a keyword. The keyword list is a nonempty unique subset of the two built-in pronunciations, not
+arbitrary text; invalid modes or words return `INVALID_ARGUMENT`. The existing standby configuration
+retains wake preferences. The selected provider must be configured MOSS and hardware AEC available.
+Other providers remain selectable and normal Live Talk behavior is unchanged.
+
+Silero gates the local KeywordSpotter decoder with a bounded speech tail. The model uses the existing
+Sherpa-ONNX SDK, pinned bilingual Zipformer int8 encoder/joiner and decoder. PCM stays process-local,
+in a 1.5-second ring; a short-lived single-use request identifier binds the handoff to the signed
+Taku Agent. No ambient PCM crosses Binder or reaches a provider before a wake. Wake opens a new
+conversation with no prior history, no video, and the same D3 locked action gate as normal Live Talk.
+Calls, media, low battery, saver, disabled settings, lock preference and active audio leases
+pause passive capture; it resumes after the blocking condition clears. Local recording owns the
+passive microphone while it is on and not manually paused: wake listening reports `recording` and
+resumes within about 0.5 s after recording is paused or stopped. A Live conversation, including one
+started by a wake word, still pauses recording for its duration. Hardware AEC remains mandatory.
+The ring provides 1.5 seconds before detection, and the same recorder continues a bounded
+local handoff buffer (at most eight additional seconds) while the provider negotiates. The
+Live driver releases the passive recorder before acquiring the AEC route and sends the
+buffer first. Overflow or interruption aborts with `WAKE_CAPTURE_EXPIRED` rather than submitting a truncated command.
+The final recorder handover is still subject to device/route latency.
+Actual recognition quality, handoff latency and battery use need physical-device acceptance.

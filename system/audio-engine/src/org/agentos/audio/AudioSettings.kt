@@ -53,7 +53,7 @@ internal data class AudioSettingsSnapshot(
                     .put("masked", live.gemini.masked ?: JSONObject.NULL).put("error", live.gemini.error?.name ?: JSONObject.NULL))
                 .put("moss", JSONObject().put("configured", live.moss.configured)
                     .put("masked", live.moss.masked ?: JSONObject.NULL).put("error", live.moss.error?.name ?: JSONObject.NULL))
-                .put("standby", live.standby.toJson()))
+                .put("standby", live.standby.toJson().put("alwaysOnState", AlwaysOnWake.effectiveState(live.standby.alwaysOnWake))))
     }
 }
 
@@ -78,6 +78,8 @@ internal sealed class AudioSettingsCommand {
     data class SelectLiveProvider(val provider: AudioLiveProvider) : AudioSettingsCommand()
     data class SetAudioEnabled(val enabled: Boolean) : AudioSettingsCommand()
     data class ConfigureLiveStandby(val standby: AudioLiveStandby) : AudioSettingsCommand()
+    data class ConfigureWake(val enabled: Boolean, val mode: String, val keywords: List<String>) : AudioSettingsCommand()
+    data class WakeControl(val mode: String) : AudioSettingsCommand()
     data class ConfigureReading(val language: String, val voiceId: String, val speed: Double) : AudioSettingsCommand()
     data class ResetReading(val language: String) : AudioSettingsCommand()
     data class ConfigureDictation(
@@ -104,6 +106,8 @@ internal object AudioSettings {
                 "saveFalKey", "saveLiveKey", "saveMossKey" -> setOf("action", "key")
                 "selectFalModel" -> setOf("action", "model")
                 "selectLiveProvider" -> setOf("action", "profileId")
+                "wakeControl" -> setOf("action","mode")
+                "configureWake" -> setOf("action", "alwaysOnWake", "wakeMode", "keywords")
                 "configureLiveStandby" -> setOf("action", "enabled", "hotTimeoutSec", "coldTimeoutSec", "lockScreenWakeEnabled")
                 "setAudioEnabled" -> setOf("action", "enabled")
                 "configureReading" -> setOf("action", "language", "voiceId", "speed")
@@ -124,6 +128,10 @@ internal object AudioSettings {
                 "removeMossKey" -> AudioSettingsCommand.RemoveMossKey
                 "selectLiveProvider" -> AudioSettingsCommand.SelectLiveProvider(liveProvider(string(request, "profileId")) ?: invalid())
                 "setAudioEnabled" -> AudioSettingsCommand.SetAudioEnabled(request.opt("enabled") as? Boolean ?: invalid())
+                "wakeControl" -> AudioSettingsCommand.WakeControl(string(request,"mode").takeIf { it in setOf("pause","resume") } ?: invalid())
+                "configureWake" -> AudioSettingsCommand.ConfigureWake(request.opt("alwaysOnWake") as? Boolean ?: invalid(),
+                    string(request, "wakeMode").takeIf { it in setOf("keyword", "speech") } ?: invalid(),
+                    WakeKeywords.parse(request.optJSONArray("keywords")) ?: invalid())
                 "configureLiveStandby" -> {
                     val hot = request.opt("hotTimeoutSec") as? Int ?: invalid()
                     val cold = request.opt("coldTimeoutSec") as? Int ?: invalid()
@@ -154,8 +162,29 @@ internal object AudioSettings {
 
     fun execute(context: Context, command: AudioSettingsCommand): AudioSettingsSnapshot {
         try {
+            if(command is AudioSettingsCommand.ConfigureWake && command.enabled && AlwaysOnWake.locked(context))
+                throw failure("DEVICE_LOCKED")
+            if(command is AudioSettingsCommand.ConfigureWake && command.enabled && !AlwaysOnWake.visible(context)) throw failure("PERMISSION_DENIED")
+            if(command is AudioSettingsCommand.WakeControl) {
+                if(!AlwaysOnWake.armed) throw failure("WAKE_NOT_ARMED")
+                AlwaysOnWake.pauseResume(context,command.mode=="pause")
+                return snapshot(EngineConfig.control(JSONObject().put("op","settings").put("action","read")),context)
+            }
+            if(command is AudioSettingsCommand.ConfigureWake && command.enabled) AlwaysOnWake.requireForeground()
+            val previous = if(command is AudioSettingsCommand.ConfigureWake)
+                snapshot(EngineConfig.control(JSONObject().put("op","settings").put("action","read")), context).live.standby
+                else null
             val request = encode(command).put("op", "settings")
-            return snapshot(EngineConfig.control(request), context)
+            val result = snapshot(EngineConfig.control(request), context)
+            if(command is AudioSettingsCommand.ConfigureWake) {
+                try { AlwaysOnWake.control(context, command.enabled) }
+                catch(error: Exception) {
+                    if(previous!=null) EngineConfig.control(encode(AudioSettingsCommand.ConfigureWake(
+                        previous.alwaysOnWake,previous.wakeMode,previous.keywords)).put("op","settings"))
+                    throw error
+                }
+            }
+            return result
         } catch (error: AudioSettingsFailure) {
             throw error
         } catch (error: AudioFailure) {
@@ -166,6 +195,10 @@ internal object AudioSettings {
     }
 
     fun failure(code: String): AudioSettingsFailure = when (code) {
+        "WAKE_NOT_ARMED" -> AudioSettingsFailure(code, "Enable wake word listening first")
+        "PERMISSION_DENIED" -> AudioSettingsFailure(code, "Allow microphone and notifications before enabling wake word")
+        "FOREGROUND_REQUIRED" -> AudioSettingsFailure(code, "Open Taku Audio to enable wake word listening while it is visible")
+        "DEVICE_LOCKED" -> AudioSettingsFailure(code, "Unlock before enabling wake word listening")
         "INVALID_ARGUMENT" -> AudioSettingsFailure(code, "Invalid settings parameters. Check and retry")
         "UNSUPPORTED_OPERATION" -> AudioSettingsFailure(code, "This audio settings operation is not supported")
         "PROVIDER_NOT_CONFIGURED" -> AudioSettingsFailure(code, "First add or save your fal Key again in Taku Audio")
@@ -187,7 +220,9 @@ internal object AudioSettings {
             AudioSettingsCommand.RemoveMossKey -> put("action", "removeMossKey")
             is AudioSettingsCommand.SelectLiveProvider -> put("action", "selectLiveProvider").put("profileId", command.provider.profileId)
             is AudioSettingsCommand.SetAudioEnabled -> put("action", "setAudioEnabled").put("enabled", command.enabled)
-            is AudioSettingsCommand.ConfigureLiveStandby -> { put("action", "configureLiveStandby"); command.standby.toJson().let { v -> v.keys().forEach { put(it, v.get(it)) } } }
+            is AudioSettingsCommand.WakeControl -> error("WakeControl is service-local")
+            is AudioSettingsCommand.ConfigureWake -> { put("action", "configureWake"); put("alwaysOnWake", command.enabled); put("wakeMode", command.mode); put("keywords", JSONArray(command.keywords)) }
+            is AudioSettingsCommand.ConfigureLiveStandby -> { put("action", "configureLiveStandby"); command.standby.toJson().let { v -> listOf("enabled","hotTimeoutSec","coldTimeoutSec","lockScreenWakeEnabled").forEach { put(it, v.get(it)) } } }
             is AudioSettingsCommand.ConfigureReading -> put("action", "configureReading").put("language", command.language)
                 .put("voiceId", command.voiceId).put("speed", command.speed)
             is AudioSettingsCommand.ResetReading -> put("action", "resetReading").put("language", command.language)

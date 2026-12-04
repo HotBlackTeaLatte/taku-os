@@ -6,7 +6,10 @@ package org.agentos.audio
  * death or reboot. Temporary interruptions never override an explicit Stop or manual pause.
  */
 internal class RecordingSession {
-    data class Snapshot(val enabled: Boolean, val manuallyPaused: Boolean, val generation: Long, val lastStopReason: String?)
+    data class Snapshot(val enabled: Boolean, val manuallyPaused: Boolean, val generation: Long, val lastStopReason: String?) {
+        /** An enabled, unpaused session owns the passive microphone; wake listening yields to it. */
+        val claimsMicrophone get() = enabled && !manuallyPaused
+    }
     private var generation = 0L
     private var enabled = false
     private var paused = false

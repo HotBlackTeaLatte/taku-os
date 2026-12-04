@@ -28,7 +28,10 @@ class HomeAssistantProvider : ContentProvider() {
     val callerUid = Binder.getCallingUid()
     val appCtx = context
     val scope = if (method.startsWith("options/share/")) "taku.root" else "taku.control"
-    val allowed = appCtx == null || allowsHomeAssistantCall(method,
+    val allowed = if(method=="assistant/live-wake") appCtx!=null &&
+      callingPackage=="org.agentos.audio" && appCtx.packageManager.getPackagesForUid(callerUid)?.contains("org.agentos.audio")==true &&
+      appCtx.packageManager.checkSignatures("android","org.agentos.audio")==android.content.pm.PackageManager.SIGNATURE_MATCH
+    else appCtx == null || allowsHomeAssistantCall(method,
       systemGesture = { TakuCallerAccess.canDeliverSystemGesture(appCtx, callerUid, Binder.getCallingPid(), callingPackage) },
       permitted = { TakuCallerAccess.isAllowed(appCtx, callerUid, scope) },
     )
@@ -100,6 +103,7 @@ class HomeAssistantProvider : ContentProvider() {
           "gesture/event" -> session.gestureEvent(p)
           "gesture/activate" -> session.activateHold(p.getString("id"))
           "assistant/voice-continue" -> session.keepTalking()
+          "assistant/live-wake" -> session.wakeLiveTalk(p.requiredString("wakeToken"))
           "assistant/live-start" -> session.startLiveTalk(p.optionalString("threadId").orEmpty(),
             if (!p.has("detached")) false else p.opt("detached") as? Boolean
               ?: throw AssistantException("INVALID_ARGUMENT", "detached must be a boolean"))

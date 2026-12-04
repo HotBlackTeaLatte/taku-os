@@ -114,10 +114,10 @@ final class AudioConfigBridge {
  /** Two-level standby for Live Talk; the saved value or these defaults, always within range. */
  static JSONObject standby(JSONObject audio)throws Exception {
   JSONObject saved=audio.optJSONObject("liveStandby");
-  JSONObject result=new JSONObject().put("enabled",true).put("hotTimeoutSec",15).put("coldTimeoutSec",60).put("lockScreenWakeEnabled",true);
+  JSONObject result=new JSONObject().put("enabled",true).put("hotTimeoutSec",15).put("coldTimeoutSec",60).put("lockScreenWakeEnabled",true).put("alwaysOnWake",false).put("wakeMode","keyword").put("keywords",new JSONArray(List.of("Hey Taku","嘿 Taku")));
   if(saved==null)return result;
   // An unreadable saved value falls back to the defaults; it must never break the settings snapshot.
-  try{return standbyValue(saved);}catch(AudioConfigFailure invalid){return result;}
+  try{return wakeFields(saved,standbyValue(saved));}catch(AudioConfigFailure invalid){return result;}
  }
  private static JSONObject standbyValue(JSONObject request)throws Exception {
   Object enabled=request.opt("enabled"),hot=request.opt("hotTimeoutSec"),cold=request.opt("coldTimeoutSec"),lock=request.opt("lockScreenWakeEnabled");
@@ -126,11 +126,35 @@ final class AudioConfigBridge {
    throw new AudioConfigFailure("INVALID_ARGUMENT","Standby needs on/off switches, a 5–120 s hot timeout and a 15–600 s cold timeout");
   return new JSONObject().put("enabled",enabled).put("hotTimeoutSec",hot).put("coldTimeoutSec",cold).put("lockScreenWakeEnabled",lock);
  }
+ private static JSONObject wakeFields(JSONObject source,JSONObject target)throws Exception {
+  Object enabled=source.has("alwaysOnWake")?source.opt("alwaysOnWake"):false;
+  Object mode=source.has("wakeMode")?source.opt("wakeMode"):"keyword";
+  JSONArray words=source.has("keywords")?source.optJSONArray("keywords"):new JSONArray(List.of("Hey Taku","嘿 Taku"));
+  if(!(enabled instanceof Boolean)||!(mode instanceof String)||!Set.of("keyword","speech").contains(mode)||words==null||words.length()<1||words.length()>2)
+   throw new AudioConfigFailure("INVALID_ARGUMENT","Invalid wake settings");
+  Set<String> seen=new HashSet<>();
+  for(int i=0;i<words.length();i++){
+   Object word=words.opt(i);
+   if(!(word instanceof String)||!Set.of("Hey Taku","嘿 Taku").contains(word)||!seen.add((String)word))
+    throw new AudioConfigFailure("INVALID_ARGUMENT","Invalid wake keyword");
+  }
+  return target.put("alwaysOnWake",enabled).put("wakeMode",mode).put("keywords",words);
+ }
+ private static synchronized void configureWake(JSONObject request)throws Exception {
+  JSONObject current;
+  try {current=audioSettings();current.getLong("revision");current.getJSONObject("profiles");}
+  catch(Exception unreadable){throw new AudioConfigFailure("SETTINGS_UNREADABLE","Saved voice settings cannot be read; no configuration was changed");}
+  JSONObject value=wakeFields(request,standby(current));
+  if(value.toString().equals(String.valueOf(current.optJSONObject("liveStandby"))))return;
+  current.put("liveStandby",value).put("revision",current.getLong("revision")+1);
+  SystemAi.save(new File(SystemAi.ROOT,"audio-settings.json"),current);changed();
+ }
  private static synchronized void configureStandby(JSONObject request)throws Exception {
   JSONObject value=standbyValue(request);
   JSONObject current;
   try {current=audioSettings();current.getLong("revision");current.getJSONObject("profiles");}
   catch(Exception unreadable){throw new AudioConfigFailure("SETTINGS_UNREADABLE","Saved voice settings cannot be read; no configuration was changed");}
+  value=wakeFields(standby(current),value);
   if(value.toString().equals(String.valueOf(current.optJSONObject("liveStandby"))))return;
   current.put("liveStandby",value).put("revision",current.getLong("revision")+1);
   SystemAi.save(new File(SystemAi.ROOT,"audio-settings.json"),current);changed();
@@ -186,6 +210,7 @@ final class AudioConfigBridge {
     case "saveFalKey","removeFalKey","selectFalModel":fal=NativeBridge.byok.falControl(request);break;
     case "saveLiveKey","removeLiveKey":NativeBridge.byok.liveControl(request);break;
     case "saveMossKey","removeMossKey":NativeBridge.byok.mossControl(request);break;
+    case "configureWake":configureWake(request);break;
     case "configureLiveStandby":configureStandby(request);break;
     case "selectLiveProvider":selectLiveProvider(request.getString("profileId"));break;
     case "setAudioEnabled":SystemAi.control(new JSONObject().put("action","configure").put("patch",new JSONObject().put("audioEnabled",request.getBoolean("enabled"))));break;
@@ -210,6 +235,7 @@ final class AudioConfigBridge {
    case "saveFalKey","saveLiveKey","saveMossKey"->Set.of("op","action","key");
    case "selectFalModel"->Set.of("op","action","model");
    case "selectLiveProvider"->Set.of("op","action","profileId");
+   case "configureWake"->Set.of("op","action","alwaysOnWake","wakeMode","keywords");
    case "configureLiveStandby"->Set.of("op","action","enabled","hotTimeoutSec","coldTimeoutSec","lockScreenWakeEnabled");
    case "setAudioEnabled"->Set.of("op","action","enabled");
    case "configureReading"->Set.of("op","action","language","voiceId","speed");
@@ -222,7 +248,8 @@ final class AudioConfigBridge {
   for(Iterator<String> keys=request.keys();keys.hasNext();)if(!fields.contains(keys.next()))throw new AudioConfigFailure("INVALID_ARGUMENT","Invalid voice settings parameters");
   for(String field:fields){
    Object value=request.opt(field);
-   boolean valid=field.equals("enabled")||field.equals("lockScreenWakeEnabled")?value instanceof Boolean
+   boolean valid=field.equals("enabled")||field.equals("lockScreenWakeEnabled")||field.equals("alwaysOnWake")?value instanceof Boolean
+    :field.equals("keywords")?value instanceof JSONArray
     :field.equals("hotTimeoutSec")||field.equals("coldTimeoutSec")?value instanceof Integer
     :field.equals("speed")?value instanceof Number&&Double.isFinite(((Number)value).doubleValue())
     :field.equals("fallbackProfileId")?value instanceof String||JSONObject.NULL.equals(value)
