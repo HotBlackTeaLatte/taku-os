@@ -84,11 +84,14 @@ export function liveConnectionBanner(state: LiveTalkState | null | undefined): L
       case 'AEC_UNAVAILABLE': return {key: 'liveErrAec', tone: 'error', action: null};
       case 'DEVICE_LOCKED': return {key: 'liveErrLocked', tone: 'warn', action: 'reconnect'};
       case 'BATTERY_LOW': return {key: 'liveErrBattery', tone: 'warn', action: 'reconnect'};
+      case 'STANDBY_LIMIT': return {key: 'liveErrStandbyLimit', tone: 'warn', action: 'reconnect'};
       default: return {key: state.lifecycle === 'disconnected' ? 'liveDisconnected' : 'liveFailed', tone: 'error', action: 'reconnect'};
     }
   }
   if (state.lifecycle === 'active' && !state.muted) {
     const conn = state.connection;
+    // MOSS-Live reconnects inside the Audio Engine; the session stays active meanwhile.
+    if (conn?.phase === 'reconnecting') return {key: 'liveReconnectingEngine', tone: 'warn', action: null};
     if (conn?.quality === 'poor') {
       return conn.rttMs != null
         ? {key: 'liveSignalWeak', params: {rtt: conn.rttMs}, tone: 'warn', action: null}

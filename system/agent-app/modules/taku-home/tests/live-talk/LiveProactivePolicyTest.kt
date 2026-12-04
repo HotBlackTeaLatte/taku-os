@@ -162,7 +162,9 @@ fun main() {
     SystemClock.now += 15_000
     lv(client, JSONObject().put("kind", "ScreenMotion").put("seq", 42))
     ev(client, JSONObject().put("kind", "Closed").put("reason", "NETWORK_FAILED"))
-    runBlocking { delay(1_700) }
+    // MOSS-Live retries inside the engine; once it closes, the user reconnects.
+    talk.begin(talk.snapshot!!.threadId)
+    talk.connect(talk.snapshot!!.sessionId)
     val next = AudioClient.latest
     check(next !== client) { "reconnected through a new engine connection" }
     next.listener.connected()

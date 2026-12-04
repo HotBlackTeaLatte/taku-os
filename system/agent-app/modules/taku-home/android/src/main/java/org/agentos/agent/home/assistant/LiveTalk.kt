@@ -536,7 +536,10 @@ internal class LiveTalk(
     s.handoffTextId = null
     if (text != null) recoverHandoff(text)
     val provider = s.view.provider
-    val retryable = code in AUTO_RETRY_ERRORS && s.everConnected && !s.view.muted && s.reconnectAttempts < MAX_AUTO_RECONNECT
+    // MOSS-Live retries inside the Audio Engine with the audio route and foreground service held, and
+    // reports `reconnecting` meanwhile; when it closes, its own retries are already used up.
+    val retryable = code in AUTO_RETRY_ERRORS && provider !in ENGINE_RECONNECT_PROVIDERS && s.everConnected && !s.view.muted &&
+      s.reconnectAttempts < MAX_AUTO_RECONNECT
     s.reconnecting = retryable
     if (retryable) {
       val attempt = ++s.reconnectAttempts
@@ -1376,7 +1379,7 @@ internal class LiveTalk(
   private fun noteVideo(s: Session, video: LiveVideoView) {
     val engine = s.engineId ?: return
     if (!s.connected || s.view.muted || s.view.provider !in VIDEO_PROVIDERS || s.view.standby != "active") return
-    if (video.phase == "switching" || video.reason == "STANDBY") return
+    if (video.phase == "switching" || video.reason == "STANDBY" || video.reason == "RECONNECTING") return
     val key = "${video.source}:${video.active}:${video.masked}:${video.phase}:${video.reason.orEmpty()}"
     if (s.lastNotedVideo == key) return
     s.lastNotedVideo = key
@@ -1734,6 +1737,8 @@ internal class LiveTalk(
     val VIDEO_SOURCES = setOf("none", "screen", "camera")
     /** Providers whose engine driver accepts video and silent context. */
     private val VIDEO_PROVIDERS = setOf("moss-live")
+    /** Providers whose Audio Engine driver reconnects by itself; Live Talk only shows its state. */
+    private val ENGINE_RECONNECT_PROVIDERS = setOf("moss-live")
     const val DISCLOSURE = "Live Talk sends microphone audio, conversation context, and task details for spoken replies to the provider selected in Taku Audio (MOSS-Live, Grok Voice via fal, or Google Gemini Live)."
     private const val RESPONSE_GRACE_MS = 8_000L
     private val COMMANDS = setOf("submit", "correct", "steer", "cancel", "confirm")

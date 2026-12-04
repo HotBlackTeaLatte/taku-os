@@ -1081,11 +1081,20 @@ spoken, or null). These are counters
 and codes only: never screenshots, screen text or what was said. Distinct failure codes include `PROVIDER_BILLING` (HTTP 402 / insufficient
 credits), `PROVIDER_AUTH_FAILED` (401/403), `PROVIDER_RATE_LIMITED` (429), `PROVIDER_NOT_CONFIGURED`,
 `PROVIDER_PROTOCOL_ERROR`, `CONNECT_TIMEOUT`, `NETWORK_FAILED`, `PERMISSION_DENIED`, `AEC_UNAVAILABLE`,
-`DEVICE_LOCKED`, and `BATTERY_LOW`. Transient post-connect network drops auto-reconnect up to 3 times per conversation
-(`connection.phase:"reconnecting"`, `attempt`/`maxAttempts`); a reconnect that drops again soon after
-uses the next attempt, after the third the session ends `disconnected`, and only `live-start` or a
-connection that stays up for 60 s restores the attempts. Reconnecting keeps the video source last chosen
-(`none` stays off). Billing/auth/config/protocol failures never auto-retry. `standbyState` is `active`,
+`DEVICE_LOCKED`, `BATTERY_LOW` and `STANDBY_LIMIT`. With `provider:"moss-live"` the Audio Engine keeps the
+conversation through network drops itself: it retries with 1/2/4/8/16 s backoff for up to 60 s while
+microphone, speaker route and the listening notification stay up, and reports
+`connection.phase:"reconnecting"` (`attempt` stays 0) with `lifecycle` still `active`. When the provider
+retires a connection (about every 60 minutes) it switches to a new one at the next quiet moment. If the
+network is still down after 60 s the session goes to `cold_standby` when the phone can listen locally
+(speaking or a task result reconnects), and otherwise ends `disconnected` with `NETWORK_FAILED`; Live
+Talk does not retry it again. Hot standby that cannot turn cold (no wake model) ends with
+`STANDBY_LIMIT` after `coldTimeoutSec`. For other providers, transient post-connect network drops
+auto-reconnect up to 3 times per conversation (`connection.phase:"reconnecting"`,
+`attempt`/`maxAttempts`); a reconnect that drops again soon after uses the next attempt, after the
+third the session ends `disconnected`, and only `live-start` or a connection that stays up for 60 s
+restores the attempts. Reconnecting keeps the video source last chosen (`none` stays off).
+Billing/auth/config/protocol failures never auto-retry. `standbyState` is `active`,
 `hot_standby` (connected, video paused) or `cold_standby` (disconnected, listening on the phone;
 speaking reconnects and keeps the words that woke it); `live-standby` with `sessionId` and `mode`
 (`hot`, `cold` or `wake`) changes it. `lockScreenMode:true` means the phone is locked: every

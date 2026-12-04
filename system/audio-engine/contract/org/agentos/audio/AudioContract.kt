@@ -51,7 +51,7 @@ sealed interface LiveAudioEvent {
     /** [state] is `active`, `hot_standby` or `cold_standby`; [reason] says why it changed (`quiet`, `speech_wake`, `task_event`, `manual`, `locked`, ...). */
     data class Standby(val state: String, val reason: String) : LiveAudioEvent
     /**
-     * Live connection phase and signal quality. [phase] is `connecting`, `handshaking` or
+     * Live connection phase and signal quality. [phase] is `connecting`, `handshaking`, `reconnecting` or
      * `connected`; [rttMs] is measured WebSocket ping/pong latency when available; [quality] is
      * `good`, `fair`, `poor` or `unknown`. [timings] is the per-stage connect breakdown (monotonic
      * milliseconds, `null` for a stage not reached or skipped by a reused connection); it is sent on
