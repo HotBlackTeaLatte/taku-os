@@ -10,6 +10,7 @@ public final class AgentOpenAccessPolicy {
             // Gate the entire multiplexed endpoint, including future inner operations.
             "manageAssistant", "manageSystemAi", "setSystemAi", "bindSystemAi",
             "bindSystemAiModel", "reorderSystemAi", "restoreSystemAi", "deleteSystemAiGroup",
+            "panels/continue", "matter/dispatch", "sessions/removals",
             "interrupt", "cancelQueued", "readTaskDetail");
     private static final Set<String> CONTROL_READS = Set.of(
             "requests/list", "requests/read", "accounts/read", "accounts/keys", "accounts/agyRead",

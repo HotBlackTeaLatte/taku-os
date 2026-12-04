@@ -1,0 +1,51 @@
+#!/system/bin/sh
+# One-shot boot initializer: install loopback owner-UID iptables/ip6tables guards
+# before Taku services start. Directory setup under /data/local/agentos runs in
+# init post-fs-data (taku-runtime.rc) so root does not need dac_override.
+# Uses AOSP iptables-wrapper-1.0 / ip6tables-wrapper-1.0 (netutils_wrapper) with
+# oem_* chains so filter-table xt_bpf rules can be reloaded in Enforcing mode.
+set -eu
+
+agent_uid=$(cmd package list packages -U org.agentos.agent 2>/dev/null | sed -n 's/.*uid:\([0-9][0-9]*\).*/\1/p' | head -n 1 || true)
+
+install_loopback_guards() {
+    local ipt="$1"
+    "$ipt" -w 2 -N oem_taku_ai 2>/dev/null || true
+    "$ipt" -w 2 -F oem_taku_ai
+    "$ipt" -w 2 -A oem_taku_ai -m owner --uid-owner 0 -j RETURN
+    "$ipt" -w 2 -A oem_taku_ai -m owner --uid-owner 1000 -j RETURN
+    "$ipt" -w 2 -A oem_taku_ai -p tcp -j REJECT --reject-with tcp-reset
+    "$ipt" -w 2 -C OUTPUT -o lo -p tcp --dport 3425 -j oem_taku_ai 2>/dev/null || \
+        "$ipt" -w 2 -I OUTPUT -o lo -p tcp --dport 3425 -j oem_taku_ai
+    "$ipt" -w 2 -C OUTPUT -o lo -p tcp --dport 3426 -j oem_taku_ai 2>/dev/null || \
+        "$ipt" -w 2 -I OUTPUT -o lo -p tcp --dport 3426 -j oem_taku_ai
+
+    "$ipt" -w 2 -N oem_taku_ai_web 2>/dev/null || true
+    "$ipt" -w 2 -F oem_taku_ai_web
+    "$ipt" -w 2 -A oem_taku_ai_web -m owner --uid-owner 0 -j RETURN
+    "$ipt" -w 2 -A oem_taku_ai_web -m owner --uid-owner 1000 -j RETURN
+    case "$agent_uid" in
+        1[0-9][0-9][0-9][0-9]|[2-9][0-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9][0-9]*)
+            "$ipt" -w 2 -A oem_taku_ai_web -m owner --uid-owner "$agent_uid" -j RETURN ;;
+    esac
+    "$ipt" -w 2 -A oem_taku_ai_web -p tcp -j REJECT --reject-with tcp-reset
+    "$ipt" -w 2 -C OUTPUT -o lo -p tcp --dport 3430 -j oem_taku_ai_web 2>/dev/null || \
+        "$ipt" -w 2 -I OUTPUT -o lo -p tcp --dport 3430 -j oem_taku_ai_web
+
+    "$ipt" -w 2 -N oem_taku_dns 2>/dev/null || true
+    "$ipt" -w 2 -F oem_taku_dns
+    "$ipt" -w 2 -A oem_taku_dns -m owner --uid-owner 0 -j RETURN
+    "$ipt" -w 2 -A oem_taku_dns -m owner --uid-owner 1000 -j RETURN
+    "$ipt" -w 2 -A oem_taku_dns -j REJECT
+    for protocol in udp tcp; do
+        "$ipt" -w 2 -C OUTPUT -o lo -p "$protocol" --dport 53 -j oem_taku_dns 2>/dev/null || \
+            "$ipt" -w 2 -I OUTPUT -o lo -p "$protocol" --dport 53 -j oem_taku_dns
+    done
+}
+
+install_loopback_guards /system/bin/iptables-wrapper-1.0
+if [ -x /system/bin/ip6tables-wrapper-1.0 ]; then
+    install_loopback_guards /system/bin/ip6tables-wrapper-1.0 || log -t TakuNetguard 'IPv6 loopback guard setup failed'
+fi
+
+/system/bin/setprop sys.taku.netguard_done 1

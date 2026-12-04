@@ -15,7 +15,7 @@ import java.io.*;
 public final class DrawerRecoveryTest extends UiAutomatorTestCase {
     static final String CHAT = "org.agentos.agent";
     static final String OPEN_ACCESS = "content://org.agentos.assistant.open-access";
-    static final File TASKS = new File("/data/user/0/org.agentos.assistant/files/runtime/tasks");
+    static final File TASKS = new File("/data/local/agentos/runtime/tasks");
     static final String INPUT = "message-input";
     static final String REBOOT_DRAFT = "重启验收草稿：车票与酒店待确认。";
     File output;

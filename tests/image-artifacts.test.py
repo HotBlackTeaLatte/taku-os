@@ -37,7 +37,7 @@ sBbmg2OAUNLEMO6nwmocSdN2ClirfxqCzJOLSDE4QyS9BAH6EhY6UFcOaE0=
 -----END CERTIFICATE-----
 '''
 class ArtifactBoundary(unittest.TestCase):
-    def fixture(self,device='tokay',omit=None,google=False,system_device=None,vendor_device=None,variant='userdebug',stale_agent=False,release='17',sdk='37',ota_sdk='37',build_incremental=BUILD_NUMBER,omit_identity=None,ota_changes=None,run_input=True,product_incremental=None,certificate=None,vbmeta_flags=0):
+    def fixture(self,device='tokay',omit=None,google=False,system_device=None,vendor_device=None,variant='user',stale_agent=False,release='17',sdk='37',ota_sdk='37',build_incremental=BUILD_NUMBER,omit_identity=None,ota_changes=None,run_input=True,product_incremental=None,certificate=None,vbmeta_flags=0,debuggable=None,adb_secure=None,extra_entries=None,init_rc_text=None,assistant_manifest=b'<manifest/>'):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
         base=pathlib.Path(temp.name);product=base/'product';results=base/'results';results.mkdir()
         if run_input:
@@ -45,6 +45,8 @@ class ArtifactBoundary(unittest.TestCase):
         folder=product/'obj/PACKAGING/target_files_intermediates';folder.mkdir(parents=True)
         with zipfile.ZipFile(folder/'target.zip','w') as z:
             system_props='ro.product.system.device='+(system_device or device)+'\nro.build.type='+variant+'\n'
+            if debuggable is not None:system_props+='ro.debuggable='+debuggable+'\n'
+            if adb_secure is not None:system_props+='ro.adb.secure='+adb_secure+'\n'
             if release is not None:system_props+='ro.build.version.release='+release+'\n'
             if sdk is not None:system_props+='ro.build.version.sdk='+sdk+'\n'
             for key,value in {'ro.build.version.incremental':build_incremental,'ro.build.fingerprint':BUILD_FINGERPRINT,'ro.build.date.utc':BUILD_TIMESTAMP,'ro.build.version.security_patch':'2026-10-01'}.items():
@@ -69,11 +71,15 @@ class ArtifactBoundary(unittest.TestCase):
                 if name=='vbmeta':
                     content=bytearray(256);content[:4]=b'AVB0';struct.pack_into('>I',content,120,vbmeta_flags)
                 if name!=omit:z.writestr('IMAGES/'+name+'.img',content)
-            for name in ['priv-app/TakuAssistant/TakuAssistant.apk','framework/agentos-task-broker.jar','framework/agentos-virtual-display.jar','framework/agentos-resolver-bridge.jar','bin/phone-display','bin/taku-device','bin/device-probe.sh','bin/taku-runtime-start','etc/codex/codex.tar.gz','bin/magpie','bin/magpie-runtime','etc/init/taku-magpie.rc','etc/magpie-LICENSE']:
+            for name in ['priv-app/TakuAssistant/TakuAssistant.apk','framework/agentos-task-broker.jar','framework/agentos-virtual-display.jar','framework/agentos-resolver-bridge.jar','bin/phone-display','bin/taku-device','bin/device-probe.sh','bin/taku-runtime-start','bin/taku-netguard','bin/codex-aarch64-unknown-linux-musl','bin/codex-code-mode-host','bin/magpie','bin/magpie-runtime','etc/init/taku-magpie.rc','etc/magpie-LICENSE']:
                 content=b'contract fixture only'
+                if name=='etc/init/taku-magpie.rc' and init_rc_text is not None:
+                    content=init_rc_text.encode()
                 if name.endswith('TakuAssistant.apk') and not stale_agent:
                     memory=io.BytesIO()
                     with zipfile.ZipFile(memory,'w') as nested:
+                        if assistant_manifest is not None:
+                            nested.writestr('AndroidManifest.xml',assistant_manifest)
                         for entry in ['assets/native/protocol.json','assets/skills/taku-app-development/SKILL.md','assets/skills/taku-app-development/references/native.md','assets/skills/taku-app-development/references/menu-scan.md','res/raw/taku_harness.json']:
                             nested.writestr(entry,(ROOT/'system/assistant'/entry).read_bytes())
                     content=memory.getvalue()
@@ -83,6 +89,8 @@ class ArtifactBoundary(unittest.TestCase):
                         nested.writestr('classes.dex',b'fixture strings only\n'+b'\n'.join(('Lorg/agentos/lab/'+c+';').encode() for c in ['TurnProcesses','HarnessContext','SkillCommunity','NativeBridge','PhoneNativeTools','ModelConnection']))
                     content=memory.getvalue()
                 z.writestr('SYSTEM_EXT/'+name,content)
+            for entry_path,entry_data in (extra_entries or {}).items():
+                z.writestr(entry_path,entry_data)
             assistant_permissions='SYSTEM_EXT/etc/default-permissions/taku-assistant.xml'
             if omit!=assistant_permissions:
                 z.writestr(assistant_permissions,(ROOT/'system/assistant/default-permissions.xml').read_bytes())
@@ -208,8 +216,26 @@ class ArtifactBoundary(unittest.TestCase):
         p,r=self.invoke(system_device='generic',vendor_device='marble');self.assertNotEqual(p.returncode,0)
     def test_device_name_prefix_is_not_a_match(self):
         p,r=self.invoke(device='tokay_pro',system_device='generic');self.assertNotEqual(p.returncode,0)
-    def test_user_variant_is_rejected(self):
-        p,r=self.invoke(variant='user');self.assertNotEqual(p.returncode,0)
+    def test_eng_variant_is_rejected(self):
+        p,r=self.invoke(variant='eng');self.assertNotEqual(p.returncode,0)
+    def test_user_and_userdebug_variants_are_accepted(self):
+        for variant in ('user', 'userdebug'):
+            with self.subTest(variant=variant):
+                p,r=self.invoke(variant=variant);self.assertEqual(p.returncode,0,p.stderr)
+                self.assertEqual(json.loads((r/'status.json').read_text())['variant'],variant)
+    def test_hardened_security_invariants_reject_regressions(self):
+        p,_=self.invoke(debuggable='1')
+        self.assertNotEqual(p.returncode,0);self.assertIn('ro.debuggable=1',p.stderr)
+        p,_=self.invoke(adb_secure='0')
+        self.assertNotEqual(p.returncode,0);self.assertIn('ro.adb.secure=0',p.stderr)
+        p,_=self.invoke(extra_entries={'SYSTEM_EXT/priv-app/TakuGodMode/TakuGodMode.apk':b'leak'})
+        self.assertNotEqual(p.returncode,0);self.assertIn('dev/RE artifacts',p.stderr)
+        p,_=self.invoke(extra_entries={'SYSTEM_EXT/bin/taku-rea-mcp':b'leak'})
+        self.assertNotEqual(p.returncode,0);self.assertIn('dev/RE artifacts',p.stderr)
+        p,_=self.invoke(init_rc_text='service taku_magpie /system_ext/bin/magpie\n    seclabel u:r:su:s0\n')
+        self.assertNotEqual(p.returncode,0);self.assertIn('u:r:su:s0',p.stderr)
+        p,_=self.invoke(assistant_manifest=b'<manifest><receiver android:name=".JevTestTrigger"/></manifest>')
+        self.assertNotEqual(p.returncode,0);self.assertIn('JevTestTrigger',p.stderr)
     def test_android_16_and_inconsistent_platform_versions_are_rejected(self):
         for release,sdk in [('16','36'),('17','36'),('16','37'),(None,'37'),('17',None)]:
             with self.subTest(release=release,sdk=sdk):

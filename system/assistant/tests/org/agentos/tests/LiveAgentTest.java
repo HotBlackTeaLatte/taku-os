@@ -14,7 +14,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 
 /** Real upstream model + read-only Android tool acceptance. Never used without device login. */
 public final class LiveAgentTest extends AgentInterfaceTest {
-    private static final String ROOT = "/data/user/0/org.agentos.assistant/files/runtime/";
+    private static final String ROOT = "/data/local/agentos/runtime/";
     private String threadId = "";
 
 

@@ -49,7 +49,8 @@ internal object ComposerAttachments {
      */
     @JvmStatic
     fun sweep(context: Context) {
-        val files = File(context.filesDir, "composer-attachments").listFiles() ?: return
+        val root = if (File(TaskRuntime.ROOT, "composer-attachments").isDirectory) TaskRuntime.ROOT else context.filesDir
+        val files = File(root, "composer-attachments").listFiles() ?: return
         val cutoff = System.currentTimeMillis() - UNREFERENCED_MS
         val stale = files.filter { it.isFile && !it.name.startsWith("screen-") && it.lastModified() < cutoff }
         if (stale.isEmpty()) return
@@ -90,7 +91,8 @@ internal object ComposerAttachments {
 
     @JvmStatic
     fun attachFd(context: Context, input: JSONObject, descriptor: ParcelFileDescriptor): JSONObject {
-        val file = File(File(context.filesDir, "composer-attachments"), UUID.randomUUID().toString())
+        val root = if (File(TaskRuntime.ROOT, "composer-attachments").isDirectory) TaskRuntime.ROOT else context.filesDir
+        val file = File(File(root, "composer-attachments"), UUID.randomUUID().toString())
         var saved = false
         try {
             var size = 0L

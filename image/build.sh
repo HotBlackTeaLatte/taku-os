@@ -229,12 +229,14 @@ unset SOONG_UI_NINJA_ARGS
 # Kernel distribution was built and checked above from the pinned manifest.
 # Avoid Lineage lunch fetching a second, floating kernel source tree.
 export SKIP_KERNEL_BUILD=true
+variant="${TAKU_BUILD_VARIANT:-$(python3 -c "import json; print(json.load(open('/results/run-input.json')).get('buildVariant', 'user'))")}"
+[[ "$variant" = user || "$variant" = userdebug ]] || { echo "Unsupported build variant: $variant" >&2; exit 2; }
 timing aosp_build
 set +u
 source build/envsetup.sh
 source vendor/lineage/vars/aosp_target_release
-lunch "lineage_tokay-${aosp_target_release}-userdebug"
-[ "$TARGET_BUILD_VARIANT" = userdebug ] || { echo 'Expected userdebug target' >&2; exit 1; }
+lunch "lineage_tokay-${aosp_target_release}-${variant}"
+[ "$TARGET_BUILD_VARIANT" = "$variant" ] || { echo "Expected $variant target" >&2; exit 1; }
 phase compile
 # Android envsetup functions intentionally use optional, unset shell variables.
 # Binfmt's Rosetta interpreter can be outside the container mount namespace.

@@ -19,6 +19,7 @@ mkdir -p "$task_out/classes"
  system/assistant/broker/org/agentos/lab/DedicatedScreens.java \
  system/assistant/broker/org/agentos/lab/PhoneSubAgents.java \
  system/assistant/broker/org/agentos/lab/PhoneExecutionScreens.java \
+ system/assistant/broker/org/agentos/lab/SensitiveAppPolicy.java \
  system/assistant/broker/org/agentos/lab/WorkspacePolicy.java \
  system/assistant/broker/org/agentos/lab/WorkspaceAdmissions.java \
  system/assistant/broker/org/agentos/lab/UberUpcomingPolicy.java \

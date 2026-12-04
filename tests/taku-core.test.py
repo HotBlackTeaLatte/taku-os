@@ -13,7 +13,8 @@ CORE = 'vendor/taku/image/taku-core.mk'
 EMU = 'image/emulator/lineage_taku_emu_arm64.mk'
 EMU_X86_64 = 'image/emulator/lineage_taku_emu_x86_64.mk'
 ARM64_ONLY = ('TakuInputMethod', 'TakuAudioEngine', 'taku-magpie-runtime',
-              'taku-codex-runtime-archive', 'taku-code-mode-runtime-archive')
+              'taku-codex-runtime', 'taku-code-mode-host')
+ARM64_ONLY_DEBUG = ('taku-codex-runtime-archive', 'taku-code-mode-runtime-archive')
 FIELDS = (
     'PRODUCT_PACKAGES', 'PRODUCT_PACKAGES_DEBUG', 'PRODUCT_COPY_FILES',
     'PRODUCT_SYSTEM_EXT_PROPERTIES', 'PRODUCT_PRODUCT_PROPERTIES',
@@ -61,7 +62,7 @@ def expand(makefile, profiles, *, emulator=False):
             settings = ('TARGET_BUILD_VARIANT=' + values[0],)
             settings += tuple(name + '=' + value for name, value in zip(
                 ('TAKU_INCLUDE_GOOGLE_APPS', 'TAKU_ENABLE_PIXEL_OTA',
-                 'TAKU_PREINSTALL_PERSONAL_PROXY'), values[1:]) if value)
+                 'TAKU_PREINSTALL_PERSONAL_PROXY', 'TAKU_RELEASE_HARDENED'), values[1:5]) if value)
             output = subprocess.check_output(['make', 'dump', *settings], cwd=root, text=True)
             results.append(dict(line.split('=', 1) for line in output.splitlines()))
         return results
@@ -83,7 +84,7 @@ class TakuCoreTest(unittest.TestCase):
         self.assertEqual(x86_64.count('$(call inherit-product, ' + CORE + ')'), 1)
         self.assertNotIn('vendor/taku/image/taku.mk', x86_64)
 
-    def test_pixel_matches_baseline_with_notebook_rea_launcher_and_packaged_app_kit(self):
+    def test_pixel_hardened_default_and_dev_escape_hatch(self):
         pixel = expand((ROOT / 'image/taku.mk').read_text(), PROFILES)
         kit = ROOT / 'tooling/app-kit'
         runtime_files = {'build-native.sh', 'menu-app/build.sh', 'menu-app/AndroidManifest.xml'}
@@ -92,27 +93,43 @@ class TakuCoreTest(unittest.TestCase):
                                  if p.is_file() and not p.name.startswith('.'))
         copies = {f'vendor/taku/tooling/app-kit/{name}:system_ext/etc/taku/app-kit/{name}'
                   for name in runtime_files}
+        required_packages = {
+            'TakuSurfaces', 'TakuArrival', 'TakuNotebook', 'TakuSurf', 'TakuSurfBrowserOverlay',
+            'TakuMemory', 'TakuInputMethod', 'TakuAssistant', 'TakuAgent', 'TakuClock',
+            'TakuWeather', 'TakuAudioEngine', 'taku-netguard', 'taku-codex-runtime',
+            'taku-code-mode-host', 'taku-magpie-runtime',
+        }
+        forbidden_hardened_debug = {
+            'taku-godmode-plugin-sdk', 'taku-godmode-host', 'taku-godmode-host-launcher',
+            'taku-adb', 'taku-rea-pack', 'taku-rea-provision', 'taku-rea-mcp', 'taku-rea-pack-config',
+            'TakuGodMode', 'taku-codex-runtime-archive', 'taku-code-mode-runtime-archive',
+        }
         for config, profile in zip(pixel, PROFILES):
             entries = config['PRODUCT_COPY_FILES'].split()
-            expected = copies if profile[0] in ('userdebug', 'eng') else set()
-            self.assertCountEqual([entry for entry in entries if '/etc/taku/app-kit/' in entry], expected)
-            config['PRODUCT_COPY_FILES'] = ' '.join(entry for entry in entries if entry not in expected)
-            debug_packages = config['PRODUCT_PACKAGES_DEBUG'].split()
-            # Intentional additions: Notebook, guarded REA and Surf.
-            for package in ('TakuNotebook', 'taku-rea-mcp', 'TakuSurf', 'TakuSurfBrowserOverlay'):
-                self.assertEqual(debug_packages.count(package), 1)
-                debug_packages.remove(package)
-            config['PRODUCT_PACKAGES_DEBUG'] = ' '.join(debug_packages)
-        self.assertEqual(hashlib.sha256(json.dumps(pixel, sort_keys=True).encode()).hexdigest(),
-                         PIXEL_BASELINE)
+            self.assertCountEqual([entry for entry in entries if '/etc/taku/app-kit/' in entry], copies)
+            self.assertFalse(any('/etc/taku/rea-provider' in entry for entry in entries), profile)
+            packages = set(config['PRODUCT_PACKAGES'].split())
+            self.assertTrue(required_packages.issubset(packages), (profile, required_packages - packages))
+            sepolicy_dirs = set(config['SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS'].split())
+            self.assertIn('vendor/taku/image/home/sepolicy', sepolicy_dirs)
+            self.assertIn('vendor/taku/image/sepolicy', sepolicy_dirs)
+            debug_packages = set(config['PRODUCT_PACKAGES_DEBUG'].split())
+            self.assertEqual(debug_packages & forbidden_hardened_debug, set(), profile)
+
+        dev_profiles = [('userdebug', '', 'false', '', 'false')]
+        dev = expand((ROOT / 'image/taku.mk').read_text(), dev_profiles)[0]
+        dev_debug = set(dev['PRODUCT_PACKAGES_DEBUG'].split())
+        self.assertTrue(forbidden_hardened_debug.issubset(dev_debug), forbidden_hardened_debug - dev_debug)
+        self.assertTrue(any('/etc/taku/rea-provider' in entry for entry in dev['PRODUCT_COPY_FILES'].split()))
 
     def test_surf_browser_and_role_overlay_ship_together(self):
         for product_path, is_emulator in (('image/taku.mk', False), (EMU, True)):
-            [config] = expand((ROOT / product_path).read_text(), [('userdebug', '', '', '')],
-                              emulator=is_emulator)
-            packages = config['PRODUCT_PACKAGES_DEBUG'].split()
-            self.assertIn('TakuSurf', packages, product_path)
-            self.assertIn('TakuSurfBrowserOverlay', packages, product_path)
+            for variant in ('user', 'userdebug'):
+                [config] = expand((ROOT / product_path).read_text(), [(variant, '', '', '')],
+                                  emulator=is_emulator)
+                packages = config['PRODUCT_PACKAGES'].split()
+                self.assertIn('TakuSurf', packages, (product_path, variant))
+                self.assertIn('TakuSurfBrowserOverlay', packages, (product_path, variant))
 
     def test_emulator_core_has_no_extra_entries(self):
         profiles = [('userdebug', google, 'false', '') for google in ('', 'false', 'true')]
@@ -136,16 +153,24 @@ class TakuCoreTest(unittest.TestCase):
         arm64 = expand((ROOT / EMU).read_text(), [('userdebug', 'false', 'false', '')] * 2, emulator=True)
         x86_64 = expand((ROOT / EMU_X86_64).read_text(), profiles, emulator=True)
         for expected, actual in zip(arm64, x86_64):
-            debug = expected['PRODUCT_PACKAGES_DEBUG'].split()
+            packages = expected['PRODUCT_PACKAGES'].split()
             for name in ARM64_ONLY:
-                self.assertEqual(debug.count(name), 1)
-                debug.remove(name)
-            self.assertEqual(actual['PRODUCT_PACKAGES_DEBUG'].split(), debug)
+                self.assertEqual(packages.count(name), 1)
+                packages.remove(name)
+            self.assertEqual(actual['PRODUCT_PACKAGES'].split(), packages)
             self.assertNotIn('taku-audio/models', actual['PRODUCT_COPY_FILES'])
             self.assertIn('taku-audio/models', expected['PRODUCT_COPY_FILES'])
             self.assertNotIn('google-services.mk', actual['INHERITED_PRODUCTS'])
             self.assertIn('sdk_phone64_x86_64.mk', actual['INHERITED_PRODUCTS'])
             self.assertNotIn('arm64', actual['INHERITED_PRODUCTS'])
+        # Unhardened dev builds also omit ARM64-only debug archives on x86_64.
+        [dev_arm64] = expand((ROOT / EMU).read_text(), [('userdebug', 'false', 'false', '', 'false')], emulator=True)
+        [dev_x86_64] = expand((ROOT / EMU_X86_64).read_text(), [('userdebug', 'false', 'false', '', 'false')], emulator=True)
+        debug = dev_arm64['PRODUCT_PACKAGES_DEBUG'].split()
+        for name in ARM64_ONLY_DEBUG:
+            self.assertEqual(debug.count(name), 1)
+            debug.remove(name)
+        self.assertEqual(dev_x86_64['PRODUCT_PACKAGES_DEBUG'].split(), debug)
 
     def test_unknown_native_abi_rejected(self):
         with self.assertRaises(subprocess.CalledProcessError):

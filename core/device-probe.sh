@@ -35,7 +35,7 @@ case "${1:-}" in
  tasks.status)
   caller=$(id -u)
   case "$caller" in 0|1000) :;; *) printf '{"code":"PERMISSION_DENIED","message":"Task metadata requires root or system UID","retryable":false}\n'; exit 4;; esac
-  root=/data/user/0/org.agentos.assistant/files/runtime/tasks
+  root=/data/local/agentos/runtime/tasks
   printf '{"tasks":['; first=1
   for directory in "$root"/*; do
    [ -d "$directory" ] || continue

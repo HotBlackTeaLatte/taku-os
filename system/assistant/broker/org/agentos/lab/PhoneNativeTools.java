@@ -192,7 +192,7 @@ final class PhoneNativeTools {
   if(name.equals("prepare_foreground_draft")){
    if (booking != null) throw new IOException("BOOKING_UNSAFE_INPUT");
    PhoneTextInput.AUTOMATION_LOCK.lockInterruptibly();
-   try {DiningPollInput.requireAutomationAvailable();if(Thread.currentThread().isInterrupted())throw new InterruptedException();PhoneGestures.requireIdle();return text(PhoneDraftHandoff.prepare(args.getString("packageName"),args.getString("conversationTitle"),args.getString("text")).toString());}
+   try {String pkg=args.getString("packageName");WorkspacePolicy.requireAppAllowed(pkg);DiningPollInput.requireAutomationAvailable();if(Thread.currentThread().isInterrupted())throw new InterruptedException();PhoneGestures.requireIdle();return text(PhoneDraftHandoff.prepare(pkg,args.getString("conversationTitle"),args.getString("text")).toString());}
    finally {PhoneTextInput.AUTOMATION_LOCK.unlock();}
   }
   String thread = p.optString("threadId");

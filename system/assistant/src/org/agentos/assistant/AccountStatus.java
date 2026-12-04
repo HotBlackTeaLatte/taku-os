@@ -2,6 +2,7 @@ package org.agentos.assistant;
 
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.os.Process;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,7 +24,8 @@ final class AccountStatus {
     static JSONObject raw() throws IOException {
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(new LocalSocketAddress("taku-agent-account"));
-            if (socket.getPeerCredentials().getUid() != 0)
+            int peerUid = socket.getPeerCredentials().getUid();
+            if (peerUid != 0 && peerUid != Process.SYSTEM_UID)
                 throw new IOException("Unexpected account endpoint owner");
             socket.setSoTimeout(3000);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();

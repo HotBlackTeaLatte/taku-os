@@ -2,22 +2,6 @@
 set -eu
 
 if [ "${1:-}" = resolver ]; then
-    # The loopback resolver serves the root runtimes' musl programs (resolv.conf points at
-    # 127.0.0.1). It resolves with root's network, so other apps must not use it to get around
-    # their own network restrictions: only UID 0 and 1000 may reach port 53 on loopback.
-    guard_dns() {
-        /system/bin/iptables -w 2 -N taku_dns 2>/dev/null || true
-        /system/bin/iptables -w 2 -F taku_dns || return 1
-        /system/bin/iptables -w 2 -A taku_dns -m owner --uid-owner 0 -j RETURN || return 1
-        /system/bin/iptables -w 2 -A taku_dns -m owner --uid-owner 1000 -j RETURN || return 1
-        /system/bin/iptables -w 2 -A taku_dns -j REJECT || return 1
-        for protocol in udp tcp; do
-            /system/bin/iptables -w 2 -C OUTPUT -o lo -p "$protocol" --dport 53 -j taku_dns 2>/dev/null || \
-                /system/bin/iptables -w 2 -I OUTPUT -o lo -p "$protocol" --dport 53 -j taku_dns || return 1
-        done
-    }
-    # DNS for the Agent runtime matters more than this guard; start the resolver either way.
-    guard_dns || log -t TakuRuntime 'Loopback DNS guard unavailable; resolver reachable by apps'
     export CLASSPATH=/system_ext/framework/agentos-resolver-bridge.jar
     exec /system/bin/app_process /system/bin org.agentos.lab.ResolverBridge
 fi
@@ -86,7 +70,7 @@ case "${1:-}" in
                 while cmd display get-displays --ids-only | grep -qx "$existing"; do sleep 3; done
             fi
         fi
-        rm -f "$directory/display.id" "$directory/capture.request"
+        rm -f "$directory/display.id" "$directory/stop.request" "$directory/capture.request"
         export CLASSPATH=/system_ext/framework/agentos-virtual-display.jar
         exec /system/bin/app_process /system/bin org.agentos.lab.VirtualDisplayHost
         ;;

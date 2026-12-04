@@ -156,7 +156,7 @@ final class DiningPollSendState {
 
     static java.io.File cleanupTarget(JSONObject args) throws Exception {
         String token = uuid(args, "operationToken"),
-                root = "/data/user/0/org.agentos.assistant/files/runtime/dining-poll-input",
+                root = "/data/local/agentos/runtime/dining-poll-input",
                 base = root + "/" + token + "/";
         java.io.File cancel = new java.io.File(args.getString("cancelPath")),
                 cleanup = new java.io.File(args.getString("cleanupPath"));

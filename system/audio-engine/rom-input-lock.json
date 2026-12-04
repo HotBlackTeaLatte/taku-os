@@ -28,8 +28,8 @@
     "system/audio-engine/permissions/org.agentos.assistant.audio.xml": "0611ff5c8f2dec0ba0b58497bd73832b8e903ba8f37417312ce19eb1caee2aeb",
     "system/audio-engine/permissions/org.agentos.audio.xml": "3f45042a0fe07a8cff4882a6e88f31e4c1e953a665bfe04f0b7a2eab8ad0f40c",
     "system/audio-engine/prebuilt/Android.bp": "e6025d209171014de66c685b85f839780ba780207c7f397a92b06d05075fb455",
-    "system/audio-engine/prepare-rom.py": "cc03a2b975426313e55b21a010941f69913f628fd13964af9e9fd050ebf568b1",
-    "system/audio-engine/record-build.py": "69637f25ee28ed3483074e9c3f1282ae6795939d829992e2ceb8301eac76ae08",
+    "system/audio-engine/prepare-rom.py": "81c815fc6035697c97a276d42cd522dd404ece90ac9f19a969612794c0015d36",
+    "system/audio-engine/record-build.py": "939ccc9fc40382d73fac5eb20377b25daaeb10374369780e5084a8515c9e172d",
     "system/audio-engine/res/drawable/audio_dropdown.xml": "3f39e957e704373d7b14f49bcf836a13b8157cf780b4b5da18e4e4fd12e27414",
     "system/audio-engine/res/drawable/taku_brand_mark.xml": "cf9907c383b723237a107802182523c4bef8148e7e4b60b32bbba01cbf821757",
     "system/audio-engine/res/values-zh/strings_dictation.xml": "7a690a6dc6f80c9be69961936fbcfa138790bf5c8e861481c86140e4d92e9620",
@@ -63,7 +63,7 @@
     "system/audio-engine/src/org/agentos/audio/DictationPolicy.kt": "e8fb58bdd5a85c41f0439429bd0272584cedeec5943a9a79dcf04a6e91126bce",
     "system/audio-engine/src/org/agentos/audio/DictationResolver.kt": "5298088aa8e19a3f68f2a8a41dc3ec779deac6d4a3e7260a3fd164dcb8d8a9c9",
     "system/audio-engine/src/org/agentos/audio/DictationSettingsActivity.kt": "887f1279f71af7a0e9b9c9dc81dfdc7e53c0c5dc14ce5210c04ab973039602b1",
-    "system/audio-engine/src/org/agentos/audio/EngineConfig.kt": "239bfe46440187a9af5617e4b02f5c4be58027bc38736ff090cd284eaa5fb9ed",
+    "system/audio-engine/src/org/agentos/audio/EngineConfig.kt": "9d3c6c00b29ee37b48bc7a6da5de8f5d371c448cda66cb33697402f2cbdd21ba",
     "system/audio-engine/src/org/agentos/audio/FalMessagePack.kt": "254511ccb02061e19d6350065a56ce183d352e10db7b2a5fbc07fb05245f99c2",
     "system/audio-engine/src/org/agentos/audio/FeedGate.kt": "0f13b57629775c6888b3a86b247a33e2ace030c21aece2ff34db75a11421e387",
     "system/audio-engine/src/org/agentos/audio/FileSpeechSegments.kt": "99a7e07aa6a2794d586dc85cc01c5549147c50ce7a51c7255de3ab19621323ff",
@@ -104,13 +104,13 @@
   "assets": [
     {
       "path": "system/audio-engine/prebuilt/TakuAudioEngine.apk",
-      "sha256": "ed32eed60e0b831afdc6d0254b30eaa569c0a66d969bfc25aa4b43310023e71e",
-      "bytes": 34776827
+      "sha256": "67ad79e76641fdea0d79ced542f2e76bdd54256bb64a0fae841281f575e65527",
+      "bytes": 34711291
     },
     {
       "path": "system/audio-engine/prebuilt/audio-bridge.jar",
-      "sha256": "5509145c395458d3c2d0f3b847acf299ac53ccfc591cac3e8d0585520b84cdf5",
-      "bytes": 1863187
+      "sha256": "e5a64dcd84e151da6778519a1fb1649daf6249b5a0e24fbf22cce9a2ea47637b",
+      "bytes": 1806666
     },
     {
       "path": "system/audio-engine/prebuilt/models/asr/README.md",
@@ -2069,7 +2069,7 @@
     "assets/licenses/onnxruntime-LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
     "assets/licenses/onnxruntime-ThirdPartyNotices.txt": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",
     "assets/licenses/sherpa-onnx-LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-    "classes.dex": "ddd89f9560175a046d2e991be8ff75296bee1a6c9430b5353b5d3f9ac202d21f",
+    "classes.dex": "f20ed0ec046f82a67646ed70ad3d898b0971bec370ba8306ba1c99c4fc8ffa3d",
     "lib/arm64-v8a/libsherpa-onnx-c-api.so": "c85e2382e2ca12b0513826be926eaccfea896b4cbf568182e287671ba526f80d",
     "lib/arm64-v8a/libsherpa-onnx-cxx-api.so": "5eabb2bcf5a8af66aeab37431c09fab4a9c65cdebf02bd7e50f8c589044bd70e",
     "lib/arm64-v8a/libsherpa-onnx-jni.so": "3c6492ea91ea68fd3b72b9495efdde6dd913f6b58c387e3b07389cf335f4d26f",

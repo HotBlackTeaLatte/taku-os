@@ -899,7 +899,7 @@ public final class CodexAppServer implements AutoCloseable {
                 }
             }
             if (cancelledBeforeTurn(directory, request)) return;
-            JSONObject params = ComposerInput.turnParams(TaskBroker.ROOT.getParentFile(), activeThread,
+            JSONObject params = ComposerInput.turnParams(TaskBroker.ROOT, activeThread,
                     request.getString("prompt"), content, request.optJSONArray("attachments"));
             for (String key : new String[]{"model", "effort", "multiAgentMode", "serviceTier"})
                 if (request.has(key)) params.put(key, request.opt(key));

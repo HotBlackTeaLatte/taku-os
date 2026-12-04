@@ -99,6 +99,39 @@ public final class PhoneDraftTargetTest {
                 editor(2, "", new Box(0, 2100, 1080, 2300), true, true, false, true, PACKAGE)), PACKAGE, TITLE, DRAFT));
         check(!select(main, List.of(header, editor(""),
                 editor(3, "invisible value", EDITOR, false, true, false, true, PACKAGE)), PACKAGE, TITLE, DRAFT).alreadyPrepared());
+
+        for (String sensitivePkg : new String[]{
+                "com.eg.android.AlipayGphone", "com.mercury.bank",
+                "com.paypal.android.p2pmobile", "com.google.android.apps.authenticator2"}) {
+            rejects("SENSITIVE_APP_REJECTED", () -> validateRequest(sensitivePkg, TITLE, DRAFT));
+        }
+        validateRequest(PACKAGE, TITLE, DRAFT); checks++;
+
+        // Overlay window obscuring editor or header must reject draft writes; IME & non-overlapping system bars allowed.
+        requireNotObscured(List.of(main), main, HEADER, EDITOR); checks++;
+        Window imeOverEditor = new Window(12, 0, 10, false, true, false, false, "org.agentos.inputmethod", EDITOR);
+        requireNotObscured(List.of(main, imeOverEditor), main, HEADER, EDITOR); checks++;
+        Window statusBarTop = new Window(13, 0, 10, false, false, false, false, "com.android.systemui", new Box(0, 0, 1080, 80));
+        requireNotObscured(List.of(main, statusBarTop), main, HEADER, EDITOR); checks++;
+        Window lowerBg = new Window(14, 0, 4, false, false, false, false, "com.overlay.app", EDITOR);
+        requireNotObscured(List.of(main, lowerBg), main, HEADER, EDITOR); checks++;
+        Window overlayOnEditor = new Window(15, 0, 8, false, false, false, false, "com.overlay.app",
+                new Box(200, 1980, 700, 2050));
+        rejects("FOREGROUND_WINDOW_OBSCURED", () -> requireNotObscured(List.of(main, overlayOnEditor), main, HEADER, EDITOR));
+        Window overlayOnHeader = new Window(16, 0, 8, false, false, false, false, "com.overlay.app",
+                new Box(250, 110, 500, 160));
+        rejects("FOREGROUND_WINDOW_OBSCURED", () -> requireNotObscured(List.of(main, overlayOnHeader), main, HEADER, EDITOR));
+
+        check("com.eg.android.AlipayGphone".equals(SensitiveAppPolicy.packageFromForeground("com.eg.android.AlipayGphone/.AlipayLogin")));
+        check("com.mercury.bank".equals(SensitiveAppPolicy.packageFromForeground("com.mercury.bank/com.mercury.bank.MainActivity")));
+        check("com.revolut.revolut".equals(SensitiveAppPolicy.packageFromForeground("com.revolut.revolut")));
+        check("".equals(SensitiveAppPolicy.packageFromForeground("Current app")));
+        check("".equals(SensitiveAppPolicy.packageFromForeground("")));
+        check("".equals(SensitiveAppPolicy.packageFromForeground(null)));
+        check(SensitiveAppPolicy.isSensitiveForeground("com.eg.android.AlipayGphone/.AlipayLogin"));
+        check(!SensitiveAppPolicy.isSensitiveForeground("com.tencent.mm/.ui.LauncherUI"));
+        check(!SensitiveAppPolicy.isSensitiveForeground("Current app"));
+
         System.out.println("PhoneDraftTargetTest: " + checks + " checks passed");
     }
 }

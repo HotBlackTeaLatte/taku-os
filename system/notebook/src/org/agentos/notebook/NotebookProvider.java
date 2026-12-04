@@ -45,7 +45,7 @@ public final class NotebookProvider extends ContentProvider {
     public Bundle call(String method, String arg, Bundle extras) {
         enforceNotebookAccess();
         int caller = Binder.getCallingUid();
-        if ("backgroundSourceUi".equals(method) && caller != Process.ROOT_UID) {
+        if ("backgroundSourceUi".equals(method) && caller != Process.ROOT_UID && caller != Process.SYSTEM_UID) {
             throw new SecurityException("Notebook background UI requires the system broker");
         }
         if ((arg != null && arg.length() > MAX_ARGUMENT_LENGTH) || (extras != null && !extras.isEmpty())) {

@@ -9,7 +9,7 @@ import org.json.*;
 
 /** Real Home send, automatic assistant invocation, upstream reply and conversation continuity. */
 public final class HomeAgentDrawerTest extends UiAutomatorTestCase {
-    static final String ROOT = "/data/user/0/org.agentos.assistant/files/runtime/";
+    static final String ROOT = "/data/local/agentos/runtime/";
     static final String PKG = "org.agentos.assistant";
     static final class Node extends UiObject {
         Node(String description) { super(new UiSelector().packageName(PKG).description(description)); }

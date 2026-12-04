@@ -26,7 +26,9 @@ public final class AppPermissionPolicyTest {
                 "taku_account/login_password", "taku_account_login_password", "taku_account/login_oauth_start",
                 "taku_account/refresh", "taku_account/logout", "taku_account/futureMutation",
                 "capture/read", "capture/request", "capture/accept", "capture/dismiss",
-                "capture/openConversation", "capture/futureOperation", "interrupt", "cancelQueued", "readTaskDetail",
+                "capture/openConversation", "capture/futureOperation",
+                "panels/continue", "matter/dispatch", "sessions/removals",
+                "interrupt", "cancelQueued", "readTaskDetail",
                 "requests/futureMutation", "accounts/futureMutation", "composer/futureMutation"}) {
             check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.denial(method, scope -> {
                 try { return store.check(app, scope).getBoolean("allowed"); }
@@ -38,6 +40,7 @@ public final class AppPermissionPolicyTest {
         for (String method : new String[]{"readSystemAi", "requests/list", "requests/read", "accounts/read",
                 "accounts/keys", "accounts/agyRead", "taku_account/status", "taku_account_status",
                 "composer/read", "composer/receipt", "composer/options/read",
+                "panels/list", "panels/get", "matter/read", "card-view/read",
                 "skills/read", "reactions/options", "reactions/list", "reactions/set"}) {
             check(AgentOpenAccessPolicy.denial(method, "taku.control"::equals) == null,
                     "ordinary control access must remain available: " + method);

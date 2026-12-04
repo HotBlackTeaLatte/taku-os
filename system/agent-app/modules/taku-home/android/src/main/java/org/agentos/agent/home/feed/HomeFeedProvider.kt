@@ -24,9 +24,9 @@ class HomeFeedProvider : ContentProvider() {
     val out = Bundle()
     val callerUid = Binder.getCallingUid()
     val appCtx = context
-    // Asking Taku about a card writes the Agent's composer draft, which the gateway keeps to root.
-    val scope = if (method == "feed/ask-taku") "taku.root" else "taku.control"
-    if (appCtx != null && !org.agentos.agent.home.TakuCallerAccess.isAllowed(appCtx, callerUid, scope)) {
+    // Asking Taku about a card or resetting the feed requires taku.root for third-party callers.
+    val scope = if (method == "feed/ask-taku" || method == "feed/reset") "taku.root" else "taku.control"
+    if (appCtx == null || !org.agentos.agent.home.TakuCallerAccess.isAllowed(appCtx, callerUid, scope)) {
       out.putString("result", JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Home feed access denied by App Permission Center").toString())
       return out
     }
@@ -89,7 +89,7 @@ class HomeFeedProvider : ContentProvider() {
   override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
     val callerUid = Binder.getCallingUid()
     val appCtx = context
-    if (appCtx != null && !org.agentos.agent.home.TakuCallerAccess.isAllowed(appCtx, callerUid)) {
+    if (appCtx == null || !org.agentos.agent.home.TakuCallerAccess.isAllowed(appCtx, callerUid)) {
       throw FileNotFoundException("PERMISSION_DENIED: Home feed events denied by App Permission Center")
     }
     val identity = Binder.clearCallingIdentity()

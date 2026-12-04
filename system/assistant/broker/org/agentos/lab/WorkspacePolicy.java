@@ -18,7 +18,7 @@ final class WorkspacePolicy {
         Store(File file){this.file=file;}
         JSONObject defaults()throws Exception{return new JSONObject().put("schemaVersion",1).put("revision",0)
             .put("allowBackground",true).put("maxActiveScreens",DEFAULT_ACTIVE_SCREENS)
-            .put("blockedPackages",new JSONArray()).put("jevCloseEnabled",DEFAULT_JEV_CLOSE_ENABLED);}
+            .put("blockedPackages",new JSONArray(SensitiveAppPolicy.defaultBlockedPackages())).put("jevCloseEnabled",DEFAULT_JEV_CLOSE_ENABLED);}
         JSONObject read()throws Exception { try (CleanupWork.Held held = CleanupWork.lock(lock)) {
             if(file==null||!file.exists())return defaults();
             JSONObject value=new JSONObject(TaskBroker.read(file));

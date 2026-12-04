@@ -193,8 +193,8 @@ function userContent(item: Json): {text: string; attachments: string[]} {
     const part = record(content);
     if (part.type === 'text') {
       const value = string(part.text);
-      const attachment = /^User-selected attachment: (.+)\nLocal path: \/data\/user\/0\/org\.agentos\.assistant\/files\/composer-attachments\//.exec(value)
-        || /^用户选择的附件：(.+)\n本机路径：\/data\/user\/0\/org\.agentos\.assistant\/files\/composer-attachments\//.exec(value);
+      const attachment = /^User-selected attachment: (.+)\nLocal path: (?:\/data\/local\/agentos\/runtime|\/data\/user\/0\/org\.agentos\.assistant\/files)\/composer-attachments\//.exec(value)
+        || /^用户选择的附件：(.+)\n本机路径：(?:\/data\/local\/agentos\/runtime|\/data\/user\/0\/org\.agentos\.assistant\/files)\/composer-attachments\//.exec(value);
       // The runtime's note for a plugin picked with `@` (ComposerInput.appendPlugins) shows as `@Name`, not typed text.
       const plugin = /^The user attached the plugin "(.*)" \(id: [A-Za-z0-9_.@:-]{1,128}\) to this message\.( Prefer this plugin's tools for this request: .*\.)?$/s.exec(value);
       // The runtime's note for a Panel update (ComposerInput.panelContext) carries the panel's card for the model only.

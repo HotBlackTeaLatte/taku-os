@@ -1,0 +1,1 @@
+allow platform_app taku_broker:unix_stream_socket connectto;

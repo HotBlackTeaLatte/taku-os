@@ -16,6 +16,7 @@ case "$arch" in
         target_product=lineage_taku_emu_x86_64 target_device=taku_emu64x abi=x86_64
         board=BoardConfig.x86_64.mk default_google_apps=false
         omitted_modules=(TakuInputMethod TakuAudioEngine taku-magpie-runtime
+            taku-codex-runtime taku-code-mode-host
             taku-codex-runtime-archive taku-code-mode-runtime-archive) ;;
     *) echo "Invalid TAKU_EMULATOR_ARCH=$arch (expected arm64 or x86_64)" >&2; exit 1 ;;
 esac

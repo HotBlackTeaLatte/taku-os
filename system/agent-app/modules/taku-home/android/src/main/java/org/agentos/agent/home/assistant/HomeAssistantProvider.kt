@@ -30,20 +30,17 @@ class HomeAssistantProvider : ContentProvider() {
     // The scope is chosen and checked before any parsing for execution or clearing identity.
     val parsed = try { if (arg.isNullOrBlank()) JSONObject() else JSONObject(arg) } catch (_: Exception) { null }
     val scope = HomeAssistantAccess.requiredScope(method, parsed)
-    var showContent = true
-    if (appCtx != null) {
-      val allowed = allowsHomeAssistantCall(method,
-        systemGesture = { TakuCallerAccess.canDeliverSystemGesture(appCtx, callerUid, Binder.getCallingPid(), callingPackage) },
-        permitted = { TakuCallerAccess.isAllowed(appCtx, callerUid, scope) },
-      )
-      if (!allowed) {
-        out.putString("result", JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Assistant access denied by App Permission Center").toString())
-        return out
-      }
-      // No second check: trusted callers see everything, a third-party app only when it asked
-      // for content and passed the taku.root check above.
-      showContent = scope == HomeAssistantAccess.ROOT || TakuCallerAccess.isTrusted(appCtx, callerUid)
+    val allowed = appCtx != null && allowsHomeAssistantCall(method,
+      systemGesture = { TakuCallerAccess.canDeliverSystemGesture(appCtx, callerUid, Binder.getCallingPid(), callingPackage) },
+      permitted = { TakuCallerAccess.isAllowed(appCtx, callerUid, scope) },
+    )
+    if (!allowed) {
+      out.putString("result", JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Assistant access denied by App Permission Center").toString())
+      return out
     }
+    // No second check: trusted callers see everything, a third-party app only when it asked
+    // for content and passed the taku.root check above.
+    val showContent = scope == HomeAssistantAccess.ROOT || TakuCallerAccess.isTrusted(appCtx, callerUid)
     val identity = Binder.clearCallingIdentity()
     try {
       val ctx = context ?: throw AssistantException("UNAVAILABLE", "provider not attached")

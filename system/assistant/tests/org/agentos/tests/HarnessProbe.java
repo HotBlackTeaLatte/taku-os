@@ -5,7 +5,7 @@ import java.io.*;
 
 /** Integration probe uses the existing control queue; writes only Harness/Skills results. */
 public final class HarnessProbe {
-    private static final File ROOT=new File("/data/user/0/org.agentos.assistant/files/runtime");
+    private static final File ROOT=new File("/data/local/agentos/runtime");
     private static String read(File file)throws Exception {
         try(FileInputStream input=new FileInputStream(file)) {ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[4096];int n;
             while((n=input.read(buffer))!=-1){bytes.write(buffer,0,n);if(bytes.size()>2097152)throw new IOException("Result too large");}return bytes.toString("UTF-8");}

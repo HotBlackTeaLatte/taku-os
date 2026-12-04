@@ -200,7 +200,9 @@ public final class PhoneDraftHandoff {
                 roots.add(root);
                 Rect bounds = new Rect(); window.getBoundsInScreen(bounds);
                 facts.add(new PhoneDraftTarget.Window(window.getId(), window.getDisplayId(), window.getLayer(),
-                        window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION, window.isActive(), window.isFocused(),
+                        window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION,
+                        window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD,
+                        window.isActive(), window.isFocused(),
                         root == null ? "" : value(root.getPackageName()), box(bounds)));
             }
             snapshot.window = PhoneDraftTarget.selectWindow(facts, packageName);
@@ -240,6 +242,11 @@ public final class PhoneDraftHandoff {
                 }
             }
             snapshot.selection = PhoneDraftTarget.select(snapshot.window, nodes, packageName, title, text);
+            PhoneDraftTarget.requireNotObscured(
+                    facts,
+                    snapshot.window,
+                    nodes.get(snapshot.selection.titleKey()).bounds(),
+                    nodes.get(snapshot.selection.editorKey()).bounds());
             return snapshot;
         } catch (Exception error) { snapshot.close(); throw error; }
     }

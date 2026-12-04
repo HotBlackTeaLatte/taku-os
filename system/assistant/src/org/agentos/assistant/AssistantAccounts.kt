@@ -7,6 +7,7 @@ import android.net.LocalSocketAddress
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import java.io.IOException
@@ -38,7 +39,8 @@ internal object AssistantAccounts {
     @JvmStatic
     fun accountView(): JSONObject = LocalSocket().use { socket ->
         socket.connect(LocalSocketAddress("taku-agent-account"))
-        if (socket.peerCredentials.uid != 0) throw IOException("ACCOUNT_UNAVAILABLE")
+        val peerUid = socket.peerCredentials.uid
+        if (peerUid != 0 && peerUid != Process.SYSTEM_UID) throw IOException("ACCOUNT_UNAVAILABLE")
         socket.soTimeout = 3000
         val bytes = socket.inputStream.readNBytes(32_769)
         if (bytes.size > 32_768) throw IOException("ACCOUNT_UNAVAILABLE")

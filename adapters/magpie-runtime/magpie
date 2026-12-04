@@ -15,33 +15,7 @@ export MAGPIE_ADDR=127.0.0.1:3425
 export CODEX_HOME=/data/local/agentos/home/.codex
 unset MAGPIE_NO_ACCOUNTS
 export PATH=/system_ext/bin:/system/bin:/system/xbin:/vendor/bin
-# Magpie's desktop gateway trusts loopback. On Android that address is shared
-# by application UIDs, so ordinary apps must use the permission-gated broker.
-if [ "${1-}" = serve ]; then
-    /system/bin/iptables -w 2 -N taku_ai 2>/dev/null || true
-    /system/bin/iptables -w 2 -F taku_ai
-    /system/bin/iptables -w 2 -A taku_ai -m owner --uid-owner 0 -j RETURN
-    /system/bin/iptables -w 2 -A taku_ai -m owner --uid-owner 1000 -j RETURN
-    /system/bin/iptables -w 2 -A taku_ai -p tcp -j REJECT --reject-with tcp-reset
-    /system/bin/iptables -w 2 -C OUTPUT -o lo -p tcp --dport 3425 -j taku_ai 2>/dev/null || \
-        /system/bin/iptables -w 2 -I OUTPUT -o lo -p tcp --dport 3425 -j taku_ai
-    /system/bin/iptables -w 2 -C OUTPUT -o lo -p tcp --dport 3426 -j taku_ai 2>/dev/null || \
-        /system/bin/iptables -w 2 -I OUTPUT -o lo -p tcp --dport 3426 -j taku_ai
-    # The admin console (3430) is gated only by web.key; keep it to root, system and TakuAgent,
-    # whose non-exported console activity is the only place the key is shown.
-    agent_uid=$(stat -c %u /data/user_de/0/org.agentos.agent 2>/dev/null || true)
-    /system/bin/iptables -w 2 -N taku_ai_web 2>/dev/null || true
-    /system/bin/iptables -w 2 -F taku_ai_web
-    /system/bin/iptables -w 2 -A taku_ai_web -m owner --uid-owner 0 -j RETURN
-    /system/bin/iptables -w 2 -A taku_ai_web -m owner --uid-owner 1000 -j RETURN
-    case "$agent_uid" in
-        1[0-9][0-9][0-9][0-9]|[2-9][0-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9][0-9]*)
-            /system/bin/iptables -w 2 -A taku_ai_web -m owner --uid-owner "$agent_uid" -j RETURN ;;
-    esac
-    /system/bin/iptables -w 2 -A taku_ai_web -p tcp -j REJECT --reject-with tcp-reset
-    /system/bin/iptables -w 2 -C OUTPUT -o lo -p tcp --dport 3430 -j taku_ai_web 2>/dev/null || \
-        /system/bin/iptables -w 2 -I OUTPUT -o lo -p tcp --dport 3430 -j taku_ai_web
-fi
+# Loopback ports 3425/3426/3430 are guarded by boot-time oneshot taku_netguard.
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$TMPDIR"
 mkdir -p "$XDG_CONFIG_HOME/magpie"
 if [ ! -f "$XDG_CONFIG_HOME/magpie/settings.json" ]; then

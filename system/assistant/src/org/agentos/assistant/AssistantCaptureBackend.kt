@@ -15,6 +15,7 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import org.agentos.lab.SensitiveAppPolicy
 import org.json.JSONObject
 
 internal object AssistantCaptureBackend {
@@ -54,15 +55,16 @@ internal object AssistantCaptureBackend {
         val at = capturedAt
         begin(context, id, true, at, page)
         val capture = captures.getValue(id)
+        val effectiveImage = if (SensitiveAppPolicy.isSensitiveForeground(page)) null else image
         if (SystemClock.elapsedRealtime() - at > JevScreenDecision.MAX_AGE_MS) {
             capture.state = State.EXPIRED
             capture.message = "Suggestion expired. Capture the screen again."
-        } else if (image == null) {
+        } else if (effectiveImage == null) {
             capture.state = State.NO_SCREENSHOT
             capture.message = "Android did not return a screenshot. Enable screenshot access, return to the target app, and invoke the assistant again. No model was called."
         } else {
             try {
-                val owned = JevScreenDecision.capture(image)
+                val owned = JevScreenDecision.capture(effectiveImage)
                 capture.state = State.ANALYZING
                 capture.message = "Understanding the previous screen…"
                 analyze(context.applicationContext, capture, owned)
@@ -91,12 +93,20 @@ internal object AssistantCaptureBackend {
                 throw IOException("INVALID_ARGUMENT")
             val token = input.opt("jevTestToken") as? String ?: throw IOException("INVALID_ARGUMENT")
             val authorization = JevTestTrigger.consume(token)
+            val foregroundSensitive = SensitiveAppPolicy.isSensitiveForeground(input.optString("captureForeground", ""))
             try {
-                val image = descriptor?.let { decode(it) }
+                val decoded = if (foregroundSensitive) null else descriptor?.let { decode(it) }
                 onMain {
                     val capture = captures[authorization.captureId] ?: throw IOException("CAPTURE_EXPIRED")
                     expire(capture)
                     if (capture.state != State.CAPTURING) throw IOException("CAPTURE_EXPIRED")
+                    val sensitive = foregroundSensitive || SensitiveAppPolicy.isSensitiveForeground(capture.foreground)
+                    val image = if (sensitive) {
+                        decoded?.recycle()
+                        null
+                    } else {
+                        decoded
+                    }
                     if (image == null) {
                         capture.state = State.NO_SCREENSHOT
                         capture.message = "Android did not return a screenshot. Screenshot access may be disabled or this app may protect its screen. No model was called."

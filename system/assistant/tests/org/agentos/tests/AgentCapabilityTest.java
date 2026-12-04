@@ -11,7 +11,7 @@ import org.w3c.dom.*;
 /** Sends only synthetic capability requests through the actual chat UI. No model mocks. */
 public final class AgentCapabilityTest extends AgentInterfaceTest {
     private static final String PACKAGE = "org.agentos.assistant";
-    private static final String ROOT = "/data/user/0/" + PACKAGE + "/files/runtime/";
+    private static final String ROOT = "/data/local/agentos/runtime/";
     private static final String OUTPUT = "/data/local/tmp/taku-capability/";
 
     private String read(File file) throws Exception {

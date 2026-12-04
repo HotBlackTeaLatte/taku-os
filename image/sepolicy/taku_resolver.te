@@ -1,0 +1,24 @@
+type taku_resolver, domain, coredomain;
+domain_trans(init, taku_runtime_exec, taku_resolver)
+
+net_domain(taku_resolver)
+binder_use(taku_resolver)
+userfaultfd_use(taku_resolver)
+allow taku_resolver self:global_capability_class_set net_bind_service;
+allow taku_resolver { zygote_exec shell_exec toolbox_exec system_file taku_runtime_exec }:file { rx_file_perms execute_no_trans };
+allow taku_resolver system_file:dir r_dir_perms;
+allow taku_resolver system_file:lnk_file r_file_perms;
+allow taku_resolver system_file:file lock;
+allow taku_resolver apex_info_file:file r_file_perms;
+allow taku_resolver apex_module_data_file:dir search;
+get_prop(taku_resolver, { device_config_runtime_native_prop device_config_runtime_native_boot_prop odsign_prop })
+r_dir_file(taku_resolver, { dalvikcache_data_file apex_art_data_file })
+allow taku_resolver dalvikcache_data_file:lnk_file r_file_perms;
+dontaudit taku_resolver { dalvikcache_data_file apex_art_data_file }:file execute;
+allow taku_resolver self:memfd_file { create read write getattr map execute };
+allow taku_resolver self:process execmem;
+allow taku_resolver proc_meminfo:file r_file_perms;
+allow taku_resolver tmpfs:file rw_file_perms;
+dontaudit taku_resolver tmpfs:file execute;
+allow taku_resolver node:udp_socket node_bind;
+allow taku_resolver port:udp_socket name_bind;

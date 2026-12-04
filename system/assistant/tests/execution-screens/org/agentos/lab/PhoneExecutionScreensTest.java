@@ -104,12 +104,18 @@ public final class PhoneExecutionScreensTest {
         Path directory=Files.createTempDirectory("workspace-policy-test");File file=directory.resolve("policy.json").toFile();
         WorkspacePolicy.Store original=WorkspacePolicy.store;WorkspacePolicy.store=new WorkspacePolicy.Store(file);
         try{
+            check(!WorkspacePolicy.isAppAllowed("com.eg.android.AlipayGphone"),"fresh default policy blocks sensitive financial app Alipay");
+            check(!WorkspacePolicy.isAppAllowed("com.mercury.bank"),"fresh default policy blocks sensitive financial app Mercury");
+            check(WorkspacePolicy.isAppAllowed(pkg(1)),"fresh default policy still allows ordinary apps");
             WorkspacePolicy.configure(new JSONObject().put("maxActiveScreens",3));
             rejects("INVALID_WORKSPACE_LIMIT",()->WorkspacePolicy.configure(new JSONObject().put("maxActiveScreens",11)));
             rejects("INVALID_BACKGROUND_SETTING",()->WorkspacePolicy.configure(new JSONObject().put("allowBackground","true")));
             rejects("DUPLICATE_APP_PACKAGE",()->WorkspacePolicy.configure(new JSONObject().put("blockedPackages",new JSONArray().put(pkg(1)).put(pkg(1)))));
             rejects("UNKNOWN_WORKSPACE_SETTING",()->WorkspacePolicy.configure(new JSONObject().put("shell","anything")));
             check(new WorkspacePolicy.Store(file).read().getInt("maxActiveScreens")==3,"settings survive fresh store instance");
+            check(!WorkspacePolicy.isAppAllowed("com.eg.android.AlipayGphone"),"unrelated patch preserves default blocked sensitive apps");
+            WorkspacePolicy.configure(new JSONObject().put("blockedPackages",new JSONArray().put(pkg(2))));
+            check(WorkspacePolicy.isAppAllowed("com.eg.android.AlipayGphone")&&!WorkspacePolicy.isAppAllowed(pkg(2)),"explicit user blockedPackages patch overrides default list");
             Files.writeString(file.toPath(),"{broken");
             boolean failed=false;try{WorkspacePolicy.isAppAllowed(pkg(2));}catch(Exception expected){failed=true;}
             check(failed,"corrupt policy is rejected");
