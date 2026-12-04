@@ -317,9 +317,25 @@ final class NativeBridge {
       .put("threadId", params.getString("threadId"))
       .put("turnId", params.getString("turnId"))
       .put("arguments", new JSONObject(params.getJSONObject("arguments").toString()));
-    pending.put(new JSONObject().put("key", request.getString("key")).put("method", method).put("params", question));
+    JSONObject entry = new JSONObject().put("key", request.getString("key")).put("method", method).put("params", question);
+    long asked = request.optLong("askedAt", 0);
+    if (asked > 0) entry.put("askedAt", asked).put("answerBy", asked + java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(TaskBudget.QUESTION_LIMIT_NANOS));
+    pending.put(entry);
    }
    return new JSONObject().put("requests", pending);
+  }
+ }
+ /** Whether this exact turn is stopped on an ask_user or confirm_action card the user has not answered. */
+ static boolean awaitingAnswer(String thread, String turn) {
+  if (thread.isEmpty() || turn.isEmpty()) return false;
+  try (CleanupWork.Held held = lock()) {
+   for (JSONObject request : requests.values()) {
+    String method = request.optString("method");
+    if (!method.equals("phone/askUser") && !method.equals("phone/confirmAction")) continue;
+    JSONObject params = request.optJSONObject("params");
+    if (params != null && thread.equals(params.optString("threadId")) && turn.equals(params.optString("turnId"))) return true;
+   }
+   return false;
   }
  }
  static void threadAvailability(String thread,String state){AgentViews.threadAvailability(thread,state);}
@@ -453,7 +469,7 @@ final class NativeBridge {
     catch(Exception invalid) { server.nativeReply(event.get("id"),PhoneNativeTools.failure(confirmation?"A confirmation card requires a clear title, summary, 1 to 8 facts, and a confirmation button":"A question must be within 160 characters and contain 1 to 3 clear options"));return; }
     JSONObject shown=params.getJSONObject("arguments");
     DedicatedScreensOnDevice.shared().asked(params.optString("threadId"),shown.optString(confirmation?"title":"question"),shown.optString("returnTo"));
-    String key=UUID.randomUUID().toString();requests.put(key,new JSONObject().put("key",key).put("id",event.get("id")).put("method",confirmation?"phone/confirmAction":"phone/askUser").put("params",snapshot));return;
+    String key=UUID.randomUUID().toString();requests.put(key,new JSONObject().put("key",key).put("id",event.get("id")).put("method",confirmation?"phone/confirmAction":"phone/askUser").put("params",snapshot).put("askedAt",System.currentTimeMillis()));return;
    }
    boolean observation=tool.endsWith("device_info")||matchesTool(tool,"screen_status")||matchesTool(tool,"inspect_uber_upcoming")||tool.endsWith("observe_background")||tool.endsWith("memory_search")||tool.endsWith("memory_get")||matchesTool(tool,"notebook_recall")||matchesTool(tool,"notebook_lists")||matchesTool(tool,"notebook_query")||matchesTool(tool,"apps")||(matchesTool(tool,"matter")&&params.optJSONObject("arguments")!=null&&params.getJSONObject("arguments").optString("action").equals("read"))||(matchesTool(tool,"audio")&&params.optJSONObject("arguments")!=null&&(params.getJSONObject("arguments").optString("action").equals("capabilities")||params.getJSONObject("arguments").optString("operation").equals("status")));
    if(surf!=null)observation=!surf.request().action().write;

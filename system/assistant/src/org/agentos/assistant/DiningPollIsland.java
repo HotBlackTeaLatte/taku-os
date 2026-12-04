@@ -1,7 +1,6 @@
 package org.agentos.assistant;
 
 import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -22,7 +21,6 @@ import java.io.IOException;
 final class DiningPollIsland {
     private static final String ACTION = "org.agentos.assistant.DINING_POLL_ISLAND";
     private static final String TAG = "taku-dining-booking";
-    private static final String CHANNEL = "codex_tasks";
     private static final String CARD = "taku.dining.booking";
     private static final int ID = 2805;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -105,13 +103,11 @@ final class DiningPollIsland {
         JSONObject previous = visible(context);
         if (previous != null && card.toString().equals(previous.toString())) return;
         NotificationManager manager = manager(context);
-        manager.createNotificationChannel(
-                new NotificationChannel(
-                        CHANNEL, "Taku phone task", NotificationManager.IMPORTANCE_LOW));
+        TaskNotificationReceiver.diningNotifications(context);
         JSONObject payload = card.getJSONObject("payload");
         JSONObject expanded = payload.getJSONObject("expanded");
         Notification.Builder notification =
-                new Notification.Builder(context, CHANNEL)
+                new Notification.Builder(context, TaskNotificationReceiver.DINING_CHANNEL)
                         .setSmallIcon(android.R.drawable.ic_dialog_info)
                         .setContentTitle(expanded.getString("title"))
                         .setContentText(expanded.getString("body"))

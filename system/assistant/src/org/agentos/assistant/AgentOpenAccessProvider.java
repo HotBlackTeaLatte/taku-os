@@ -201,6 +201,13 @@ public final class AgentOpenAccessProvider extends ContentProvider {
             else if (method.equals("jev/enable")) { only(input); result = AiConnections.enableJev(getContext()); }
             else if (method.equals("jev/connect")) { only(input, "key"); result = AiConnections.connectJev(getContext(), input.getString("key")); }
             else if (method.equals("sessions/removals")) result = NativeClient.exchange(input.put("op", "sessionRemovals"));
+            else if (method.equals("attention/list")) {
+                // Every conversation's unanswered ask_user / confirm_action cards, oldest first;
+                // answer one with requests/respond using its threadId and key.
+                only(input);
+                org.json.JSONArray pending = NativeClient.exchange(new JSONObject().put("op", "pendingPhoneQuestions")).optJSONArray("requests");
+                result = new JSONObject().put("requests", pending == null ? new org.json.JSONArray() : pending);
+            }
             else if (method.startsWith("workspaces/")) result = WorkspaceCommands.call(context, method, input, caller);
             else if (method.startsWith("capture/")) result = AssistantCaptureBackend.execute(context, method, input);
             else if (method.startsWith("accounts/")) {

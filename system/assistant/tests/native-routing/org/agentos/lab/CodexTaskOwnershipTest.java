@@ -17,6 +17,7 @@ public final class CodexTaskOwnershipTest {
     private static final String THREAD="10000000-0000-4000-8000-000000000001";
     private static final String OTHER="20000000-0000-4000-8000-000000000002";
     private static int checks;
+    private static final int ASK_ID=9001;
     private static void check(boolean value,String message) {checks++;if(!value)throw new AssertionError(message);}
     private static JSONObject result(JSONObject request,JSONObject value) {return new JSONObject().put("id",request.getInt("id")).put("result",value);}
     private static JSONObject turn(String id,String status) {return new JSONObject().put("id",id).put("status",status);}
@@ -39,6 +40,12 @@ public final class CodexTaskOwnershipTest {
             while((line=input.readLine())!=null) {
                 JSONObject request=new JSONObject(line);String method=request.optString("method");
                 if(!request.has("id"))continue;
+                if(method.isEmpty() && request.optInt("id")==ASK_ID) {
+                    // The user's answer reached the turn: it finishes normally.
+                    event("item/completed", THREAD, "ask-turn", message("asked-reply"));
+                    event("turn/completed", THREAD, "ask-turn", null);
+                    continue;
+                }
                 JSONObject params=request.optJSONObject("params");
                 if(method.equals("turn/start")) {
                     String text=params.getJSONArray("input").getJSONObject(0).getString("text");
@@ -48,6 +55,15 @@ public final class CodexTaskOwnershipTest {
                         continue;
                     }
                     if (text.equals("owned:starting")) { starting = request; continue; }
+                    if (text.equals("owned:ask")) {
+                        emit(result(request, new JSONObject().put("turn", turn("ask-turn", "inProgress"))));
+                        event("turn/started", THREAD, "ask-turn", null);
+                        emit(new JSONObject().put("id", ASK_ID).put("method", "item/tool/call").put("params", new JSONObject()
+                                .put("threadId", THREAD).put("turnId", "ask-turn").put("callId", "ask-call").put("namespace", "taku_phone")
+                                .put("tool", "ask_user").put("arguments", new JSONObject().put("question", "Which joint?")
+                                        .put("options", new JSONArray().put("Shoulder").put("Wrist")))));
+                        continue;
+                    }
                     if (text.equals("owned:completed")) {
                         emit(result(request, new JSONObject().put("turn", turn("completed-turn", "inProgress"))));
                         event("turn/started", THREAD, "completed-turn", null);
@@ -184,6 +200,69 @@ public final class CodexTaskOwnershipTest {
         TaskBroker.state(directory, request, "queued", "");
         TaskBroker.write(new File(directory, "ready"), "1");
         return directory;
+    }
+    private static long millis(long value) { return java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(value); }
+    private static String waitForQuestion() throws Exception {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (!NativeBridge.awaitingAnswer(THREAD, "ask-turn")) {
+            if (System.nanoTime() > deadline) throw new AssertionError("ask_user never became pending");
+            Thread.sleep(10);
+        }
+        try (CleanupWork.Held held = NativeBridge.lock()) { return NativeBridge.requests.keySet().iterator().next(); }
+    }
+    /** Waiting for an answer does not spend the execution budget; an unanswered question ends as needs_user. */
+    private static void questionBudget() throws Exception {
+        TaskBroker.ROOT = Files.createTempDirectory("question-budget-").toFile();
+        NativeBridge.state.clear(); NativeBridge.requests.clear(); NativeBridge.phonePermissions.clear();
+        long execution = CodexAppServer.executionLimitNanos, question = CodexAppServer.questionLimitNanos;
+        List<Integer> notices = new ArrayList<>();
+        PhoneQuestionNotices.reset();
+        PhoneQuestionNotices.executor = Runnable::run;
+        PhoneQuestionNotices.send = () -> { try { notices.add(PhoneQuestionNotices.keys(NativeBridge.pendingPhoneQuestions()).size()); } catch (Exception e) { throw new AssertionError(e); } };
+        try {
+            CodexAppServer.shared();
+            PhoneQuestionNotices.check();
+            // The answer comes well after the execution budget would have run out.
+            CodexAppServer.executionLimitNanos = millis(800); CodexAppServer.questionLimitNanos = millis(20_000);
+            File answered = publish("301", "owned:ask", "full");
+            String[] failure = {null};
+            Thread user = new Thread(() -> {
+                try {
+                    String key = waitForQuestion();
+                    JSONObject pending = NativeBridge.pendingPhoneQuestions().getJSONArray("requests").getJSONObject(0);
+                    if (pending.getLong("answerBy") - pending.getLong("askedAt") != java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(TaskBudget.QUESTION_LIMIT_NANOS))
+                        failure[0] = "answerBy is not askedAt plus the question limit: " + pending;
+                    Thread.sleep(2_000);
+                    NativeBridge.respond(key, new JSONObject().put("optionIndex", 1));
+                } catch (Exception e) { failure[0] = String.valueOf(e); }
+            });
+            user.start();
+            CodexAppServer.run(answered, new JSONObject(TaskBroker.read(new File(answered, "request.json"))));
+            user.join();
+            check(failure[0] == null, String.valueOf(failure[0]));
+            String state = new JSONObject(TaskBroker.read(new File(answered, "state.json"))).getString("state");
+            check(state.equals("completed"), "Time spent waiting for the answer counted against execution: " + state);
+            CodexAppServer.tick();
+            check(notices.equals(List.of(0, 1, 0)), "Question notices were not posted and withdrawn: " + notices);
+
+            // Nobody answers: the question's own limit ends the turn as needs_user, not a timeout failure.
+            notices.clear();
+            CodexAppServer.executionLimitNanos = millis(60_000); CodexAppServer.questionLimitNanos = millis(600);
+            File unanswered = publish("302", "owned:ask", "full");
+            long started = System.nanoTime();
+            CodexAppServer.run(unanswered, new JSONObject(TaskBroker.read(new File(unanswered, "request.json"))));
+            state = new JSONObject(TaskBroker.read(new File(unanswered, "state.json"))).getString("state");
+            check(state.equals("needs_user"), "An unanswered question did not end as needs_user: " + state);
+            check(System.nanoTime() - started < java.util.concurrent.TimeUnit.SECONDS.toNanos(10), "The question limit did not stop the turn promptly");
+            check(!NativeBridge.awaitingAnswer(THREAD, "ask-turn") && NativeBridge.requests.isEmpty(), "The expired question is still pending");
+            CodexAppServer.tick();
+            check(notices.equals(List.of(1, 0)), "An expired question's notice was not withdrawn: " + notices);
+        } finally {
+            CodexAppServer.executionLimitNanos = execution; CodexAppServer.questionLimitNanos = question;
+            PhoneQuestionNotices.reset(); PhoneQuestionNotices.send = () -> {};
+            if (CodexAppServer.shared != null) CodexAppServer.shared.close(); CodexAppServer.shared = null;
+            NativeBridge.inbox.clear(); NativeBridge.requests.clear(); NativeBridge.state.clear(); NativeBridge.phonePermissions.clear();
+        }
     }
     private static void liveTaskControl(String action) throws Exception {
         TaskBroker.ROOT = Files.createTempDirectory("live-task-control-").toFile();
@@ -364,9 +443,11 @@ public final class CodexTaskOwnershipTest {
     }
     public static void main(String[] args) throws Exception {
         if(args.length>0&&args[0].equals("runtime")){runtime();return;}
+        PhoneQuestionNotices.send=()->{};
         ownership("success");ownership("conflict");ownership("reject");
         liveTaskControl("replace");
         liveTaskControl("cancel");
+        questionBudget();
         System.out.println("CodexTaskOwnershipTest: "+checks+" ownership assertions passed");
     }
 }

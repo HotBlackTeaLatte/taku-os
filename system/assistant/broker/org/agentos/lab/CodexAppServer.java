@@ -37,8 +37,9 @@ public final class CodexAppServer implements AutoCloseable {
     private String defaultModel;
     private final Map<String, String> threadModels = new HashMap<>();
     private static final String EOF = "\u0000";
-    private static final long TASK_EXECUTION_LIMIT_NANOS = TimeUnit.MINUTES.toNanos(15);
     private TaskStart taskStart;
+    /** Host tests shorten these; the device always runs with the TaskBudget defaults. */
+    static long executionLimitNanos = TaskBudget.EXECUTION_LIMIT_NANOS, questionLimitNanos = TaskBudget.QUESTION_LIMIT_NANOS;
 
     private static final class TaskStart {
         final int requestId;
@@ -789,6 +790,7 @@ public final class CodexAppServer implements AutoCloseable {
 
     static void tick() throws Exception {
         NativeBridge.tick();
+        PhoneQuestionNotices.check();
         if (shared != null) {
             shared.pump(1);
             // Drain already-arrived events even while idle, up to 2000 lines; processing one long-output event per 150ms would delay turn completion by minutes.
@@ -886,32 +888,38 @@ public final class CodexAppServer implements AutoCloseable {
                             .put("screenshotAttached", (!chat || request.optBoolean("includeScreenshot", false)) && new File(request.optString("screenshot")).isFile())
                             .toString());
             TaskBroker.state(directory, request, "running", "Taku is working. You can continue using your phone.");
-            // One fixed budget for the turn, including its final result. Streaming
-            // messages, tool calls and user replies must not renew this deadline.
-            long deadline = System.nanoTime() + TASK_EXECUTION_LIMIT_NANOS;
-            boolean stopped = false, timedOut = false;
+            // One execution budget for the turn, including its final result. Streaming messages,
+            // tool calls and user replies never renew it; only time spent waiting for the user to
+            // answer an ask_user/confirm_action card is left out, and each such wait has its own limit.
+            TaskBudget budget = new TaskBudget(System.nanoTime(), executionLimitNanos, questionLimitNanos);
+            long stopDeadline = 0;
+            boolean stopped = false, timedOut = false, questionExpired = false;
             while (completion.isEmpty()) {
-                if (!stopped
-                        && (new File(directory, "cancel").exists()
-                                || System.nanoTime() > deadline)) {
-                    timedOut = !new File(directory, "cancel").exists();
+                TaskBudget.Outcome spent = stopped ? TaskBudget.Outcome.RUNNING
+                        : budget.observe(System.nanoTime(), NativeBridge.awaitingAnswer(activeThread, activeTurn));
+                if (!stopped && (new File(directory, "cancel").exists() || spent != TaskBudget.Outcome.RUNNING)) {
+                    boolean cancelled = new File(directory, "cancel").exists();
+                    timedOut = !cancelled && spent == TaskBudget.Outcome.EXECUTION_EXPIRED;
+                    questionExpired = !cancelled && spent == TaskBudget.Outcome.QUESTION_EXPIRED;
                     server.interrupt(activeThread, activeTurn);
                     stopped = true;
-                    deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    stopDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                     TaskBroker.state(directory, request, "running", "Stopping. Completed actions will not be automatically undone.");
                 }
-                if (stopped && System.nanoTime() > deadline) {
+                if (stopped && System.nanoTime() > stopDeadline) {
                     server.close();
                     shared = null;
                     throw new IOException("Stopping has not been confirmed. Check the results on your phone");
                 }
                 server.pump(100);
+                PhoneQuestionNotices.check();
                 TaskBroker.controls();
             }
             String status = "failed", message = "This turn failed. Please retry.";
             if ("interrupted".equals(completion)) {
-                status = timedOut ? "failed" : "cancelled";
-                message = timedOut ? "Execution timed out. Check the results of any actions." : "Stopped. Completed actions will not be automatically undone.";
+                status = questionExpired ? "needs_user" : timedOut ? "failed" : "cancelled";
+                message = questionExpired ? "Taku waited 30 minutes for your answer, so this task stopped here. Completed steps were kept. Reply in the conversation when you are ready to continue."
+                        : timedOut ? "Execution timed out. Check the results of any actions." : "Stopped. Completed actions will not be automatically undone.";
                 JSONObject cleanup = NativeBridge.state(activeThread).optJSONObject("cancellationCleanup");
                 if (cleanup != null && !cleanup.optBoolean("complete")) {
                     status = "failed";

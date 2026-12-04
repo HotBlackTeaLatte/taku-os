@@ -18,6 +18,19 @@ class TaskNotificationReceiver : BroadcastReceiver() {
         if (DiningPollIsland.receive(this, context, intent)) return
         if (DiningBookingCalendarIsland.receive(this, context, intent)) return
         if (DiningBookingRideIsland.receive(this, context, intent)) return
+        if (intent.action == QUESTIONS_CHANGED) {
+            val pending = goAsync()
+            QUESTIONS.execute {
+                try {
+                    TaskQuestionNotifications.refresh(context)
+                } catch (failure: Exception) {
+                    Log.e("AgentOSNotify", "Cannot update question notifications", failure)
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
         try {
             if (intent.action == "org.agentos.assistant.WORKSPACE_REVOKED") {
                 showRevocation(context, JSONObject(intent.getStringExtra("revocation")))
@@ -56,7 +69,7 @@ class TaskNotificationReceiver : BroadcastReceiver() {
                 else -> "Taku completed"
             }
             val message = if (running) state.optString("prompt") else state.optString("message")
-            val notice = Notification.Builder(context, "codex_tasks")
+            val notice = Notification.Builder(context, TASK_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle(title)
                 .setContentText(message)
@@ -74,12 +87,31 @@ class TaskNotificationReceiver : BroadcastReceiver() {
 
     companion object {
         const val EXTRA_TASK_ID = "task_id"
+        const val QUESTIONS_CHANGED = "org.agentos.assistant.QUESTIONS_CHANGED"
+        const val TASK_CHANNEL = "codex_tasks"
         private val PANEL_COMPLETIONS = Executors.newSingleThreadExecutor()
+        private val QUESTIONS = Executors.newSingleThreadExecutor()
 
-        private fun taskNotifications(context: Context): NotificationManager {
+        const val DINING_CHANNEL = "dining_updates"
+
+        /**
+         * Task results alert at default importance. Android keeps the importance a channel was
+         * first created with, so quiet dining cards use their own channel instead of creating
+         * [TASK_CHANNEL] at low importance before the first task result does.
+         */
+        @JvmStatic
+        fun taskNotifications(context: Context): NotificationManager {
             val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
             manager.createNotificationChannel(NotificationChannel(
-                "codex_tasks", "Taku phone task", NotificationManager.IMPORTANCE_DEFAULT))
+                TASK_CHANNEL, "Taku phone task", NotificationManager.IMPORTANCE_DEFAULT))
+            return manager
+        }
+
+        @JvmStatic
+        fun diningNotifications(context: Context): NotificationManager {
+            val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
+            manager.createNotificationChannel(NotificationChannel(
+                DINING_CHANNEL, "Taku dining updates", NotificationManager.IMPORTANCE_LOW))
             return manager
         }
 
@@ -115,7 +147,7 @@ class TaskNotificationReceiver : BroadcastReceiver() {
             val open = Intent(context, BackgroundWorkspacesActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val link = PendingIntent.getActivity(context, 1, open, PendingIntent.FLAG_IMMUTABLE)
-            val notice = Notification.Builder(context, "codex_tasks")
+            val notice = Notification.Builder(context, TASK_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle(context.getString(R.string.workspace_revocation_title))
                 .setContentText(message)
