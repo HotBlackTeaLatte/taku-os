@@ -8,16 +8,18 @@ import org.json.JSONObject;
 /** Stable slot address; a generation identifies one live owner of this address. */
 final class DisplaySlot {
     static final String ROOT = "/data/local/agentos/virtual-display";
+    static final String SOCKET_DIR = "/data/local/agentos/runtime/sockets";
     static final Pattern KEY = Pattern.compile("[a-z][a-z0-9-]{0,31}");
     static final Pattern GENERATION = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     final String key, socket, name;
-    final File directory;
+    final File directory, socketFile;
 
     private DisplaySlot(String key) {
         this.key = key;
         boolean legacy = key.equals("default");
         directory = new File(legacy ? ROOT : ROOT + "/screens/" + key);
         socket = legacy ? "taku-mirror" : "taku-mirror-" + key;
+        socketFile = new File(SOCKET_DIR, socket);
         name = legacy ? "Taku-Independent-Screen" : "Taku-Independent-Screen-" + key;
     }
 
@@ -46,6 +48,11 @@ final class DisplaySlot {
     void checkDirectory() throws IOException {
         if (!directory.getCanonicalPath().equals(directory.getAbsolutePath()))
             throw new IOException("Screen state directory must not contain symlinks");
+    }
+    void checkSocketDirectory() throws IOException {
+        File parent = socketFile.getParentFile();
+        if (parent == null || !parent.getCanonicalPath().equals(parent.getAbsolutePath()))
+            throw new IOException("Mirror socket directory must not contain symlinks");
     }
     void validateIdentity(JSONObject value, int peerPid, int peerUid) throws Exception {
         if (!key.equals(value.getString("screenKey"))

@@ -1,4 +1,4 @@
-type taku_display, domain, coredomain;
+type taku_display, domain, coredomain, mlstrustedsubject;
 domain_trans(init, taku_runtime_exec, taku_display)
 
 net_domain(taku_display)
@@ -50,6 +50,6 @@ allow taku_display tmpfs:file rw_file_perms;
 dontaudit taku_display tmpfs:file execute;
 
 allow taku_display taku_data_file:dir create_dir_perms;
-allow taku_display taku_data_file:{ file lnk_file } create_file_perms;
+allow taku_display taku_data_file:{ file lnk_file sock_file } create_file_perms;
 allow taku_display self:unix_stream_socket create_stream_socket_perms;
-allow { taku_broker system_app platform_app priv_app shell } taku_display:unix_stream_socket connectto;
+allow { taku_broker system_app platform_app_all priv_app shell } taku_display:unix_stream_socket connectto;

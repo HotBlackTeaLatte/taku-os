@@ -34,8 +34,11 @@ class SecretScanAllowlist(unittest.TestCase):
                 self.assert_path_bound_allowlist('image/runtime-assets.lock.json', digest)
 
     def test_audio_provider_digest_exception_is_exact_and_path_bound(self):
-        digest = 'f02875f8a2d7a74122617cce82a8f2e5e85114fb8a73e957d88eb3e777674ea9'
-        self.assert_path_bound_allowlist('system/audio-engine/rom-input-lock.json', digest)
+        for digest in (
+                'f02875f8a2d7a74122617cce82a8f2e5e85114fb8a73e957d88eb3e777674ea9',
+                '633a2d4ef93e9a6a7138766adce7bd2a1196516bb5adfedf843aed4338a4fed0'):
+            with self.subTest(digest=digest):
+                self.assert_path_bound_allowlist('system/audio-engine/rom-input-lock.json', digest)
 
     def assert_path_bound_allowlist(self, reviewed_path, known):
         config = SCRIPT.parents[1] / '.gitleaks.toml'

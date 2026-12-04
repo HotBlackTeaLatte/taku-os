@@ -568,8 +568,8 @@ final class ChatWorkspacePreview extends LinearLayout {
             identity = ChatWorkspacePreviewProtocol.identity(binding);
             owner.track(socket);
             try {
-                socket.connect(new LocalSocketAddress("taku-mirror-" + binding.getString("screenKey"),
-                        LocalSocketAddress.Namespace.ABSTRACT));
+                socket.connect(new LocalSocketAddress("/data/local/agentos/runtime/sockets/taku-mirror-" + binding.getString("screenKey"),
+                        LocalSocketAddress.Namespace.FILESYSTEM));
                 socket.setSoTimeout(2500);
                 input = new DataInputStream(socket.getInputStream());
                 validate(binding);

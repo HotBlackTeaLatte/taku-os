@@ -19,3 +19,5 @@ binder_call(taku_netguard, system_server)
 binder_call(system_server, taku_netguard)
 allow system_server taku_netguard:fifo_file { getattr read write };
 allow taku_netguard package_service:service_manager find;
+allow taku_netguard taku_data_file:dir search;
+allow taku_netguard taku_data_file:file getattr;

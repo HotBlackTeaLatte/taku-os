@@ -636,7 +636,7 @@ class MirrorActivity : Activity() {
         private val response: DataInputStream
         init {
             try {
-                socket.connect(LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT))
+                socket.connect(LocalSocketAddress("/data/local/agentos/runtime/sockets/$name", LocalSocketAddress.Namespace.FILESYSTEM))
                 socket.soTimeout = 8000
                 val uid = socket.peerCredentials.uid
                 if (uid != 0 && uid != 1000 && uid != 2000) throw IOException("SCREEN_HOST_IDENTITY")

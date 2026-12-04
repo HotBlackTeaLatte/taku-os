@@ -295,7 +295,7 @@ final class WorkspaceControl {
         Channel(PhoneExecutionScreens.Screen screen)throws Exception {
             this.screen=screen;
             try{
-                socket.connect(new LocalSocketAddress("taku-mirror-"+screen.screenKey,LocalSocketAddress.Namespace.ABSTRACT));
+                socket.connect(new LocalSocketAddress("/data/local/agentos/runtime/sockets/taku-mirror-"+screen.screenKey,LocalSocketAddress.Namespace.FILESYSTEM));
                 socket.setSoTimeout(5000);input=new DataInputStream(socket.getInputStream());output=socket.getOutputStream();status();
             }catch(Exception error){socket.close();throw error;}
         }

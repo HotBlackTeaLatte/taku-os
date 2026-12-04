@@ -24,8 +24,19 @@ plugins = java_gate(
     "if (!isCallerAuthorized(peerUid, AndroidServer::hasRootPermission))",
 )
 audio = (ROOT / "system/audio-engine/src/org/agentos/audio/AudioSocket.kt").read_text()
-assert "val uid=socket.peerCredentials.uid" in audio
-audio_gate = re.search(r"socket.use \{ local ->\s+if\(([^\n]+)\)return", audio)[1]
+assert 'LocalServerSocket("taku-audio-engine")' not in audio, "AudioSocket must not bind an abstract socket"
+assert "if (closed.get() || !isCallerAuthorized(uid))" in audio, "AudioSocket attach gate missing"
+audio_provider = (ROOT / "system/audio-engine/src/org/agentos/audio/AudioOpenAccessProvider.kt").read_text()
+assert "if (!AudioSocket.isCallerAuthorized(callerUid))" in audio_provider, "AudioOpenAccessProvider openFile gate missing"
+audio_gate = re.search(r"fun isCallerAuthorized\(uid: Int\): Boolean = ([^\n]+)", audio)[1]
+
+display_source = (ROOT / "system/display/src/org/agentos/lab/VirtualDisplayHost.java").read_text()
+assert "LocalSocketAddress.Namespace.FILESYSTEM" in display_source, "VirtualDisplayHost must bind a filesystem socket"
+assert "new LocalServerSocket(SOCKET)" not in display_source, "VirtualDisplayHost must not bind an abstract socket"
+
+token_server = (ROOT / "system/assistant/src/org/agentos/assistant/TakuAccountTokenServer.java").read_text()
+assert "LocalSocketAddress.Namespace.FILESYSTEM" in token_server, "TakuAccountTokenServer must bind a filesystem socket"
+assert "new LocalServerSocket(SOCKET_NAME)" not in token_server, "TakuAccountTokenServer must not bind an abstract socket"
 
 with tempfile.TemporaryDirectory(prefix="taku-socket-policy-") as directory:
     root = Path(directory)
@@ -58,7 +69,7 @@ public class SocketPolicyTest {
     }
 }
 """)
-    (root / "AudioSocketPolicyTest.kt").write_text("fun isCallerAuthorized(uid: Int): Boolean = !(" + audio_gate + ")\n" + """
+    (root / "AudioSocketPolicyTest.kt").write_text("fun isCallerAuthorized(uid: Int): Boolean = (" + audio_gate + ")\n" + """
 
 fun main() {
     for (uid in listOf(0, 2000)) check(isCallerAuthorized(uid)) { "Audio denied UID $uid" }

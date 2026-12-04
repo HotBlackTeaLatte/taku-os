@@ -531,7 +531,7 @@ class AgentGatewayProvider : ContentProvider() {
         val binding = lease.binding
         try {
             LocalSocket().use { socket ->
-                socket.connect(LocalSocketAddress("taku-mirror-" + key, LocalSocketAddress.Namespace.ABSTRACT))
+                socket.connect(LocalSocketAddress("/data/local/agentos/runtime/sockets/taku-mirror-" + key, LocalSocketAddress.Namespace.FILESYSTEM))
                 socket.soTimeout = 2500
                 val input = DataInputStream(socket.inputStream)
                 val meta = JSONObject(String(mirrorCall(socket, input, "status", 65536), StandardCharsets.UTF_8))

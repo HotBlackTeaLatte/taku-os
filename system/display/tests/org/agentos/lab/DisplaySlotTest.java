@@ -25,6 +25,8 @@ public final class DisplaySlotTest {
         DisplaySlot legacy = DisplaySlot.hostArguments(new String[0]);
         check(legacy.directory.getPath().equals("/data/local/agentos/virtual-display"), "legacy directory");
         check(legacy.socket.equals("taku-mirror"), "legacy socket");
+        check(legacy.socketFile.getPath().equals("/data/local/agentos/runtime/sockets/taku-mirror"), "legacy filesystem socket");
+        check(DisplaySlot.named("maps").socketFile.getPath().equals("/data/local/agentos/runtime/sockets/taku-mirror-maps"), "named filesystem socket");
         check(legacy.name.equals("Taku-Independent-Screen"), "legacy display name");
         check(DisplaySlot.named("default").directory.equals(legacy.directory), "default alias");
         check(legacy.permitsAbsentHostStop("stop", null), "default absent stop remains idempotent");

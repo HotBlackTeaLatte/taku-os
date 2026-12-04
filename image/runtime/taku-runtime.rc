@@ -1,7 +1,7 @@
 service taku_netguard /system_ext/bin/taku-netguard
     class late_start
     user root
-    group root
+    group root system
     seclabel u:r:taku_netguard:s0
     oneshot
     disabled
@@ -40,6 +40,7 @@ on post-fs-data
     mkdir /data/local/agentos/magpie 0700 system system
     mkdir /data/local/agentos/virtual-display 0700 system system
     mkdir /data/local/agentos/runtime 0750 system system
+    mkdir /data/local/agentos/runtime/sockets 0750 system system
     mkdir /data/local/agentos/runtime/composer-attachments 0750 system system
     restorecon_recursive /data/local/agentos
 

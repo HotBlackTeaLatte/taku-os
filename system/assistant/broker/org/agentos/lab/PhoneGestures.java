@@ -32,7 +32,7 @@ final class PhoneGestures {
         GestureGuard(PhoneExecutionScreens.Screen screen)throws Exception {
             this.screen=screen;
             try {
-                socket.connect(new LocalSocketAddress(screen.legacy?"taku-mirror":"taku-mirror-"+screen.screenKey,LocalSocketAddress.Namespace.ABSTRACT));
+                socket.connect(new LocalSocketAddress("/data/local/agentos/runtime/sockets/" + (screen.legacy?"taku-mirror":"taku-mirror-"+screen.screenKey),LocalSocketAddress.Namespace.FILESYSTEM));
                 socket.setSoTimeout(1000);
                 Credentials peer=socket.getPeerCredentials();
                 lease=new PhoneExecutionScreens.InputLease(screen,new PhoneExecutionScreens.LiveConnection(){

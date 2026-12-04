@@ -36,6 +36,7 @@ final class TakuProxyRelay {
     static final String DEFAULT_AI_PROXY_BASE = "https://worker.taku.ai";
     static final String DEFAULT_WORKER_BASE = "https://worker.taku.ai";
     static final String TOKEN_SOCKET = "taku-account-token";
+    static final String TOKEN_SOCKET_PATH = "/data/local/agentos/runtime/sockets/" + TOKEN_SOCKET;
     private static final int MAX_HEADER_BYTES = 64 * 1024;
     private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
     private static final int CONNECT_TIMEOUT_MS = 10_000;
@@ -726,7 +727,7 @@ final class TakuProxyRelay {
         @Override
         public TokenResult getAccessToken(boolean forceRefresh) throws IOException {
             try (LocalSocket socket = new LocalSocket()) {
-                socket.connect(new LocalSocketAddress(TOKEN_SOCKET));
+                socket.connect(new LocalSocketAddress(TOKEN_SOCKET_PATH, LocalSocketAddress.Namespace.FILESYSTEM));
                 int uid = socket.getPeerCredentials().getUid();
                 if (uid != 0 && uid != 1000) {
                     return TokenResult.error("ERR_INVALID_RUNTIME_IDENTITY");

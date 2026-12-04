@@ -11,15 +11,20 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.system.Os;
 import android.view.Display;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.UUID;
@@ -43,6 +48,8 @@ public final class VirtualDisplayHost {
     static volatile boolean running=true;
     static int displayId;
     static JSONObject info;
+    /** Retain the bound LocalSocket so GC does not close the FD wrapped by LocalServerSocket. */
+    static LocalSocket boundSocket;
     static LocalServerSocket server;
     static FileOutputStream owner;
     static FileLock ownerLock;
@@ -209,15 +216,34 @@ public final class VirtualDisplayHost {
     }
 
     private static void startServer(Handler handler, Runnable shutdown) throws IOException {
-        server = new LocalServerSocket(SOCKET);
+        File socketDir = slot.socketFile.getParentFile();
+        if (socketDir != null && !socketDir.exists()) socketDir.mkdirs();
+        slot.checkSocketDirectory();
+        Path socketPath = slot.socketFile.toPath();
+        if (Files.exists(socketPath, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isDirectory(socketPath, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Mirror socket path is a directory: " + slot.socketFile);
+            }
+            Files.delete(socketPath);
+        }
+        LocalSocket raw = new LocalSocket(LocalSocket.SOCKET_STREAM);
+        try {
+            raw.bind(new LocalSocketAddress(slot.socketFile.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
+            Os.chmod(slot.socketFile.getPath(), 0600);
+            server = new LocalServerSocket(raw.getFileDescriptor());
+            boundSocket = raw;
+        } catch (Exception failure) {
+            try { raw.close(); } catch (IOException ignored) {}
+            try { Files.deleteIfExists(socketPath); } catch (IOException ignored) {}
+            if (failure instanceof IOException) throw (IOException) failure;
+            throw new IOException("Failed to bind mirror socket", failure);
+        }
         Thread accept = new Thread(() -> {
             while (running) {
                 try {
                     LocalSocket client = server.accept();
-                    if (!isCallerAuthorized(client.getPeerCredentials().getUid())) {
-                        client.close();
-                        continue;
-                    }
+                    int uid = client.getPeerCredentials().getUid();
+                    if(!isCallerAuthorized(uid)){client.close();continue;}
                     Thread worker = new Thread(() -> serve(client, handler, shutdown), "mirror-client");
                     worker.setDaemon(true);
                     worker.start();
@@ -345,6 +371,8 @@ public final class VirtualDisplayHost {
             reader.setOnImageAvailableListener(null,null);
             try {
                 try { server.close(); } catch(IOException e) { System.err.println("socket close: " + e); }
+                if (boundSocket != null) { try { boundSocket.close(); } catch(IOException e) { System.err.println("bound socket close: " + e); } }
+                try { Files.deleteIfExists(slot.socketFile.toPath()); } catch(IOException e) { System.err.println("socket unlink: " + e); }
                 input.shutdownNow();
                 if(screenWake!=null){try{screenWake.release();}catch(RuntimeException e){System.err.println("screen wake release: "+e);}}
                 try { vd.release(); } catch(RuntimeException e) { System.err.println("display release: "+e); }
