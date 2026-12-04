@@ -41,10 +41,10 @@ final class ImeReplies {
   synchronized(jobs){
    prune();long time=now();
    if(action.equals("diagnostics")){
-    if(peer!=0)throw new SecurityException("Readable only for development diagnostics");
+    if(peer!=0&&peer!=android.os.Process.SYSTEM_UID)throw new SecurityException("Readable only for development diagnostics");
     return new JSONObject().put("captures",captures.get()).put("modelRequests",modelRequests.get()).put("cacheHits",cacheHits.get()).put("coalesced",coalesced.get()).put("cachedEntries",reuse.cachedEntries()).put("pendingFlights",reuse.pendingFlights());
    }
-   if(action.equals("latest")){if(peer!=0)throw new SecurityException("Readable only for development diagnostics");Job j=jobs.values().stream().filter(x->x.source.equals(p.optString("foreground"))).max(Comparator.comparingLong(x->x.started)).orElseThrow(()->new IOException("No result"));return view(j);}
+   if(action.equals("latest")){if(peer!=0&&peer!=android.os.Process.SYSTEM_UID)throw new SecurityException("Readable only for development diagnostics");Job j=jobs.values().stream().filter(x->x.source.equals(p.optString("foreground"))).max(Comparator.comparingLong(x->x.started)).orElseThrow(()->new IOException("No result"));return view(j);}
    String id=p.getString("id");if(!id.matches("[a-f0-9-]{36}"))throw new IOException("Invalid request");int owner=p.getInt("owner");Job j=jobs.get(id);
    if(action.equals("cancel")){
     if(j!=null&&j.owner!=owner)throw new SecurityException("Not the current request");long[] previous=canceled.get(id);if(previous!=null&&previous[0]!=owner)throw new SecurityException("Not the current request");
@@ -53,6 +53,7 @@ final class ImeReplies {
    if(canceled.containsKey(id)){if(canceled.get(id)[0]!=owner)throw new SecurityException("Not the current request");return new JSONObject().put("id",id).put("state","canceled");}
    if(action.equals("start")&&j==null){
     String source=p.getString("foreground");if(!source.matches("[A-Za-z][A-Za-z0-9_.]{2,180}")||source.equals("org.agentos.inputmethod"))throw new IOException("This page is not supported");
+    if(SensitiveAppPolicy.isSensitivePackage(source)||!WorkspacePolicy.isAppAllowed(source))throw new IOException("This page stays with you");
     if(jobs.values().stream().filter(x->!x.canceled&&x.result==null&&x.error.isEmpty()).count()>=4)throw new IOException("Still preparing the previous reply");
     j=new Job(p);if(j.height<200||j.height>5000||j.top<0||j.top>512||j.height-j.top<200)throw new IOException("Invalid screenshot region");jobs.put(id,j);Job created=j;j.future=worker.submit(()->generate(created));return view(j);
    }
@@ -112,6 +113,7 @@ final class ImeReplies {
  }
  static void fail(Job j,Exception e){if(j.canceled)return;j.errorCode=e instanceof ImeReplyError?((ImeReplyError)e).code:e instanceof SocketTimeoutException?"timeout":"unavailable";j.error=(e instanceof IOException||e instanceof SecurityException||e instanceof IllegalArgumentException)?e.getMessage():"Could not connect this time. Tap on the right to retry";}
  static String foreground(String pkg)throws Exception{
+  if(SensitiveAppPolicy.isSensitivePackage(pkg)||!WorkspacePolicy.isAppAllowed(pkg))throw new IOException("This page stays with you");
   String windows=new String(command(6000000,"/system/bin/dumpsys","window"),StandardCharsets.UTF_8);
   Matcher focus=Pattern.compile("mCurrentFocus=Window\\{([^\\n]*\\s"+Pattern.quote(pkg)+"/[^\\n}]*)\\}").matcher(windows);
   if(!focus.find())throw new IOException("The page changed. Open the keyboard again to continue");String window=focus.group(1);
@@ -121,7 +123,7 @@ final class ImeReplies {
  static void checkFlight(ImeReplyReuse.Flight f,long revision)throws Exception{if(f.canceled||Thread.currentThread().isInterrupted())throw new IOException("Suggestions dismissed");SystemAi.current("ime",revision);}
  static JSONObject http(ImeReplyReuse.Flight flight,long revision,JSONObject body)throws Exception{
   HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:3425/v1/chat/completions").openConnection(Proxy.NO_PROXY);flight.hook(c::disconnect);checkFlight(flight,revision);
-  c.setConnectTimeout(1800);c.setReadTimeout(25000);c.setInstanceFollowRedirects(false);c.setRequestProperty("Authorization","Bearer taku-ime-replies");c.setRequestProperty("Content-Type","application/json; charset=utf-8");
+  c.setConnectTimeout(1800);c.setReadTimeout(25000);c.setInstanceFollowRedirects(false);c.setRequestProperty("Authorization",MagpieGatewayAuth.bearerHeader());c.setRequestProperty("Content-Type","application/json; charset=utf-8");
   try{byte[] b=body.toString().getBytes(StandardCharsets.UTF_8);c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(b.length);try(OutputStream o=c.getOutputStream()){o.write(b);}
    int status=c.getResponseCode();if(status!=200){String error="";try(InputStream in=c.getErrorStream()){if(in!=null)error=NativeBridge.read(in,16384);}catch(Exception ignored){}throw ImeReplyError.http(status,error);}try(InputStream in=c.getInputStream()){return new JSONObject(NativeBridge.read(in,2000000));}
   }finally{c.disconnect();}

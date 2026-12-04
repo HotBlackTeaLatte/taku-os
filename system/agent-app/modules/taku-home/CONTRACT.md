@@ -468,7 +468,11 @@ or crashing spec (never a blank card).
   (`feedCatalog.prompt()`). Colors and type are tokens only (`tone`, `variant`, `fill`).
 * **Events**: Button/IconButton/OptionRow/MediaStack `press`, SlideToAct `complete` (after a confirm haptic;
   the thumb resets when `dispatchAction` settles), Segmented/Checklist/Pager `change`. Every binding must be
-  `{"action":"dispatch","params":{"actionId","select?"}}`. While a dispatch is pending the button shows a spinner;
+  `{"action":"dispatch","params":{"actionId","select?"}}` under the element field `on`, for example
+  `"on":{"press":{"action":"dispatch","params":{"actionId":"open"}}}`. Elements may only use `type`, `props`,
+  `children`, `visible`, `on` and `repeat`; any other field (such as `events`, which json-render ignores) and a
+  Button or IconButton without `on.press` are rejected (`INVALID_SPEC` for `feed/generate`; the summary at render).
+  While a dispatch is pending the button shows a spinner;
   a `{"ok":false}` result is shown under the body as text.
 * **Per-page actions**: a Pager cannot change an actionId, so a card with per-page actions renders one button row
   per page with `"visible": {"$state":"/ui/page","eq":<i>}` (see `slack-uiux`), and also selects `/ui/page`.

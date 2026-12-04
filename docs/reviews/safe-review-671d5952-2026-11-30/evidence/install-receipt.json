@@ -1,0 +1,29 @@
+{
+  "commit": "671d595234532640173a1bf635d052f2cb509b83",
+  "kind": "cloud ARM64 component update; runtime mounts do not survive reboot",
+  "stage": "/data/local/safe-review-671d59523",
+  "installedSha256": {
+    "TakuAgent.apk": "eff8d19466c9823dfd81dd4d4e821503fe2af23c312ea59a7d2139adddee0348",
+    "AgentOSAssistant.apk": "c04e72d84c6c32b16c745626ccd8909200c2b4759efdc087e92d0cb1dc8bc29d",
+    "TakuAudioEngine.apk": "0b515a012b2d72e4bf9555198c41aa6ba49d58243b149bacd266b52db278a651",
+    "TakuGodMode.apk": "0f360584846c8e702d1435727745c79deb0f81a95e1056af6103b9858537ffe2",
+    "TakuClock.apk": "a8d843ea1a3e00da98343c1ce6fe7d5cc9f0b74f10b246e43d548da13d1491d3",
+    "TakuWeather.apk": "c5da1dcd255c4471866ff5e554cd3ecddf977cf49069b8eb79dbe0dc2b3965fe",
+    "task-broker.jar": "e238ae06279b6d432c1be7becd88d381e248f12b0446a6fbdcd37ab28704dcf2",
+    "taku-godmode-host.jar": "ab69bc3d87b64da0a33da06904aed792934947c63e73a9eda2212437e8f7cee1",
+    "audio-bridge.jar": "2b8443b4f1d2bc68382faba07122e954de00803de47f4108c03de2e00887ce08",
+    "rea-manifest.json": "695897a88c805317a5ee44c9b7be52c1f3ab8971933eeb71c168d0c0cbff4269",
+    "taku-runtime-start": "d9e37c66f47ceda61f692ac52f727e16b296d69aca688ca915f430f984dffadf",
+    "magpie": "20de020ff2b02a8ec1b3c9da3f3102318efa7cf89c885f070b5d120b0b425fa4",
+    "taku-rea-provision": "451912e294f6729369cddf6713f81f1ff62d6b39066ffc839ce9d8a3deb4a926",
+    "taku-rea-mcp": "e59a8dd1847605fd2e1eb6a8bb4176e9555043e5222dfbd62f2900e12a2df087"
+  },
+  "services": {
+    "taku_broker": "running",
+    "taku_magpie": "running",
+    "taku_godmode": "running",
+    "taku_resolver": "running"
+  },
+  "magpieKeyRotated": true,
+  "success": true
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext stays off except for loopback: the on-device Magpie console (MagpieConsoleActivity;
+     port 3430 is firewalled to root, system and this app) and a dev server reached through
+     `adb reverse`. Debug builds replace this file (src/debug) to reach Metro on the network. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false" />
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="false">127.0.0.1</domain>
+    <domain includeSubdomains="false">localhost</domain>
+  </domain-config>
+</network-security-config>

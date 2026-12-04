@@ -304,6 +304,16 @@ public final class McpBridge {
         Method getOutputStream = localSocketClass.getMethod("getOutputStream");
         Method close = localSocketClass.getMethod("close");
         connect.invoke(localSocket, address);
+        // Any app can bind an abstract name first; the default name must be served by the root host.
+        // A TAKU_GODMODE_SOCKET override is a developer test host and is not checked.
+        if (DEFAULT_SOCKET.equals(socket)) {
+            Object credentials = localSocketClass.getMethod("getPeerCredentials").invoke(localSocket);
+            int uid = (Integer) credentials.getClass().getMethod("getUid").invoke(credentials);
+            if (uid != 0) {
+                close.invoke(localSocket);
+                throw new IOException("GODMODE_UNAVAILABLE");
+            }
+        }
         setSoTimeout.invoke(localSocket, 45000);
         final InputStream input = (InputStream)getInputStream.invoke(localSocket);
         final OutputStream output = (OutputStream)getOutputStream.invoke(localSocket);

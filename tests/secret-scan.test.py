@@ -27,6 +27,8 @@ class SecretScanAllowlist(unittest.TestCase):
                 '4a3cd2d45986a0b63081ad4c9eee63ca3e3cecfe9adcfa470cbfb9f83543ebb2',
                 '78882e1d0704ea3b41acabd85821b2bdb42bcc0040f7132a95e932484a540c81',
                 '1775f09d44951b8875bae7c509bb769763f5e6d7656035f73a973a6d0ef8c485',
+                '28d5cd9b3a847349cbe89368ea48705f66ea9027c3cc914cbde0e3e44969c0a6',
+                'e477ecb5d0f02776f9ffb5f3f13d7f049cc7863b552b259bd1e9fb4cc0322652',
                 'f35ce69c73c1f6f55275c439d13277722e4c2f0185116c1b0aaf86d52f101a61'):
             with self.subTest(digest=digest):
                 self.assert_path_bound_allowlist('image/runtime-assets.lock.json', digest)
@@ -36,6 +38,13 @@ class SecretScanAllowlist(unittest.TestCase):
                 'cde133cd826da00c41432e9fae3d082de21dbd58c0c4a2899a06854fad9061a5',
                 'b3d5e5196a6eb2437879c5223907941df3d5204d4d723f99febfa7e02b590560',
                 'a85a241048b308f9dafd1ad2a92e85ea041bceb07354aad45836a278ac9b033a'):
+            with self.subTest(digest=digest):
+                self.assert_path_bound_allowlist('system/audio-engine/rom-input-lock.json', digest)
+
+    def test_audio_provider_digest_exception_is_exact_and_path_bound(self):
+        for digest in (
+                'f02875f8a2d7a74122617cce82a8f2e5e85114fb8a73e957d88eb3e777674ea9',
+                '633a2d4ef93e9a6a7138766adce7bd2a1196516bb5adfedf843aed4338a4fed0'):
             with self.subTest(digest=digest):
                 self.assert_path_bound_allowlist('system/audio-engine/rom-input-lock.json', digest)
 

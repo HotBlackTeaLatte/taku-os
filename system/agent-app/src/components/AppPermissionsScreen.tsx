@@ -25,7 +25,7 @@ type Operation =
   | {kind: 'scope'; packageName: string; scope: PermissionScope; allowed: boolean}
   | {kind: 'reset'; packageName: string};
 type Failure = {code: PermissionErrorCode; message: string};
-type Confirmation = {kind: 'yolo'} | {kind: 'rootAll'} | {kind: 'root'; packageName: string; label: string};
+type Confirmation = {kind: 'yolo'} | {kind: 'root'; packageName: string; label: string};
 type TypeFor = (role: TypeRole, content?: string) => ReturnType<typeof typography>;
 
 const DEFAULT_POLL_MS = 5000;
@@ -237,11 +237,6 @@ export function AppPermissionsScreen({repository, pollMs = DEFAULT_POLL_MS, now 
     if (mode === 'yolo') setConfirmation({kind: 'yolo'});
     else void run({kind: 'mode', ...modeChange(mode)});
   };
-  const toggleRootForAll = () => {
-    if (!snapshot || busy) return;
-    if (snapshot.allowRootInYolo) void run({kind: 'mode', mode: 'yolo', allowRootInYolo: false});
-    else setConfirmation({kind: 'rootAll'});
-  };
   const toggleScope = (app: ManagedAppEntry, scope: PermissionScope) => {
     if (!snapshot || busy || !scopeEditable(snapshot, scope)) return;
     const allowed = !app.effectiveScopes[scope];
@@ -253,7 +248,6 @@ export function AppPermissionsScreen({repository, pollMs = DEFAULT_POLL_MS, now 
     setConfirmation(null);
     if (!request) return;
     if (request.kind === 'yolo') void run({kind: 'mode', ...modeChange('yolo')});
-    else if (request.kind === 'rootAll') void run({kind: 'mode', mode: 'yolo', allowRootInYolo: true});
     else void run({kind: 'scope', packageName: request.packageName, scope: 'taku.root', allowed: true});
   };
 
@@ -299,23 +293,6 @@ export function AppPermissionsScreen({repository, pollMs = DEFAULT_POLL_MS, now 
           {target ? <View style={styles.radioSlot}><ActivityIndicator size="small" color={colors.ink}/></View>
             : <View style={[styles.radio, checked && styles.radioChecked]}>{checked && <View style={styles.radioInner}/>}</View>}
         </Pressable>
-        {mode === 'yolo' && checked && (() => {
-          const rootPending = pending?.kind === 'mode' && pending.mode === 'yolo';
-          const value = rootPending ? pending.allowRootInYolo : snapshot.allowRootInYolo;
-          return <Pressable accessibilityRole="switch" accessibilityLabel={t('rootForAll')} accessibilityHint={t(value ? 'rootForAllOn' : 'rootForAllOff')}
-            accessibilityState={{checked: value, disabled: busy, busy: rootPending}} disabled={busy} onPress={toggleRootForAll}
-            style={({pressed}) => [styles.dangerRow, value && styles.dangerRowOn, pressed && styles.pressed]}>
-            <View style={styles.flexCopy}>
-              <View style={styles.titleLine}>
-                <Text style={[type('label'), styles.shrink]}>{t('rootForAll')}</Text>
-                <View style={styles.riskPill}><Text style={[type('caption'), styles.riskText]}>{t('highRisk')}</Text></View>
-              </View>
-              <Text style={[type('meta'), value ? styles.riskText : styles.secondary]}>{t(value ? 'rootForAllOn' : 'rootForAllOff')}</Text>
-            </View>
-            {rootPending && <ActivityIndicator size="small" color={colors.ink}/>}
-            <TakuSwitch value={value} disabled={busy}/>
-          </Pressable>;
-        })()}
       </View>;
     })}
   </View>;
@@ -440,8 +417,7 @@ export function AppPermissionsScreen({repository, pollMs = DEFAULT_POLL_MS, now 
 
   const confirmCopy = confirmation?.kind === 'root'
     ? {title: t('confirmRootTitle', {app: confirmation.label}), body: t('confirmRootBody', {app: confirmation.label}), action: t('confirmRootAction')}
-    : confirmation?.kind === 'rootAll' ? {title: t('confirmRootAllTitle'), body: t('confirmRootAllBody'), action: t('confirmRootAllAction')}
-      : {title: t('confirmYoloTitle'), body: t('confirmYoloBody'), action: t('confirmYoloAction')};
+    : {title: t('confirmYoloTitle'), body: t('confirmYoloBody'), action: t('confirmYoloAction')};
 
   return <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
     {header}

@@ -7,11 +7,9 @@ ifeq ($(TAKU_PREINSTALL_PERSONAL_PROXY),true)
 _taku_device_debug_packages := TakuPersonalProxy
 endif
 
-ifneq ($(filter userdebug eng,$(TARGET_BUILD_VARIANT)),)
 TAKU_ENABLE_PIXEL_OTA ?= true
 ifeq ($(TAKU_ENABLE_PIXEL_OTA),true)
 _taku_device_system_ext_properties := lineage.updater.uri=https://worker.taku.ai/os-update/v1/canary/{device}/{type}/{incr}
-endif
 endif
 
 # Include in the existing product node to preserve Android inheritance ordering.

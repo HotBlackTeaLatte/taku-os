@@ -1,0 +1,88 @@
+type taku_broker, domain, coredomain, mlstrustedsubject;
+domain_trans(init, taku_runtime_exec, taku_broker)
+
+net_domain(taku_broker)
+binder_use(taku_broker)
+userfaultfd_use(taku_broker)
+binder_call(taku_broker, { system_server surfaceflinger servicemanager platform_app_all taku_system_app priv_app })
+allow taku_broker {
+    activity_service
+    package_service
+    package_native_service
+    role_service
+    settings_service
+    content_service
+    display_service
+    input_service
+    surfaceflinger_service
+    window_service
+    notification_service
+    power_service
+    audio_service
+    connectivity_service
+    wifi_service
+    location_service
+    alarm_service
+    clipboard_service
+    telecom_service
+    accessibility_service
+    permission_service
+    permissionmgr_service
+    appops_service
+    user_service
+    statusbar_service
+    device_config_service
+    media_session_service
+    shortcut_service
+    autofill_service
+    trust_service
+    batterystats_service
+    sensorservice_service
+    vibrator_manager_service
+    dropbox_service
+    usagestats_service
+    netstats_service
+    network_management_service
+    procstats_service
+    meminfo_service
+    cpuinfo_service
+    diskstats_service
+}:service_manager find;
+
+allow taku_broker { zygote_exec shell_exec toolbox_exec system_file taku_runtime_exec taku_magpie_exec }:file { rx_file_perms execute_no_trans };
+allow taku_broker system_file:dir r_dir_perms;
+allow taku_broker system_file:lnk_file r_file_perms;
+allow taku_broker system_file:file lock;
+allow taku_broker apex_info_file:file r_file_perms;
+allow taku_broker apex_module_data_file:dir search;
+get_prop(taku_broker, { device_config_runtime_native_prop device_config_runtime_native_boot_prop odsign_prop })
+r_dir_file(taku_broker, { dalvikcache_data_file apex_art_data_file })
+allow taku_broker dalvikcache_data_file:lnk_file r_file_perms;
+dontaudit taku_broker { dalvikcache_data_file apex_art_data_file }:file execute;
+allow taku_broker self:memfd_file { create read write getattr map execute };
+allow taku_broker self:process execmem;
+allow taku_broker proc_meminfo:file r_file_perms;
+allow taku_broker tmpfs:file rw_file_perms;
+dontaudit taku_broker tmpfs:file execute;
+
+binder_call(system_server, taku_broker)
+binder_call({ platform_app_all taku_system_app priv_app }, taku_broker)
+allow system_server taku_broker:fifo_file { getattr read write };
+allow surfaceflinger taku_broker:fifo_file { getattr read write };
+
+allow taku_broker node:tcp_socket node_bind;
+allow taku_broker port:tcp_socket name_bind;
+allow taku_broker taku_data_file:dir create_dir_perms;
+allow taku_broker taku_data_file:{ file lnk_file sock_file } create_file_perms;
+allow taku_broker taku_secret_file:dir create_dir_perms;
+allow taku_broker taku_secret_file:{ file lnk_file } create_file_perms;
+allow taku_broker self:unix_stream_socket { create_stream_socket_perms connectto };
+allow taku_broker taku_magpie:unix_stream_socket connectto;
+allow taku_broker taku_display:unix_stream_socket connectto;
+allow taku_broker taku_system_app:unix_stream_socket connectto;
+
+# TurnProcesses scans /proc/<pid>/{stat,environ} of Codex and its descendants and terminates them on cancel/close.
+r_dir_file(taku_broker, taku_agent_worker)
+allow taku_broker taku_agent_worker:process { signal sigkill sigstop signull };
+
+allow { taku_system_app platform_app_all priv_app shell taku_agent_worker } taku_broker:unix_stream_socket connectto;

@@ -29,6 +29,7 @@ final class SessionRemovalRuntime {
                     public void apply(String root, String target) throws Exception {
                         NativeBridge.askCleanupCodex("thread/" + target, new JSONObject().put("threadId", root));
                         NativeBridge.threadAvailability(root, target.equals("delete") ? "deleted" : "archived");
+                        ProactiveEvents.purgeShared(root);
                     }
                     public void cancel(String session) throws Exception {
                         screens.removalCancelled(session); NativeBridge.cancelRemovedSession(session); AgentViews.remove(session);

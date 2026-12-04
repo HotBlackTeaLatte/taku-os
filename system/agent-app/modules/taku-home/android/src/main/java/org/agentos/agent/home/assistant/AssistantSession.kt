@@ -30,7 +30,6 @@ import kotlinx.coroutines.withContext
 import org.agentos.agent.home.ScreenState
 import org.json.JSONArray
 import org.json.JSONObject
-import org.agentos.agent.home.menuscan.MenuVoiceHandoff
 import org.agentos.agent.home.menuscan.MenuCapture
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -1216,14 +1215,14 @@ class AssistantSession private constructor(private val context: Context, private
           try { send(effect.text, keepVoiceEntry = true) }
           catch (e: AssistantException) { recoverFailure(editor, e.code, effect.text) }
         } else {
-          val text = MenuVoiceHandoff.message(effect.text.trim(), menu.scan.toJson().toString())
-          val submission = HomeComposer.MenuSubmission(text, menu.photo, SystemInvocation.latest)
+          val text = effect.text.trim()
+          val submission = HomeComposer.MenuSubmission(text, menu.photo, menu.scan.toJson(), SystemInvocation.latest)
           try { sendRequest(text, keepVoiceEntry = true, menu = submission) }
           catch (e: AssistantException) {
             // Refused before anything was staged: keep what was said for Edit, as a failed menu
             // delivery does, and a menu refused only for being busy for Retry once the turn ends.
             if (e.code == "BUSY" && editor.menuSubmission == null) editor.menuSubmission = submission
-            recoverFailure(editor, e.code, MenuVoiceHandoff.spokenText(text))
+            recoverFailure(editor, e.code, text)
           }
         }
       }
@@ -1427,9 +1426,9 @@ class AssistantSession private constructor(private val context: Context, private
     text: String, keepVoiceEntry: Boolean = false, pollSendIntentId: String? = null,
     menu: HomeComposer.MenuSubmission? = null,
   ) {
-    val message = if (menu != null) MenuVoiceHandoff.spokenText(text) else text.trim()
+    val message = text.trim()
     if (text.length > MAX_TEXT)
-      throw AssistantException("INVALID_TEXT", if (menu != null) "The scanned menu is too long" else "Enter a message or select an attachment")
+      throw AssistantException("INVALID_TEXT", "The message is too long")
     if (message.isEmpty() && flow.value.draftAttachmentNames.isEmpty())
       throw AssistantException("INVALID_TEXT", "Enter a message or select an attachment")
     val now = flow.value
@@ -1622,12 +1621,12 @@ class AssistantSession private constructor(private val context: Context, private
         // The photo is gone, so the menu cannot be sent again, but what was said stays for Edit.
         current.menuSubmission = null
         flow.update { it.copy(sending = false, pending = null, error = code,
-          failedText = text?.let(MenuVoiceHandoff::spokenText) ?: it.failedText) }
-        recoverFailure(current, code, text?.let(MenuVoiceHandoff::spokenText))
+          failedText = text ?: it.failedText) }
+        recoverFailure(current, code, text)
         return
       }
       flow.update { it.copy(sending = false, pending = null, error = code,
-        failedText = text?.let(MenuVoiceHandoff::spokenText) ?: it.failedText) }
+        failedText = text ?: it.failedText) }
     }
   }
 
@@ -1773,7 +1772,7 @@ class AssistantSession private constructor(private val context: Context, private
     val menu = editor.menuSubmission
     if (menu != null && editor.stagingMenu) {
       flow.update { it.copy(sending = false, pending = null,
-        error = "NETWORK_UNAVAILABLE", failedText = MenuVoiceHandoff.spokenText(menu.text)) }
+        error = "NETWORK_UNAVAILABLE", failedText = menu.text) }
       return
     }
     runCatching { requestStop(s, reportErrors = false) } // nothing started yet is fine: the receipt path cancels it

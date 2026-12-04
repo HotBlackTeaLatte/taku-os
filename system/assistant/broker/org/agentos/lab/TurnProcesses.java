@@ -273,10 +273,27 @@ final class TurnProcesses {
         Map<Integer, Identity> processes = new LinkedHashMap<>();
         for (File entry : entries) {
             if (!entry.getName().matches("[0-9]+")) continue;
-            Identity identity = readIdentityChecked(Integer.parseInt(entry.getName()));
+            int pid = Integer.parseInt(entry.getName());
+            Identity identity;
+            try {
+                identity = readIdentityChecked(pid);
+            } catch (IOException unreadable) {
+                // Under Enforcing SELinux, non-root domains cannot read /proc/<pid>/stat of foreign
+                // domains; skip unrelated processes during discovery while keeping direct PID/server checks fail-closed.
+                if (isPermissionDenied(unreadable)) continue;
+                throw unreadable;
+            }
             if (identity != null) processes.put(identity.pid, identity);
         }
         return processes;
+    }
+
+    private static boolean isPermissionDenied(Throwable error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            String message = current.getMessage();
+            if (message != null && message.contains("Permission denied")) return true;
+        }
+        return false;
     }
 
     /** Examine only the requested tag of owned candidate processes. Never log environments. */

@@ -148,6 +148,12 @@ sh_binary {
     system_ext_specific: true,
 }
 
+sh_binary {
+    name: "taku-rea-mcp",
+    src: "system/plugins/taku-rea-mcp",
+    system_ext_specific: true,
+}
+
 prebuilt_etc {
     name: "taku-rea-pack-config",
     src: "system/plugins/rea-pack.conf",
@@ -209,6 +215,12 @@ sh_binary {
 }
 
 sh_binary {
+    name: "taku-netguard",
+    src: "image/runtime/taku-netguard",
+    system_ext_specific: true,
+}
+
+sh_binary {
     name: "taku-plugin",
     src: "system/assistant/taku-plugin",
     system_ext_specific: true,
@@ -229,6 +241,18 @@ sh_binary {
     system_ext_specific: true,
 }
 
+cc_binary {
+    name: "taku-magpie-gate",
+    srcs: ["adapters/magpie-runtime/magpie-gate.c"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-std=c11",
+    ],
+    system_ext_specific: true,
+}
+
 cc_prebuilt_binary {
     name: "taku-magpie-runtime",
     stem: "magpie-runtime",
@@ -244,6 +268,26 @@ prebuilt_etc {
     src: "system/assistant/task-result.schema.json",
     filename: "task-result.schema.json",
     sub_dir: "agentos",
+    system_ext_specific: true,
+}
+
+cc_prebuilt_binary {
+    name: "taku-codex-runtime",
+    stem: "codex-aarch64-unknown-linux-musl",
+    srcs: ["adapters/codex-runtime/downloads/codex-aarch64-unknown-linux-musl"],
+    compile_multilib: "64",
+    check_elf_files: false,
+    strip: { none: true },
+    system_ext_specific: true,
+}
+
+cc_prebuilt_binary {
+    name: "taku-code-mode-host",
+    stem: "codex-code-mode-host",
+    srcs: ["adapters/codex-runtime/downloads/codex-code-mode-host"],
+    compile_multilib: "64",
+    check_elf_files: false,
+    strip: { none: true },
     system_ext_specific: true,
 }
 

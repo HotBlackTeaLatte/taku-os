@@ -27,11 +27,13 @@ class HomeAssistantProvider : ContentProvider() {
     val out = Bundle()
     val callerUid = Binder.getCallingUid()
     val appCtx = context
-    val scope = if (method.startsWith("options/share/")) "taku.root" else "taku.control"
-    val allowed = if(method=="assistant/live-wake") appCtx!=null &&
-      callingPackage=="org.agentos.audio" && appCtx.packageManager.getPackagesForUid(callerUid)?.contains("org.agentos.audio")==true &&
-      appCtx.packageManager.checkSignatures("android","org.agentos.audio")==android.content.pm.PackageManager.SIGNATURE_MATCH
-    else appCtx == null || allowsHomeAssistantCall(method,
+    // The scope is chosen and checked before any parsing for execution or clearing identity.
+    val parsed = try { if (arg.isNullOrBlank()) JSONObject() else JSONObject(arg) } catch (_: Exception) { null }
+    val scope = HomeAssistantAccess.requiredScope(method, parsed)
+    val allowed = if (method == "assistant/live-wake") appCtx != null &&
+      callingPackage == "org.agentos.audio" && appCtx.packageManager.getPackagesForUid(callerUid)?.contains("org.agentos.audio") == true &&
+      appCtx.packageManager.checkSignatures("android", "org.agentos.audio") == android.content.pm.PackageManager.SIGNATURE_MATCH
+    else appCtx != null && allowsHomeAssistantCall(method,
       systemGesture = { TakuCallerAccess.canDeliverSystemGesture(appCtx, callerUid, Binder.getCallingPid(), callingPackage) },
       permitted = { TakuCallerAccess.isAllowed(appCtx, callerUid, scope) },
     )
@@ -39,10 +41,13 @@ class HomeAssistantProvider : ContentProvider() {
       out.putString("result", JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Assistant access denied by App Permission Center").toString())
       return out
     }
+    // No second check: trusted callers see everything, a third-party app only when it asked
+    // for content and passed the taku.root check above.
+    val showContent = scope == HomeAssistantAccess.ROOT || TakuCallerAccess.isTrusted(appCtx, callerUid)
     val identity = Binder.clearCallingIdentity()
     try {
       val ctx = context ?: throw AssistantException("UNAVAILABLE", "provider not attached")
-      val p = if (arg.isNullOrBlank()) JSONObject() else JSONObject(arg)
+      val p = parsed ?: JSONObject(arg)
       val onUiThread = Looper.myLooper() == Looper.getMainLooper()
       val writesDraft = method == "assistant/draft" || method == "assistant/release"
       // live-text waits for Taku Audio to accept the text, so the caller never sees a false success.
@@ -158,7 +163,8 @@ class HomeAssistantProvider : ContentProvider() {
         }
         session.toJson()
       }
-      out.putString("result", JSONObject().put("ok", true).put("result", result).toString())
+      val visible = if (showContent) result else HomeAssistantAccess.uiState(result)
+      out.putString("result", JSONObject().put("ok", true).put("result", visible).toString())
     } catch (e: AssistantException) {
       out.putString("result", JSONObject().put("ok", false).put("code", e.code).put("message", e.message).toString())
     } catch (e: GatewayException) {

@@ -43,8 +43,17 @@ with zipfile.ZipFile(packages[0]) as archive:
             or product_props.get('ro.product.product.device')!='tokay'
             or vendor.get('ro.product.vendor.device')!='tokay'):
         raise SystemExit('Wrong target device')
-    if system.get('ro.build.type')!='userdebug' or product_props.get('ro.product.build.type')!='userdebug':
+    build_type=system.get('ro.build.type')
+    expected_variant=run_input.get('buildVariant')
+    if build_type not in ('user','userdebug') or product_props.get('ro.product.build.type')!=build_type:
         raise SystemExit('Wrong target build variant')
+    if expected_variant and build_type!=expected_variant:
+        raise SystemExit(f'Target-files build variant {build_type} differs from requested {expected_variant}')
+    for prop_name, prop_map in [('SYSTEM/build.prop', system), ('PRODUCT/etc/build.prop', product_props), ('VENDOR/build.prop', vendor)]:
+        if prop_map.get('ro.debuggable') not in (None, '0'):
+            raise SystemExit(f'Hardened build must not set ro.debuggable=1 ({prop_name})')
+        if prop_map.get('ro.adb.secure') == '0':
+            raise SystemExit(f'Hardened build must not set ro.adb.secure=0 ({prop_name})')
     # This is the ROM platform contract, independent of the Agent APK's targetSdk.
     release=system.get('ro.build.version.release')
     sdk=system.get('ro.build.version.sdk')
@@ -106,8 +115,15 @@ with zipfile.ZipFile(packages[0]) as archive:
     if vbmeta_flags & ~1:
         raise SystemExit('Root vbmeta disables boot verification or has unsupported flags; cannot measure OTA baseline')
     signing_evidence['vbmetaFlags']=vbmeta_flags
-    for suffix in ['/TakuAssistant.apk','/agentos-task-broker.jar','/agentos-virtual-display.jar','/agentos-resolver-bridge.jar','/phone-display','/taku-device','/device-probe.sh','/taku-runtime-start','/codex/codex.tar.gz','/bin/magpie','/bin/magpie-runtime','/etc/init/taku-magpie.rc','/etc/magpie-LICENSE']:
+    for suffix in ['/TakuAssistant.apk','/agentos-task-broker.jar','/agentos-virtual-display.jar','/agentos-resolver-bridge.jar','/phone-display','/taku-device','/device-probe.sh','/taku-runtime-start','/bin/taku-netguard','/bin/codex-aarch64-unknown-linux-musl','/bin/codex-code-mode-host','/bin/magpie','/bin/taku-magpie-gate','/bin/magpie-runtime','/etc/init/taku-magpie.rc','/etc/magpie-LICENSE']:
         if not any(n.endswith(suffix) for n in names):raise SystemExit('Missing Taku integration: '+suffix)
+    forbidden_dev_tokens=('TakuGodMode','taku-godmode','taku-adb','taku-rea','rea-provider','rea-pack.conf','codex.tar.gz','code-mode-host.tar.gz')
+    dev_leaks=[n for n in names if any(tok in n for tok in forbidden_dev_tokens)]
+    if dev_leaks:raise SystemExit('Hardened build must not include dev/RE artifacts: '+str(dev_leaks))
+    for init_rc in sorted(n for n in names if n.startswith('SYSTEM_EXT/etc/init/') and n.endswith('.rc')):
+        rc_text=archive.read(init_rc).decode('utf-8',errors='replace')
+        if 'u:r:su:s0' in rc_text or 'seclabel u:r:su:' in rc_text:
+            raise SystemExit('Hardened init rc must not reference u:r:su:s0: '+init_rc)
     for entry in (
         'SYSTEM_EXT/etc/default-permissions/taku-assistant.xml',
         'SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk',
@@ -131,7 +147,7 @@ with zipfile.ZipFile(packages[0]) as archive:
         item['path']=='system/agent-app/out/TakuAgent.apk'
         for item in json.loads(input_manifest.read_text())['files']))
     surf_entries=('SYSTEM_EXT/app/TakuSurf/TakuSurf.apk',
-                  'SYSTEM_EXT/overlay/TakuSurfBrowserOverlay/TakuSurfBrowserOverlay.apk')
+                  'SYSTEM_EXT/overlay/TakuSurfBrowserOverlay.apk')
     surf_declared=input_manifest.is_file() and any(
         item['path']=='system/taku-surf/Android.bp'
         for item in json.loads(input_manifest.read_text())['files'])
@@ -161,6 +177,16 @@ with zipfile.ZipFile(packages[0]) as archive:
     apk_name=next(n for n in names if n.endswith('/TakuAssistant.apk'))
     try:
         with zipfile.ZipFile(io.BytesIO(archive.read(apk_name))) as apk:
+            manifest_bytes=apk.read('AndroidManifest.xml')
+            if b'JevTestTrigger' in manifest_bytes or 'JevTestTrigger'.encode('utf-16le') in manifest_bytes:
+                raise SystemExit('Hardened TakuAssistant.apk must not export JevTestTrigger')
+            aapt2=pathlib.Path.cwd()/'out/host/linux-x86/bin/aapt2'
+            if aapt2.is_file():
+                with tempfile.NamedTemporaryFile(suffix='.apk',dir=results) as tmp_apk:
+                    tmp_apk.write(archive.read(apk_name));tmp_apk.flush()
+                    xmltree=__import__('subprocess').check_output([str(aapt2),'dump','xmltree',tmp_apk.name,'--file','AndroidManifest.xml'],text=True,errors='replace')
+                    if 'JevTestTrigger' in xmltree:
+                        raise SystemExit('Hardened TakuAssistant.apk must not declare JevTestTrigger')
             for entry in assistant_assets:
                 actual=apk.read(entry)
                 if actual!=(expected_root/entry).read_bytes():raise SystemExit('Agent asset differs from immutable source: '+entry)
@@ -257,7 +283,7 @@ for p in dict.fromkeys(files):
     with p.open('rb') as f:
         for chunk in iter(lambda:f.read(8*1024*1024),b''):h.update(chunk)
     records.append({'path':str(p),'bytes':p.stat().st_size,'sha256':h.hexdigest()})
-state={'phase':'artifact-verified','updatedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'romBuilt':True,'target':'tokay','variant':'userdebug','artifacts':records,'firmwareEntries':firmware,'physicalDeviceVerified':False,'coldBootVerified':False,'safeToFlashWithoutDeviceFirmwareAssessment':False,'signing':'development build; certificate evidence in baseline receipt; OTA/payload/AVB signatures not verified','security':'upstream userdebug su domain is permissive; not a production enforcing agent domain'}
+state={'phase':'artifact-verified','updatedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'romBuilt':True,'target':'tokay','variant':build_type,'artifacts':records,'firmwareEntries':firmware,'physicalDeviceVerified':False,'coldBootVerified':False,'safeToFlashWithoutDeviceFirmwareAssessment':False,'signing':'development build; certificate evidence in baseline receipt; OTA/payload/AVB signatures not verified','security':'enforcing taku sepolicy domains (no u:r:su:s0 persistent services)'}
 state['identity']=identity
 state['agentAssetsSha256']=asset_hashes
 receipt={

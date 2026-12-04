@@ -27,6 +27,13 @@ final class NativeBridge {
   Call(String m,JSONObject p){method=m;params=p;}
  }
  static final ScheduledExecutorService streamExpiry=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"session-stream-expiry");t.setDaemon(true);return t;});
+ // A burst of history reads keeps only the newest pending refreshes.
+ private static final Executor referenceGrantRefresh = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+         new ArrayBlockingQueue<>(4), task -> {
+          Thread worker = new Thread(task, "notebook-reference-grants");
+          worker.setDaemon(true);
+          return worker;
+         }, new ThreadPoolExecutor.DiscardOldestPolicy());
  static final ByokProviders byok=new ByokProviders();
  static final BlockingQueue<Call> inbox=new LinkedBlockingQueue<>(64);
  static final WorkspaceAdmissions admissions=new WorkspaceAdmissions(() -> DedicatedScreensOnDevice.shared());
@@ -110,10 +117,24 @@ final class NativeBridge {
  static void start()throws Exception {
   SessionRemovalRuntime.initialize();
   try (CleanupWork.Held held5 = lock()) {
-  if(started)return;WorkspaceExecutionRuntime.initialize();LocalServerSocket server=new LocalServerSocket("taku-agent-native");started=true;
+  if(started)return;WorkspaceExecutionRuntime.initialize();LocalServerSocket server=early!=null?early:new LocalServerSocket(SOCKET);early=null;started=true;
   try{AudioConfigBridge.start();}catch(Exception unavailable){System.err.println("audio config bridge unavailable");}
-  Thread listener=new Thread(()->{while(true)try{LocalSocket socket=server.accept();Thread worker=new Thread(()->serve(socket),"native-ui-rpc");worker.setDaemon(true);worker.start();}catch(Exception ignored){break;}},"native-ui-listener");listener.setDaemon(true);listener.start();
+  // Root and system keep a thread per connection (session streams stay open). Shell and apps,
+  // which may only reach plugin operations, share small bounded pools so they can't exhaust the broker.
+  ExecutorService shell=boundedPool("native-shell-rpc"),apps=boundedPool("native-app-rpc");
+  Thread listener=new Thread(()->{while(true){LocalSocket socket;try{socket=server.accept();}catch(Exception ignored){break;}
+   int uid;try{uid=socket.getPeerCredentials().getUid();}catch(Exception unreadable){closeQuietly(socket);continue;}
+   if(uid==0||uid==1000){Thread worker=new Thread(()->serve(socket),"native-ui-rpc");worker.setDaemon(true);worker.start();continue;}
+   try{(uid==2000?shell:apps).execute(()->serve(socket));}catch(RejectedExecutionException busy){closeQuietly(socket);}}},"native-ui-listener");listener.setDaemon(true);listener.start();
  } }
+ static final String SOCKET="taku-agent-native";
+ private static LocalServerSocket early;
+ /** Takes the socket name before the user unlocks, so an app can't hold it first (see TaskBroker). */
+ static synchronized void bindEarly()throws IOException { if(early==null&&!started)early=new LocalServerSocket(SOCKET); }
+ private static ExecutorService boundedPool(String name){
+  return new ThreadPoolExecutor(2,2,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(8),r->{Thread t=new Thread(r,name);t.setDaemon(true);return t;});
+ }
+ private static void closeQuietly(LocalSocket socket){try{socket.close();}catch(IOException ignored){}}
  static String read(InputStream in,int limit)throws IOException {
   ByteArrayOutputStream out=new ByteArrayOutputStream();
   byte[] buffer=new byte[4096];
@@ -138,11 +159,19 @@ final class NativeBridge {
   if (uid == 0 || uid == 1000) return true;
   return pluginClient(input) && (uid == 2000 || permissionProvider.test(uid));
  }
+ static final int MAX_REQUEST=2_000_000;
+ static final int MAX_APP_REQUEST=64*1024;
+ /**
+  * Root, system and shell send up to 2 MB. An app is checked against the Permission Center before
+  * anything is read, and may then send one small plugin request.
+  */
  static JSONObject readAuthorizedRequest(InputStream stream, int uid, java.util.function.IntPredicate permissionProvider) throws Exception {
-  JSONObject input=new JSONObject(read(stream, 2_000_000));
-  return isCallerAuthorized(uid,input,permissionProvider) ? input : null;
+  boolean privileged=uid==0||uid==1000||uid==2000;
+  if(!privileged&&!(uid>=10000&&permissionProvider.test(uid)))return null;
+  JSONObject input=new JSONObject(read(stream, privileged?MAX_REQUEST:MAX_APP_REQUEST));
+  return isCallerAuthorized(uid,input,privileged?permissionProvider:granted->true) ? input : null;
  }
- static void serve(LocalSocket socket){try(LocalSocket s=socket){int uid=s.getPeerCredentials().getUid();s.setSoTimeout(45000);JSONObject input=readAuthorizedRequest(s.getInputStream(),uid,AppPermissionPolicy::isRootSocketAllowed);if(input==null)return;if("subscribeSession".equals(input.optString("op"))){serveSession(s,input);return;}JSONObject answer;
+ static void serve(LocalSocket socket){try(LocalSocket s=socket){int uid=s.getPeerCredentials().getUid();s.setSoTimeout(uid==0||uid==1000||uid==2000?45000:5000);JSONObject input=readAuthorizedRequest(s.getInputStream(),uid,AppPermissionPolicy::isRootSocketAllowed);if(input==null)return;if("subscribeSession".equals(input.optString("op"))){serveSession(s,input);return;}JSONObject answer;
   try { switch(input.getString("op")){
    case "state":answer=state(input.optString("threadId"));break;
    case "pendingPhoneQuestions":answer=pendingPhoneQuestions();break;
@@ -161,6 +190,9 @@ final class NativeBridge {
    case "skillCredential":answer=SkillCredentials.control(input);break;
    case "workspaceTextFiles":answer=WorkspaceTextFiles.control(input);break;
    case "memory":answer=MemoryBridge.control(input);break;
+   case "proactiveEvents":if(uid!=0&&uid!=1000&&uid!=2000)throw new SecurityException("PERMISSION_DENIED");answer=ProactiveEvents.shared().control(input);break;
+   // First-party event producers: only the Assistant's signature-checked event-source provider (UID 1000) or root names a producer.
+   case "proactiveEventSource":if(uid!=0&&uid!=1000)throw new SecurityException("PERMISSION_DENIED");answer=ProactiveEvents.shared().produce(input);break;
    case "imeReplies":answer=ImeReplies.control(input,uid);break;
    case "systemAi":answer=SystemAi.control(input);break;
    case "byok":answer=byok.control(input);break;
@@ -297,9 +329,22 @@ final class NativeBridge {
    if(metadata)AgentViews.saveMetadata(thread);else AgentViews.save(thread);
    if(method.equals("thread/start"))CodexAppServer.shared.rememberNativeThread(result);
    JSONObject view=AgentViews.snapshot(id);if(view!=null)result.put("thread",view);
+   scheduleReferenceGrantRefresh(thread.optJSONArray("turns"), false);
   }
-  if(method.equals("thread/turns/list")&&params!=null){String id=params.getString("threadId");if(!MemoryGen.owns(id))AgentViews.prepareReply(id,HarnessCatalog.replyContract(),true);boolean descending=!params.optString("sortDirection","desc").equals("asc"),hasCursor=!params.optString("cursor").isEmpty();AgentViews.mergeTurnPage(id,result.getJSONArray("data"),descending,descending?hasCursor:!hasCursor,params.optString("itemsView").equals("full"));JSONObject view=AgentViews.snapshot(id);if(view!=null)result.put("data",view.getJSONArray("turns"));}
+  if(method.equals("thread/turns/list")&&params!=null){
+   String id=params.getString("threadId");if(!MemoryGen.owns(id))AgentViews.prepareReply(id,HarnessCatalog.replyContract(),true);
+   boolean descending=!params.optString("sortDirection","desc").equals("asc"),hasCursor=!params.optString("cursor").isEmpty();
+   JSONArray page=result.getJSONArray("data");
+   AgentViews.mergeTurnPage(id,page,descending,descending?hasCursor:!hasCursor,params.optString("itemsView").equals("full"));
+   JSONObject view=AgentViews.snapshot(id);if(view!=null)result.put("data",view.getJSONArray("turns"));
+   scheduleReferenceGrantRefresh(page, descending);
+  }
  } }
+
+ /** Send read-only native turns because display projection can fold receipt text. */
+ private static void scheduleReferenceGrantRefresh(JSONArray turns, boolean newestFirst) {
+  if(turns!=null&&turns.length()>0)referenceGrantRefresh.execute(() -> NotebookBridge.refreshReferenceGrants(turns, newestFirst));
+ }
 
  static JSONObject state(String thread)throws Exception { try (CleanupWork.Held held9 = lock()) {
   JSONObject r=state.containsKey(thread)?new JSONObject(state.get(thread).toString()):new JSONObject();JSONArray pending=new JSONArray();for(JSONObject q:requests.values()){String t=q.optJSONObject("params").optString("threadId");if(t.isEmpty()||t.equals(thread))pending.put(q);}r.put("executionScreen",DedicatedScreensOnDevice.shared().describe(thread));r.put("requests",pending);r.put("runtimeEvents",new JSONArray(globalEvents.toString()));r.put("ready",CodexAppServer.shared!=null);return r;
@@ -455,7 +500,7 @@ final class NativeBridge {
     DedicatedScreensOnDevice.shared().asked(params.optString("threadId"),shown.optString(confirmation?"title":"question"),shown.optString("returnTo"));
     String key=UUID.randomUUID().toString();requests.put(key,new JSONObject().put("key",key).put("id",event.get("id")).put("method",confirmation?"phone/confirmAction":"phone/askUser").put("params",snapshot));return;
    }
-   boolean observation=tool.endsWith("device_info")||matchesTool(tool,"screen_status")||matchesTool(tool,"inspect_uber_upcoming")||tool.endsWith("observe_background")||tool.endsWith("memory_search")||tool.endsWith("memory_get")||matchesTool(tool,"notebook_recall")||matchesTool(tool,"notebook_lists")||matchesTool(tool,"notebook_query")||matchesTool(tool,"apps")||(matchesTool(tool,"matter")&&params.optJSONObject("arguments")!=null&&params.getJSONObject("arguments").optString("action").equals("read"))||(matchesTool(tool,"audio")&&params.optJSONObject("arguments")!=null&&(params.getJSONObject("arguments").optString("action").equals("capabilities")||params.getJSONObject("arguments").optString("operation").equals("status")));
+   boolean observation=tool.endsWith("device_info")||matchesTool(tool,"screen_status")||matchesTool(tool,"inspect_uber_upcoming")||tool.endsWith("observe_background")||tool.endsWith("memory_search")||tool.endsWith("memory_get")||matchesTool(tool,"notebook_recall")||matchesTool(tool,"notebook_read_video")||matchesTool(tool,"notebook_lists")||matchesTool(tool,"notebook_query")||matchesTool(tool,"apps")||(matchesTool(tool,"matter")&&params.optJSONObject("arguments")!=null&&params.getJSONObject("arguments").optString("action").equals("read"))||(matchesTool(tool,"events")&&ProactiveEvents.observation(params.optJSONObject("arguments")))||(matchesTool(tool,"audio")&&params.optJSONObject("arguments")!=null&&(params.getJSONObject("arguments").optString("action").equals("capabilities")||params.getJSONObject("arguments").optString("operation").equals("status")));
    if(surf!=null)observation=!surf.request().action().write;
    if(!observation&&mode.equals("readOnly")){server.nativeReply(event.get("id"),PhoneNativeTools.failure("This conversation is read-only; the phone operation was blocked"));return;}
    if(!observation&&hasPhoneQuestion(params.optString("threadId"))){server.nativeReply(event.get("id"),surf==null?PhoneNativeTools.failure("Wait for the user to handle the current confirmation before continuing phone operations"):PhoneSurf.toolResult(PhoneSurf.error("PERMISSION_DENIED","Wait for the current confirmation before another Surf write")));return;}
@@ -469,6 +514,7 @@ final class NativeBridge {
   String key=UUID.randomUUID().toString();requests.put(key,new JSONObject().put("key",key).put("id",event.get("id")).put("method",method).put("params",params));
  } }
  private static String phoneApprovalReason(String tool,JSONObject args){
+  if(matchesTool(tool,"events"))return "Allow publishing this conversation event to other conversations that subscribed to it?";
   if(matchesTool(tool,"surf"))return "Allow Surf action "+(args==null?"":args.optString("action"))+" with the displayed arguments on this exact screen allocation?";
   if(matchesTool(tool,"prepare_foreground_draft"))return "Allow preparing a draft in the current conversation input field without sending it?";
   if(matchesTool(tool,"notebook_open"))return args!=null&&args.optString("destination").equals("source")

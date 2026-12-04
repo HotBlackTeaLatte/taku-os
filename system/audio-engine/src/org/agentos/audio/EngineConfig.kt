@@ -3,6 +3,7 @@ package org.agentos.audio
 
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import android.os.Process
 import org.json.JSONObject
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,7 +16,9 @@ class EngineConfig(private val update: (JSONObject) -> Unit, private val unavail
     class Control(private val request: JSONObject) : Closeable {
         private val socket=LocalSocket()
         fun execute(): JSONObject {
-            socket.connect(LocalSocketAddress("taku-audio-config"));check(socket.peerCredentials.uid==0)
+            socket.connect(LocalSocketAddress("taku-audio-config"))
+            val peerUid = socket.peerCredentials.uid
+            check(peerUid == 0 || peerUid == Process.SYSTEM_UID)
             socket.soTimeout=if(request.optString("op")=="translate")30000 else 5000
             socket.outputStream.write((request.toString()+"\n").toByteArray())
             val answer=JSONObject(socket.inputStream.bufferedReader().readLine() ?: error("Audio configuration service did not respond"))
@@ -33,7 +36,8 @@ class EngineConfig(private val update: (JSONObject) -> Unit, private val unavail
                 try {
                     LocalSocket().use { local ->
                         socket = local; local.connect(LocalSocketAddress("taku-audio-config"))
-                        check(local.peerCredentials.uid == 0)
+                        val peerUid = local.peerCredentials.uid
+                        check(peerUid == 0 || peerUid == Process.SYSTEM_UID)
                         local.outputStream.write("{\"op\":\"subscribe\"}\n".toByteArray())
                         val input = local.inputStream.bufferedReader()
                         while (!closed.get()) {

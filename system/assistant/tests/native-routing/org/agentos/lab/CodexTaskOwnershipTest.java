@@ -16,6 +16,11 @@ import org.json.JSONObject;
 public final class CodexTaskOwnershipTest {
     private static final String THREAD="10000000-0000-4000-8000-000000000001";
     private static final String OTHER="20000000-0000-4000-8000-000000000002";
+    private static final String IMAGE_HISTORY_THREAD = "30000000-0000-4000-8000-000000000003";
+    private static final String INLINE_IMAGE = "data:image/jpeg;base64,AAAA";
+    private static final String EXTERNAL_IMAGE = "https://example.test/image.jpg?ref=data:image/jpeg;base64,AAAA";
+    private static final String NON_IMAGE_DATA = "data:text/plain;base64,SGk=";
+    private static final String HISTORY_TEXT = "帧 \"imageUrl\": \"" + INLINE_IMAGE + "\"\n原始路径 C:\\notebook";
     private static int checks;
     private static void check(boolean value,String message) {checks++;if(!value)throw new AssertionError(message);}
     private static JSONObject result(JSONObject request,JSONObject value) {return new JSONObject().put("id",request.getInt("id")).put("result",value);}
@@ -28,6 +33,30 @@ public final class CodexTaskOwnershipTest {
         emit(new JSONObject().put("method",method).put("params",params));
     }
     private static JSONObject message(String id) {return new JSONObject().put("id",id).put("type","agentMessage").put("text",id);}
+    private static JSONObject imageHistory() {
+        String sheet = INLINE_IMAGE + "A".repeat(2_250_000);
+        JSONArray items = new JSONArray();
+        for (int i = 0; i < 2; i++) {
+            JSONObject receipt = new JSONObject().put("schema", "taku.notebook.video/1").put("postId", "700" + i);
+            JSONArray content = new JSONArray()
+                    .put(new JSONObject().put("type", "inputText").put("text", receipt.toString()));
+            for (int j = 0; j < 2; j++) {
+                content.put(new JSONObject().put("type", "inputImage").put("imageUrl", sheet));
+            }
+            items.put(new JSONObject().put("id", "notebook-" + i).put("type", "dynamicToolCall")
+                    .put("namespace", "taku_phone").put("tool", "notebook_read_video")
+                    .put("success", true).put("contentItems", content));
+        }
+        items.put(message("history-reply").put("text", HISTORY_TEXT));
+        JSONObject thread = new JSONObject().put("id", IMAGE_HISTORY_THREAD).put("turns",
+                new JSONArray().put(turn("image-turn", "completed").put("items", items)));
+        return new JSONObject().put("thread", thread).put("model", "host-model")
+                .put("wireExamples", new JSONArray()
+                        .put(new JSONObject().put("image_url", INLINE_IMAGE))
+                        .put(new JSONObject().put("image_url", new JSONObject().put("url", INLINE_IMAGE)))
+                        .put(new JSONObject().put("imageUrl", EXTERNAL_IMAGE).put("url", NON_IMAGE_DATA))
+                        .put(new JSONObject().put("text", INLINE_IMAGE)));
+    }
     private static void runtime() throws Exception {
         JSONObject owner=null;List<JSONObject> nativeStarts=new ArrayList<>();
         JSONObject goal = new JSONObject().put("goal", JSONObject.NULL);
@@ -75,6 +104,8 @@ public final class CodexTaskOwnershipTest {
                     event("turn/completed",THREAD,"owned-turn",null);
                 } else if(method.equals("account/read"))emit(result(request,new JSONObject().put("account",new JSONObject().put("type","host"))));
                 else if(method.equals("model/list"))emit(result(request,new JSONObject().put("data",new JSONArray().put(new JSONObject().put("model","host-model").put("isDefault",true)))));
+                else if (method.equals("thread/read") && params.optBoolean("includeTurns")
+                        && IMAGE_HISTORY_THREAD.equals(params.optString("threadId"))) emit(result(request, imageHistory()));
                 else if(method.equals("thread/resume")||method.equals("thread/read"))emit(result(request,new JSONObject().put("model","host-model").put("thread",new JSONObject().put("id",params.getString("threadId")).put("turns",new JSONArray()))));
                 else if (method.equals("thread/goal/get")) {
                     emit(result(request, goal));
@@ -362,16 +393,62 @@ public final class CodexTaskOwnershipTest {
             NativeBridge.inbox.clear(); NativeBridge.requests.clear(); NativeBridge.state.clear(); NativeBridge.phonePermissions.clear();
         }
     }
+    private static void readingImageHistoryKeepsTheStdioConnection() throws Exception {
+        try (CodexAppServer server = new CodexAppServer(new File("/dev/null"), event -> {})) {
+            JSONObject response = server.call("thread/read", new JSONObject()
+                    .put("threadId", IMAGE_HISTORY_THREAD).put("includeTurns", true));
+            JSONObject thread = response.getJSONObject("thread");
+            JSONObject turn = thread.getJSONArray("turns").getJSONObject(0);
+            check(thread.getString("id").equals(IMAGE_HISTORY_THREAD) && turn.getString("id").equals("image-turn")
+                    && turn.getString("status").equals("completed"), "large history retains thread and turn metadata");
+            JSONArray items = turn.getJSONArray("items");
+            check(items.length() == 3, "large history retains all item positions");
+            for (int i = 0; i < 2; i++) {
+                JSONObject item = items.getJSONObject(i);
+                check(item.getString("type").equals("dynamicToolCall") && item.getString("id").equals("notebook-" + i)
+                        && item.getString("namespace").equals("taku_phone")
+                        && item.getString("tool").equals("notebook_read_video") && item.getBoolean("success"),
+                        "large history retains notebook call identity");
+                JSONArray content = item.getJSONArray("contentItems");
+                JSONObject receipt = new JSONObject(content.getJSONObject(0).getString("text"));
+                check(content.getJSONObject(0).getString("type").equals("inputText")
+                        && receipt.getString("schema").equals("taku.notebook.video/1")
+                        && receipt.getString("postId").equals("700" + i), "large history retains notebook receipt text");
+                check(content.length() == 3, "large history retains the position of both contact sheets");
+                for (int j = 1; j < 3; j++) {
+                    JSONObject image = content.getJSONObject(j);
+                    check(image.getString("type").equals("inputImage") && image.getString("imageUrl").isEmpty(),
+                            "image payload is omitted without removing the native image block");
+                }
+            }
+            check(items.getJSONObject(2).getString("text").equals(HISTORY_TEXT),
+                    "quoted field names inside text, line escapes and ordinary Unicode survive unchanged");
+            JSONArray examples = response.getJSONArray("wireExamples");
+            check(examples.getJSONObject(0).getString("image_url").isEmpty()
+                    && examples.getJSONObject(1).getJSONObject("image_url").getString("url").isEmpty(),
+                    "inline image URL aliases also omit image data");
+            check(examples.getJSONObject(2).getString("imageUrl").equals(EXTERNAL_IMAGE)
+                    && examples.getJSONObject(2).getString("url").equals(NON_IMAGE_DATA)
+                    && examples.getJSONObject(3).getString("text").equals(INLINE_IMAGE),
+                    "external URLs, non-image URLs and literal data-shaped text stay intact");
+            JSONObject next = server.call("model/list", new JSONObject());
+            check(next.getJSONArray("data").getJSONObject(0).getString("model").equals("host-model"),
+                    "the same app-server connection handles the next RPC");
+        }
+    }
     public static void main(String[] args) throws Exception {
         if(args.length>0&&args[0].equals("runtime")){runtime();return;}
         ownership("success");ownership("conflict");ownership("reject");
         liveTaskControl("replace");
         liveTaskControl("cancel");
+        readingImageHistoryKeepsTheStdioConnection();
         System.out.println("CodexTaskOwnershipTest: "+checks+" ownership assertions passed");
     }
 }
 
 final class TaskBroker {
+    static final String HISTORY_UNSYNCED = " History has not fully synchronized. Reopen the conversation to refresh.";
+    static final String HARNESS_INCOMPLETE = " Some Harness receipts have not been saved; native execution results are unchanged.";
     static File ROOT=new File(System.getProperty("java.io.tmpdir"),"unused-task-broker");
     static String read(File file) throws IOException {return Files.readString(file.toPath());}
     static void write(File file,String value) throws IOException {
@@ -380,6 +457,8 @@ final class TaskBroker {
         Files.move(temporary.toPath(),file.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
     }
     static void state(File directory,JSONObject request,String state,String message) throws IOException {write(new File(directory,"state.json"),new JSONObject().put("id",request.getString("id")).put("state",state).toString());}
+    /** Production also publishes a `subagent` event; the bus is outside this test. */
+    static void finish(File directory,String outcome) throws IOException {write(new File(directory,"done"),outcome);}
     static String command(String... command) {throw new AssertionError("Device commands are outside this host test");}
     static void controls() {}
 }

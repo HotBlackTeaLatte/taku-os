@@ -9,7 +9,7 @@ import java.io.*;
 
 /** Actual Android picker selection is prepared before this test; responses are real upstream. */
 public final class ComposerAcceptanceTest extends UiAutomatorTestCase {
-    static final String PKG="org.agentos.assistant",ROOT="/data/user/0/"+PKG+"/files/runtime/";
+    static final String PKG="org.agentos.assistant",ROOT="/data/local/agentos/runtime/";
     static class Node extends UiObject {
         Node(String description){super(new UiSelector().packageName(PKG).description(description));}
         boolean replace(String value){AccessibilityNodeInfo n=findAccessibilityNodeInfo(3000);Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value);return n!=null&&n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b);}

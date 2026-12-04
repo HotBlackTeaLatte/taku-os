@@ -1,7 +1,10 @@
 package org.taku.weather;
 public final class DataProvider extends android.content.ContentProvider {
  @Override public boolean onCreate(){return true;}
- @Override public android.os.Bundle call(String method,String arg,android.os.Bundle extras){android.os.Bundle out=new android.os.Bundle();long token=android.os.Binder.clearCallingIdentity();try{
+ @Override public android.os.Bundle call(String method,String arg,android.os.Bundle extras){android.os.Bundle out=new android.os.Bundle();
+  // Now-playing data, media control and the saved location are not for every app: check the caller first.
+  if(!org.taku.widgetkit.CallerAccess.allowed(getContext(),android.os.Binder.getCallingUid())){out.putString("result",org.taku.widgetkit.CallerAccess.denied());return out;}
+  long token=android.os.Binder.clearCallingIdentity();try{
   org.json.JSONObject p=new org.json.JSONObject(arg==null?"{}":arg),result;
   switch(method){case "open":result=WeatherLaunch.command(getContext());break;case "get":result=WeatherData.read(getContext());break;case "location/set":result=WeatherData.location(getContext(),p);break;case "cities/search":result=new org.json.JSONObject().put("cities",WeatherData.search(p.getString("query")));break;case "refresh":WeatherData.refresh(getContext());result=WeatherData.read(getContext());break;default:throw new IllegalArgumentException("UNKNOWN_METHOD");}
   out.putString("result",new org.json.JSONObject().put("ok",true).put("result",result).toString());

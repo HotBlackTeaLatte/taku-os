@@ -15,10 +15,19 @@ final class PhoneDraftTarget {
             return valid() && other.valid() && other.left >= left && other.top >= top
                     && other.right <= right && other.bottom <= bottom;
         }
+        boolean intersects(Box other) {
+            return valid() && other.valid() && left < other.right && right > other.left
+                    && top < other.bottom && bottom > other.top;
+        }
     }
 
-    record Window(int id, int displayId, int layer, boolean application,
-                  boolean active, boolean focused, String packageName, Box bounds) {}
+    record Window(int id, int displayId, int layer, boolean application, boolean ime,
+                  boolean active, boolean focused, String packageName, Box bounds) {
+        Window(int id, int displayId, int layer, boolean application,
+               boolean active, boolean focused, String packageName, Box bounds) {
+            this(id, displayId, layer, application, false, active, focused, packageName, bounds);
+        }
+    }
 
     record Node(int key, String packageName, Box bounds, boolean visible, boolean enabled,
                 boolean editable, boolean password, boolean supportsSetText,
@@ -30,6 +39,8 @@ final class PhoneDraftTarget {
         if (packageName == null || packageName.length() > 200
                 || !packageName.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+"))
             throw failure("INVALID_PACKAGE_NAME");
+        if (SensitiveAppPolicy.isSensitivePackage(packageName))
+            throw failure("SENSITIVE_APP_REJECTED");
         if (title == null || title.length() > MAX_TITLE_LENGTH || normalizeTitle(title).isEmpty())
             throw failure("INVALID_CONVERSATION_TITLE");
         if (text == null || text.isBlank() || text.length() > MAX_TEXT_LENGTH)
@@ -57,6 +68,17 @@ final class PhoneDraftTarget {
         if (!expectedPackage.equals(top.packageName())) throw failure("FOREGROUND_PACKAGE_MISMATCH");
         if (!top.bounds().valid()) throw failure("FOREGROUND_BOUNDS_UNAVAILABLE");
         return top;
+    }
+
+    static void requireNotObscured(List<Window> windows, Window top, Box titleBounds, Box editorBounds)
+            throws IOException {
+        for (Window window : windows) {
+            if (window.displayId() != 0 || window.id() == top.id() || window.ime()
+                    || window.layer() <= top.layer() || !window.bounds().valid())
+                continue;
+            if (window.bounds().intersects(editorBounds) || window.bounds().intersects(titleBounds))
+                throw failure("FOREGROUND_WINDOW_OBSCURED");
+        }
     }
 
     static Selection select(Window window, List<Node> nodes, String expectedPackage,

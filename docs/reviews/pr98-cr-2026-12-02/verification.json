@@ -1,0 +1,35 @@
+{
+  "sourceCommit": "5aeaaa76a4d0f18221d3ac42445b9944407f8efb",
+  "mergedMain": "3ffeecc8a129f03e3362a4b8c96c6dafeeab1e63",
+  "artifacts": [
+    {
+      "path": "system/assistant/out/AgentOSAssistant.apk",
+      "sha256": "b498e26aab7ec371463189d0bff5947021a1c02c5d6ce8f0e91827011e63e996",
+      "bytes": 6523452
+    },
+    {
+      "path": "system/assistant/out/task-broker.jar",
+      "sha256": "c66ce7b8dc003f87b204c45dc04911f9320626c290e6c1071e0224eaa4bf17cc",
+      "bytes": 1223583
+    },
+    {
+      "path": "system/agent-app/out/TakuAgent.apk",
+      "sha256": "a31920b4661834c1611df15785dff1aeca7b8ac805554d4f01444c1957a9e5cf",
+      "bytes": 65540707,
+      "versionName": "0.5.18",
+      "versionCode": 30,
+      "sourceCommit": "5aeaaa76a4d0f18221d3ac42445b9944407f8efb",
+      "url": "https://github.com/Taku-OS/taku-os/releases/download/agent-ui-0.5.18-code30-5aeaaa76/TakuAgent-0.5.18-code30-arm64.apk"
+    }
+  ],
+  "checks": {
+    "appTests": 623,
+    "typecheck": "pass",
+    "lint": "pass",
+    "composerConnectionRegression": "pass; fails on the pre-fix implementation",
+    "assistantBuild": "pass",
+    "brokerBuild": "pass",
+    "androidApiMissingReferences": 0,
+    "deviceAcceptance": "not rerun in this review follow-up"
+  }
+}

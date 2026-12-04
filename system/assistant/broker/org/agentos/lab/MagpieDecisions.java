@@ -291,7 +291,7 @@ final class MagpieDecisions {
             connection.setRequestProperty("Cookie", "magpie_web_" + new URL(management).getPort() + "=" + token);
             connection.setRequestProperty("Origin", management);
         } else {
-            connection.setRequestProperty("Authorization", "Bearer taku-android");
+            connection.setRequestProperty("Authorization", MagpieGatewayAuth.bearerHeader(root));
             connection.setRequestProperty("X-Magpie-Deciders", "1");
         }
         try {

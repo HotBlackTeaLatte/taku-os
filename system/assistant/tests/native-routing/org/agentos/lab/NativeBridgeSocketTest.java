@@ -31,18 +31,25 @@ public final class NativeBridgeSocketTest {
 
         byte[] json = ("{}" + " ".repeat(1_999_998)).getBytes(StandardCharsets.UTF_8);
         check(NativeBridge.readAuthorizedRequest(new ByteArrayInputStream(json), 0, unexpected).isEmpty(), "exact byte limit");
+        // Apps are checked before anything is read and may send at most 64 KB.
         ByteArrayInputStream oversized = new ByteArrayInputStream(
-                (plugin + " ".repeat(2_000_102 - plugin.toString().length())).getBytes(StandardCharsets.UTF_8));
+                (plugin + " ".repeat(NativeBridge.MAX_APP_REQUEST + 102 - plugin.toString().length())).getBytes(StandardCharsets.UTF_8));
         try {
-            NativeBridge.readAuthorizedRequest(oversized, 10042, unexpected);
-            throw new AssertionError("Oversized request reached JSON parsing");
+            NativeBridge.readAuthorizedRequest(oversized, 10042, policy);
+            throw new AssertionError("Oversized app request reached JSON parsing");
         } catch (IOException expected) {
             check("Message exceeds the limit".equals(expected.getMessage()), "bounded rejection");
-            check(oversized.available() == 101, "read stops at the first byte past the limit");
+            check(oversized.available() == 101, "read stops at the first byte past the app limit");
         }
-        check(NativeBridge.readAuthorizedRequest(
-                new ByteArrayInputStream(plugin.toString().getBytes(StandardCharsets.UTF_8)), 10043, policy)
-                == null, "denied plugin request does not reach dispatch");
-        System.out.println("NativeBridgeSocketTest passed (13 checks)");
+        byte[] pluginBytes = plugin.toString().getBytes(StandardCharsets.UTF_8);
+        ByteArrayInputStream denied = new ByteArrayInputStream(pluginBytes);
+        check(NativeBridge.readAuthorizedRequest(denied, 10043, policy) == null, "denied plugin request does not reach dispatch");
+        check(denied.available() == pluginBytes.length, "a denied app's request is never read");
+        ByteArrayInputStream system = new ByteArrayInputStream(pluginBytes);
+        check(NativeBridge.readAuthorizedRequest(system, 1001, unexpected) == null && system.available() == pluginBytes.length,
+                "unrecognized system service is refused without reading or a policy lookup");
+        check(NativeBridge.readAuthorizedRequest(new ByteArrayInputStream(pluginBytes), 2000, unexpected) != null,
+                "shell plugin request needs no policy lookup");
+        System.out.println("NativeBridgeSocketTest passed (17 checks)");
     }
 }

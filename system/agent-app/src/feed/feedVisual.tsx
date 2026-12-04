@@ -1,3 +1,4 @@
+import {readableIconAsset, type Backdrop} from './feedContrast';
 import React, {useEffect, useLayoutEffect, useRef, type ReactNode} from 'react';
 import {ActivityIndicator, Image, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 import Slider from '@react-native-community/slider';
@@ -86,8 +87,8 @@ export function FeedCornerTag({label, tone = 'ai', icon}: {label: string; tone?:
 export function FeedTags({items}: {items: string[]}) {
   return <View style={styles.tags}>{items.map(item => <View key={item} style={styles.chip}><FeedText text={item} variant="body-sm" tone="tertiary"/></View>)}</View>;
 }
-export function FeedHeader({title, icon, wordmark, wordmarkWidth, trailing, trailingIcon, count, gap}: {
-  title?: string; icon?: string; wordmark?: string; wordmarkWidth?: number; trailing?: string; trailingIcon?: IconName; count?: string; gap?: 4 | 8;
+export function FeedHeader({title, icon, wordmark, wordmarkWidth, trailing, trailingIcon, count, gap, backdrop = 'light'}: {
+  title?: string; icon?: string; wordmark?: string; wordmarkWidth?: number; trailing?: string; trailingIcon?: IconName; count?: string; gap?: 4 | 8; backdrop?: Backdrop;
 }) {
   return <View style={styles.header}>
     <View style={[styles.rowCenter, {gap: gap ?? 4}]}>
@@ -97,7 +98,7 @@ export function FeedHeader({title, icon, wordmark, wordmarkWidth, trailing, trai
     </View>
     {count ? <FeedText text={count} variant="heading-lg" tone="secondary"/>
       : trailing ? <View style={[styles.rowCenter, styles.headerTrailing]}>
-        {trailingIcon ? <FeedIcon name={trailingIcon}/> : null}<Text numberOfLines={1} style={[textStyle('body-md', containsCjk(trailing)), {color: tones.secondary}, styles.shrink]}>{trailing}</Text>
+        {trailingIcon ? <FeedImage src={readableIconAsset(iconRef(trailingIcon), backdrop)} width={16} height={16}/> : null}<Text numberOfLines={1} style={[textStyle('body-md', containsCjk(trailing)), {color: tones.secondary}, styles.shrink]}>{trailing}</Text>
       </View> : null}
   </View>;
 }

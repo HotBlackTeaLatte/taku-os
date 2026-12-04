@@ -15,3 +15,4 @@ python3 system/plugins/tests/hello-world-test.py
 python3 system/plugins/tests/service-ready-test.py
 python3 system/plugins/tests/cli-integration.py "$tmp/build"
 python3 system/plugins/tests/rea-provision-test.py
+python3 system/plugins/tests/startup-permission-test.py

@@ -10,6 +10,7 @@ public final class AgentOpenAccessPolicy {
             // Gate the entire multiplexed endpoint, including future inner operations.
             "manageAssistant", "manageSystemAi", "setSystemAi", "bindSystemAi",
             "bindSystemAiModel", "reorderSystemAi", "restoreSystemAi", "deleteSystemAiGroup",
+            "panels/continue", "matter/dispatch", "sessions/removals",
             "interrupt", "cancelQueued", "readTaskDetail");
     private static final Set<String> CONTROL_READS = Set.of(
             "requests/list", "requests/read", "accounts/read", "accounts/keys", "accounts/agyRead",
@@ -26,7 +27,9 @@ public final class AgentOpenAccessPolicy {
                 || method.startsWith("composer/") || method.startsWith("skills/")
                 || method.startsWith("capture/") || method.startsWith("jev/")
                 || method.startsWith("account/login/") || method.startsWith("dining/poll/")
-                || method.startsWith("taku_account/") || method.startsWith("taku_account_");
+                || method.startsWith("taku_account/") || method.startsWith("taku_account_")
+                // Event bindings can let an event start an agent turn, and buffers hold outside content.
+                || method.startsWith("events/");
         return ROOT_METHODS.contains(method) || sensitiveFamily && !CONTROL_READS.contains(method)
                 ? "taku.root" : "taku.control";
     }

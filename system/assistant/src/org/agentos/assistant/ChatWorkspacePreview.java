@@ -537,7 +537,8 @@ final class ChatWorkspacePreview extends LinearLayout {
             track(socket);
             try (LocalSocket connection = socket) {
                 connection.connect(new LocalSocketAddress("taku-agent-native", LocalSocketAddress.Namespace.ABSTRACT));
-                if (connection.getPeerCredentials().getUid() != 0) throw new IOException("BROKER_IDENTITY");
+                int peerUid = connection.getPeerCredentials().getUid();
+                if (peerUid != 0 && peerUid != android.os.Process.SYSTEM_UID) throw new IOException("BROKER_IDENTITY");
                 connection.setSoTimeout(4000);
                 connection.getOutputStream().write(WorkspaceUi.request("list", null).toString().getBytes(StandardCharsets.UTF_8));
                 connection.shutdownOutput();
@@ -567,8 +568,8 @@ final class ChatWorkspacePreview extends LinearLayout {
             identity = ChatWorkspacePreviewProtocol.identity(binding);
             owner.track(socket);
             try {
-                socket.connect(new LocalSocketAddress("taku-mirror-" + binding.getString("screenKey"),
-                        LocalSocketAddress.Namespace.ABSTRACT));
+                socket.connect(new LocalSocketAddress("/data/local/agentos/runtime/sockets/taku-mirror-" + binding.getString("screenKey"),
+                        LocalSocketAddress.Namespace.FILESYSTEM));
                 socket.setSoTimeout(2500);
                 input = new DataInputStream(socket.getInputStream());
                 validate(binding);

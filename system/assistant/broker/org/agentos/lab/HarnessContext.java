@@ -112,6 +112,7 @@ final class HarnessContext {
         JSONObject board=memoryBoard(revoked);if(board!=null)value.put("memoryBoard",board);
         JSONObject profile=memoryProfile(request.optString("prompt"),revoked);if(profile!=null)value.put("memoryProfile",profile);
         JSONObject gone=memoryRevoked(revoked[0],System.currentTimeMillis());if(gone!=null)value.put("memoryRevoked",gone);
+        JSONObject events=ProactiveEvents.contextShared(request);if(events!=null)value.put("proactiveEvents",events);
         return value;
     }
     /**
@@ -167,6 +168,8 @@ final class HarnessContext {
         String digest=store().object(value);
         JSONObject state=session(thread);
         if(!digest.equals(state.optString("current")))append(server,thread,"context-update",value);
+        // Only once the update is confirmed in the thread are its buffered events counted as delivered.
+        ProactiveEvents.surfacedShared(thread,value.optJSONObject("proactiveEvents"),request.optString("id"));
         AgentViews.prepareReply(thread,contract,primary);
     }
     private static void append(CodexAppServer server,String thread,String kind,JSONObject value) throws Exception {
@@ -184,7 +187,7 @@ final class HarnessContext {
                     delta.put(key,after.opt(key));changed.put("environment."+key);
                 }
             if(delta.length()>0)payload.put("environment",delta);
-            for(String key:new String[]{"skills","selectedSkills","memoryBoard","memoryProfile","memoryRevoked","replyContract"})if(!HarnessStore.canonical(value.opt(key)).equals(HarnessStore.canonical(previous.opt(key)))) {
+            for(String key:new String[]{"skills","selectedSkills","memoryBoard","memoryProfile","memoryRevoked","proactiveEvents","replyContract"})if(!HarnessStore.canonical(value.opt(key)).equals(HarnessStore.canonical(previous.opt(key)))) {
                 payload.put(key,value.opt(key));changed.put(key);
             }
         } else changed.put("initial-background");

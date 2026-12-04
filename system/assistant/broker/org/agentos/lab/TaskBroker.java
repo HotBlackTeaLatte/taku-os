@@ -1,7 +1,10 @@
 package org.agentos.lab;
 
 import android.os.Process;
+import android.system.ErrnoException;
+import android.system.Os;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.*;
@@ -13,7 +16,7 @@ import java.util.concurrent.*;
 public final class TaskBroker {
     static FileOutputStream guard;
     static java.nio.channels.FileLock guardLock;
-    static final File ROOT = new File("/data/user/0/org.agentos.assistant/files/runtime"),
+    static final File ROOT = new File("/data/local/agentos/runtime"),
             TASKS = new File(ROOT, "tasks");
 
     static void retirePanelCapabilities() {
@@ -41,21 +44,123 @@ public final class TaskBroker {
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(t.getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();
+        } catch (Exception e) {
+            tmp.delete();
+            throw e;
         }
-        if (!tmp.renameTo(f)) throw new IOException("atomic write failed");
-        f.setReadable(true, false);
+        try {
+            restrictPrivateFile(tmp);
+            if (!tmp.renameTo(f)) throw new IOException("atomic write failed");
+        } catch (Exception e) {
+            tmp.delete();
+            throw e;
+        }
+    }
+
+    private static void restrictPrivateFile(File file) throws IOException {
+        file.setReadable(false, false);
+        file.setWritable(false, false);
+        file.setExecutable(false, false);
+        file.setReadable(true, true);
+        file.setWritable(true, true);
+        try {
+            // While the broker still runs as root, TakuAssistant (UID 1000 system) reads
+            // state/policy records directly; 0640 root:system blocks ordinary apps and shell.
+            if (Os.getuid() == 0) {
+                Os.chown(file.getPath(), -1, Process.SYSTEM_UID);
+                Os.chmod(file.getPath(), 0640);
+            } else {
+                Os.chmod(file.getPath(), 0600);
+            }
+        } catch (ErrnoException error) {
+            throw new IOException("failed to set private file permissions", error);
+        } catch (RuntimeException stub) {
+            if (!"Stub!".equals(stub.getMessage())) throw stub;
+        }
+    }
+
+    /**
+     * End a task: the `done` marker, then a `subagent` event for the proactive event bus once the marker
+     * is durable. Every terminal path goes through here, so bindings on `subagent` see each outcome once.
+     */
+    static void finish(File dir, String outcome) throws Exception {
+        write(new File(dir, "done"), outcome);
+        ProactiveEvents.taskFinishedShared(dir, outcome);
     }
 
     static void state(File dir, JSONObject r, String s, String m) throws Exception {
-        write(
-                new File(dir, "state.json"),
-                new JSONObject()
-                        .put("id", r.getString("id"))
-                        .put("state", s)
-                        .put("prompt", r.getString("prompt"))
-                        .put("message", m)
-                        .put("updatedAt", System.currentTimeMillis())
-                        .toString());
+        JSONObject value = new JSONObject()
+                .put("id", r.getString("id"))
+                .put("state", s)
+                .put("prompt", r.getString("prompt"))
+                .put("message", m)
+                .put("updatedAt", System.currentTimeMillis());
+        // Taku's own messages also carry a stable code, so the GUI shows them in the user's
+        // language; `message` stays the English text the Agent and CLI read (BUG-0057).
+        // Notes appended after the message (history not synced, Harness receipts) carry codes too.
+        String base = m;
+        LinkedList<String> notes = new LinkedList<>();
+        for (boolean found = base != null; found; ) {
+            found = false;
+            for (Map.Entry<String, String> note : NOTE_CODES.entrySet()) if (base.endsWith(note.getKey())) {
+                base = base.substring(0, base.length() - note.getKey().length());
+                notes.addFirst(note.getValue());
+                found = true;
+            }
+        }
+        String code = messageCode(base);
+        if (code != null) {
+            value.put("messageCode", code);
+            if (!notes.isEmpty()) value.put("messageNotes", new JSONArray(notes));
+        }
+        write(new File(dir, "state.json"), value.toString());
+    }
+
+    /** Appended to a finished chat turn's message when its history view could not refresh. */
+    static final String HISTORY_UNSYNCED = " History has not fully synchronized. Reopen the conversation to refresh.";
+    /** Appended when some Harness receipts of the turn could not be saved. */
+    static final String HARNESS_INCOMPLETE = " Some Harness receipts have not been saved; native execution results are unchanged.";
+    private static final Map<String, String> NOTE_CODES = Map.of(HISTORY_UNSYNCED, "HISTORY_UNSYNCED", HARNESS_INCOMPLETE, "HARNESS_INCOMPLETE");
+
+    private static final Map<String, String> MESSAGE_CODES = Map.ofEntries(
+            Map.entry("This turn failed. Please retry.", "TURN_FAILED"),
+            Map.entry("Execution timed out. Check the results of any actions.", "TURN_TIMED_OUT"),
+            Map.entry("Stopped. Completed actions will not be automatically undone.", "TURN_STOPPED"),
+            Map.entry("The conversation was interrupted, but the underlying process has not confirmed stopping. Check the results of any actions.", "STOP_UNCONFIRMED"),
+            Map.entry("This turn has ended. See the reply for the actual results.", "TURN_ENDED"),
+            Map.entry("The background service restarted without confirming this turn completed. Check any actions already taken before resubmitting.", "BROKER_RESTARTED"),
+            Map.entry("Background execution failed. Check the results before retrying.", "BACKGROUND_FAILED"),
+            Map.entry("Assistant network connection failed. Check the phone network and local proxy.", "NETWORK_FAILED"),
+            Map.entry("The current model does not support images. Select a model that supports images, or remove images and screenshots before sending.", "IMAGE_MODEL_REQUIRED"),
+            Map.entry("Cannot confirm the current model's image capability. Refresh the model catalog and retry.", "IMAGE_CAPABILITY_UNKNOWN"),
+            Map.entry("Cancelled before execution.", "CANCELLED_BEFORE_START"),
+            Map.entry("Taku is working. You can continue using your phone.", "WORKING"),
+            Map.entry("Stopping. Completed actions will not be automatically undone.", "STOPPING"),
+            Map.entry("Preparing the independent execution screen…", "PREPARING_SCREEN"),
+            Map.entry("This device has no connected account. Connect an account to start a conversation; your message draft remains on the phone.", "NO_ACCOUNT"),
+            Map.entry("The local task record is damaged. It was preserved and this turn was stopped. Check the results before resubmitting.", "RECORD_DAMAGED"));
+
+    /** The code of one of Taku's own task messages, or null for any other text (a model's own result). */
+    static String messageCode(String message) {
+        return message == null ? null : MESSAGE_CODES.get(message);
+    }
+
+    private interface Binding { void bind() throws IOException; }
+
+    private static void bindEarly(String name, Binding binding) throws IOException {
+        try { binding.bind(); }
+        catch (IOException taken) { throw new IOException(name + " is held by another process; retrying on restart", taken); }
+    }
+
+    private static void waitForUnlock() throws InterruptedException {
+        while (true) {
+            try {
+                if (command("/system/bin/am", "get-started-user-state", "0").contains("RUNNING_UNLOCKED")) return;
+            } catch (Exception notReady) {
+                // Activity manager not ready yet.
+            }
+            Thread.sleep(3000);
+        }
     }
 
     static String command(String... a) throws Exception {
@@ -102,7 +207,7 @@ public final class TaskBroker {
                 if ("running".equals(status.optString("state"))) {
                     JSONObject request = new JSONObject(read(new File(directory, "request.json")));
                     state(directory, request, "failed", "The background service restarted without confirming this turn completed. Check any actions already taken before resubmitting.");
-                    write(new File(directory, "done"), "failed");
+                    finish(directory, "failed");
                     notifyUser(request.getString("id"));
                 }
             } catch (Exception invalidRecord) {
@@ -129,20 +234,35 @@ public final class TaskBroker {
                         .put("state", "failed")
                         .put("prompt", "")
                         .put("message", message)
+                        .put("messageCode", messageCode(message))
                         .toString());
         write(new File(directory, "done"), "invalid-record");
     }
 
     public static void main(String[] args) throws Exception {
+        // Any app can bind an abstract socket name, and apps can run before the user unlocks. Take
+        // the broker's names first, then wait for credential-encrypted storage.
+        bindEarly("taku-agent-account", AccountBridge::bindEarly);
+        bindEarly("taku-agent-native", NativeBridge::bindEarly);
+        try { AudioConfigBridge.bindEarly(); } catch (IOException unavailable) { System.err.println("audio config socket unavailable: " + unavailable); }
+        waitForUnlock();
+        try { command("/system_ext/bin/taku-runtime-start", "broker-setup"); }
+        catch (Exception setup) { System.err.println("broker setup failed: " + setup.getMessage()); }
         ROOT.mkdirs();
         TASKS.mkdirs();
         guard = new FileOutputStream(new File(ROOT, "broker.lock"));
         guardLock = guard.getChannel().tryLock();
         if (guardLock == null) return;
-        command("/system/bin/chown", "system:system", ROOT.getParent());
-        command("/system/bin/chown", "-R", "system:system", ROOT.getPath());
-        command("/system/bin/restorecon", "-R", ROOT.getPath());
+        if (Process.myUid() == Process.ROOT_UID) {
+            command("/system/bin/chown", "system:system", ROOT.getParent());
+            command("/system/bin/chown", "-R", "system:system", ROOT.getPath());
+            command("/system/bin/restorecon", "-R", ROOT.getPath());
+        }
         write(new File(ROOT, "broker.pid"), Integer.toString(Process.myPid()));
+        // Before the native socket: agent tools and the user surface may use the bus as soon as they are served.
+        // The bus runs its own one-second timer, since this loop is blocked while a task runs. Before
+        // recoverInterrupted, so a turn the restart ends as failed still reaches `subagent` bindings.
+        ProactiveEvents.install(new File(ROOT, "events"), TASKS, TaskBroker::notifyUser);
         recoverInterrupted();
         retirePanelCapabilities();
         AccountBridge.start();
@@ -196,7 +316,7 @@ public final class TaskBroker {
                                     ? detail : "Background execution failed. Check the results before retrying.");
                             CodexAppServer.writePanelCompletion(dir, r, "failed");
                             notifyUser(r.getString("id"));
-                            write(new File(dir, "done"), "failed");
+                            finish(dir, "failed");
                         } catch (Exception invalidRecord) {
                             quarantine(dir);
                         }
@@ -244,7 +364,7 @@ public final class TaskBroker {
         if (new File(dir, "cancel").exists()) {
             state(dir, r, "cancelled", "Cancelled before execution.");
             CodexAppServer.writePanelCompletion(dir, r, "cancelled");
-            write(new File(dir, "done"), "cancelled");
+            finish(dir, "cancelled");
             notifyUser(r.getString("id"));
             return;
         }

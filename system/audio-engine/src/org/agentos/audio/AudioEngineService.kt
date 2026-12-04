@@ -52,6 +52,7 @@ class AudioEngineService : Service(), LiveVideoHost {
         } })
         configuration.start()
         cli=AudioSocket(::receive)
+        AudioCliHost.register(cli)
     }
     private fun updateConfiguration(snapshot: JSONObject,updatePolicy: Boolean=true) {
         val next=if(updatePolicy)snapshot else JSONObject().apply{snapshot.keys().forEach{key->put(key,snapshot.get(key))}}
@@ -707,5 +708,5 @@ class AudioEngineService : Service(), LiveVideoHost {
         pendingReads.remove(binder)?.forEach{it.operation.close()}
         clients.remove(binder)?.let { (owner,death) -> runtime.disconnect(owner); binder.unlinkToDeath(death,0) }
     }
-    override fun onDestroy() { destroying=true;disarmWake();endForeground();unregisterReceiver(hostClosed);cli.close();configuration.close(); runtime.revoke("SERVICE_STOPPED"); RecordingCapture.setBusy(this, runtime.microphoneBusy()); clients.keys.toList().forEach(::disconnect); super.onDestroy() }
+    override fun onDestroy() { destroying=true;disarmWake();endForeground();unregisterReceiver(hostClosed);AudioCliHost.unregister(cli);cli.close();configuration.close(); runtime.revoke("SERVICE_STOPPED"); RecordingCapture.setBusy(this, runtime.microphoneBusy()); clients.keys.toList().forEach(::disconnect); super.onDestroy() }
 }

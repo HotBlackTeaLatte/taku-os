@@ -9,6 +9,8 @@ import org.json.*;
 
 /** Device adapters and unused entrypoints only. Turn preparation, discovery and updates are real. */
 final class TaskBroker {
+    static final String HISTORY_UNSYNCED = " History has not fully synchronized. Reopen the conversation to refresh.";
+    static final String HARNESS_INCOMPLETE = " Some Harness receipts have not been saved; native execution results are unchanged.";
     static File ROOT;
     static String read(File file) throws Exception { return Files.readString(file.toPath()); }
     static void write(File file, String text) throws Exception {
@@ -20,6 +22,8 @@ final class TaskBroker {
         throw new AssertionError("Unexpected device command");
     }
     static void state(File directory, JSONObject request, String status, String message) {}
+    /** Production also publishes a `subagent` event; the bus is outside this test. */
+    static void finish(File directory, String outcome) throws Exception { write(new File(directory, "done"), outcome); }
     static void controls() {} // The fixture has no queued control tasks.
 }
 final class ModelConnection {

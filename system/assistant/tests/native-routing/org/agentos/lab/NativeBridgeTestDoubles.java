@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -33,12 +34,6 @@ final class PhoneNativeTools {
     }
     static void nextBlockingCall() { entered=new CountDownLatch(1);interrupted=new CountDownLatch(1); }
 }
-final class TakuProxyRelay {
-    static JSONObject control(JSONObject input) {
-        throw new AssertionError("Account relay requires Android");
-    }
-}
-
 final class PhoneSurf {
     static final class Action { final boolean write = false; }
     record Request(Action action) {}
@@ -247,3 +242,11 @@ final class AgentSkills {
     static JSONArray selected(String thread) {return new JSONArray();}
 }
 final class SkillUninstall {static void recover(CodexAppServer server) {}}
+final class NotebookBridge {
+    static volatile BiConsumer<JSONArray, Boolean> refreshHook;
+
+    static void refreshReferenceGrants(JSONArray turns, boolean newestFirst) {
+        BiConsumer<JSONArray, Boolean> hook = refreshHook;
+        if (hook != null) hook.accept(turns, newestFirst);
+    }
+}

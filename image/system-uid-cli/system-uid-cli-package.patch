@@ -1,0 +1,45 @@
+diff --git a/cmds/content/src/com/android/commands/content/Content.java b/cmds/content/src/com/android/commands/content/Content.java
+index f0ac530..bc09f1a 100644
+--- a/cmds/content/src/com/android/commands/content/Content.java
++++ b/cmds/content/src/com/android/commands/content/Content.java
+@@ -542,6 +542,10 @@ public class Content {
+                     return "com.android.shell";
+                 }
+ 
++                case Process.SYSTEM_UID: {
++                    return "android";
++                }
++
+                 default: {
+                     return null;
+                 }
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DeviceConfigService.java b/packages/SettingsProvider/src/com/android/providers/settings/DeviceConfigService.java
+index 083cd25..5a03453 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/DeviceConfigService.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/DeviceConfigService.java
+@@ -715,6 +715,10 @@ public final class DeviceConfigService extends Binder {
+                     return "com.android.shell";
+                 }
+ 
++                case Process.SYSTEM_UID: {
++                    return "android";
++                }
++
+                 default: {
+                     return null;
+                 }
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsService.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsService.java
+index 32f89c8..fffd6be 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsService.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsService.java
+@@ -576,6 +576,10 @@ final public class SettingsService extends Binder {
+                     return "com.android.shell";
+                 }
+ 
++                case Process.SYSTEM_UID: {
++                    return "android";
++                }
++
+                 default: {
+                     return null;
+                 }

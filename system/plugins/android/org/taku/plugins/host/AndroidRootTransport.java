@@ -12,6 +12,8 @@ public final class AndroidRootTransport implements RootDaemonBridge.Transport {
         JSONObject data = new JSONObject(payload).put("operation", operation);
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(new LocalSocketAddress("taku-godmode", LocalSocketAddress.Namespace.ABSTRACT));
+            // Any app can bind an abstract name first; only the root God Mode host is trusted.
+            if (socket.getPeerCredentials().getUid() != 0) throw new IOException("GODMODE_UNAVAILABLE");
             socket.setSoTimeout(45000);
             BufferedWriter output = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
             BufferedReader input = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));

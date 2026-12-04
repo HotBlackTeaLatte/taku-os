@@ -18,6 +18,7 @@ PY
 CP="$OUTPUT/json-20240303.jar:$ANDROID_JAR"
 "$JDK/bin/javac" --release 17 --add-modules jdk.httpserver -cp "$CP" -d "$OUTPUT/classes" \
  system/assistant/broker/org/agentos/lab/JevDecisionClient.java \
+ system/assistant/broker/org/agentos/lab/MagpieGatewayAuth.java \
  system/assistant/broker/org/agentos/lab/MagpieDecisions.java \
  system/assistant/tests/host/MagpieSettingsStub.java \
  system/assistant/tests/org/agentos/lab/JevDecisionClientTest.java \

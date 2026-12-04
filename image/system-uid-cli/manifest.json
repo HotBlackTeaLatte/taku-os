@@ -1,0 +1,22 @@
+{
+  "schema": "taku.system-uid-cli-patch/1",
+  "upstreamCommit": "7f6de40b6429462d47ba9ba351b99943269c8067",
+  "patchSha256": "d16421ee09d840817097bc11746db697506cbf9b16d815eaf60fa6e2ff03fe9d",
+  "files": [
+    {
+      "path": "cmds/content/src/com/android/commands/content/Content.java",
+      "beforeSha256": "8cc5cf73d68b7706d30b530f8e6eb7bd5beba44bc17f05e7106f971ec57e9683",
+      "afterSha256": "bc3fbf49db4637c1533fa7135715dad5da716832b449da0fbfab050a299ce842"
+    },
+    {
+      "path": "packages/SettingsProvider/src/com/android/providers/settings/DeviceConfigService.java",
+      "beforeSha256": "09ef3e27d16f65364dfe42ffafde55c42d1fc54d5c096b6925731ad072cedbbe",
+      "afterSha256": "35189fca18eba2cc837788d7eb150110ec9e8e573e04ffb6d5be02801427dee0"
+    },
+    {
+      "path": "packages/SettingsProvider/src/com/android/providers/settings/SettingsService.java",
+      "beforeSha256": "295ef7c9982d31d85ad5739c35dc4098433d0dea73fe588935afd4edeee55631",
+      "afterSha256": "c9f6627afd6752157885a8511775e268cdd872ad775ed036cf1322dafaf267e0"
+    }
+  ]
+}

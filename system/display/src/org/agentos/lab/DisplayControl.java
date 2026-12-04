@@ -48,7 +48,8 @@ public final class DisplayControl {
             this.slot = slot;
             try {
                 slot.checkDirectory();
-                try { socket.connect(new LocalSocketAddress(slot.socket, LocalSocketAddress.Namespace.ABSTRACT)); }
+                slot.checkSocketDirectory();
+                try { socket.connect(new LocalSocketAddress(slot.socketFile.getPath(), LocalSocketAddress.Namespace.FILESYSTEM)); }
                 catch (IOException error) { if (absentSocket(error)) throw new HostUnavailable(error); throw error; }
                 // Android LocalSocket has no native fd until connect creates it.
                 socket.setSoTimeout(7000);

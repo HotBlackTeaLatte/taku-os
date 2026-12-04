@@ -14,14 +14,13 @@ const begin = (view = session(), extra = {}) => beginOptimisticSubmission({threa
 const visible = (view, request) => chatPresentation(view.blocks, [request]);
 
 test('queued menu handoff shows only the utterance and reconciles with its native user message', () => {
-  const utterance = 'Build a menu app for me';
-  const fullPrompt = `${utterance.toUpperCase()}\n\n[taku.menu-context/1]\nPrivate menu context`;
-  const queued = session([], {task: {id: '123', state: 'queued', published: true}, request: {prompt: fullPrompt}});
+  const utterance = 'BUILD A MENU APP FOR ME';
+  const queued = session([], {task: {id: '123', state: 'queued', published: true}, request: {prompt: utterance}});
   const request = recoverQueuedSubmission(queued, [], 100);
   assert.equal(visible(queued, request).find(block => block.role === 'user').text, utterance);
-  assert.equal(visible(queued, begin(queued, {text: fullPrompt}))[0].text, utterance);
+  assert.equal(visible(queued, begin(queued, {text: utterance}))[0].text, utterance);
 
-  const running = session([turn([user('u', fullPrompt)])], {
+  const running = session([turn([user('u', utterance)])], {
     task: {id: '123', state: 'running', published: true}, runtime: {turnId: 'turn'},
   });
   const reconciled = reconcileOptimisticSubmission(request, running, 200);
@@ -80,6 +79,15 @@ test('only the matching broker task fails a pending request; auth failures are t
     assert.equal(block.responseError, 'Check the connection');
     assert.equal(block.status, 'failed');
   }
+});
+
+test('a coded broker failure reaches the reply row with its code, so it is shown localized (BUG-0057)', () => {
+  const request = {...begin(), state: 'accepted', taskId: 'current'};
+  const failed = session([], {task: {id: 'current', state: 'failed', message: 'This turn failed. Please retry.', messageCode: 'TURN_FAILED'}, request: {prompt}});
+  assert.equal(failed.taskFailure.messageCode, 'TURN_FAILED');
+  const block = visible(failed, reconcileOptimisticSubmission(request, failed, 200))[1];
+  assert.equal(block.responseError, 'This turn failed. Please retry.');
+  assert.equal(block.responseErrorCode, 'TURN_FAILED');
 });
 
 test('completed empty native output cannot leave a spinner', () => {

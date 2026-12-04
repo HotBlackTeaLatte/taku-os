@@ -1,0 +1,23 @@
+type taku_netguard, domain, coredomain;
+init_daemon_domain(taku_netguard)
+
+set_prop(taku_netguard, taku_netguard_prop)
+get_prop(shell, taku_netguard_prop)
+
+# Delegate iptables/ip6tables updates through AOSP netutils_wrapper so
+# filter-table xt_bpf rules can be reloaded without violating fs_bpf_netd_shared neverallows.
+domain_auto_trans(taku_netguard, netutils_wrapper_exec, netutils_wrapper)
+allow netutils_wrapper taku_netguard:fd use;
+allow netutils_wrapper taku_netguard:fifo_file rw_file_perms;
+dontaudit netutils_wrapper system_file:dir write;
+
+allow taku_netguard { shell_exec toolbox_exec system_file }:file { rx_file_perms execute_no_trans };
+allow taku_netguard system_file:lnk_file r_file_perms;
+
+binder_use(taku_netguard)
+binder_call(taku_netguard, system_server)
+binder_call(system_server, taku_netguard)
+allow system_server taku_netguard:fifo_file { getattr read write };
+allow taku_netguard package_service:service_manager find;
+allow taku_netguard taku_data_file:dir search;
+allow taku_netguard taku_data_file:file getattr;

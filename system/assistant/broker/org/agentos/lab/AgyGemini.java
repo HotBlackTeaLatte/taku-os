@@ -112,7 +112,7 @@ final class AgyGemini {
   HttpURLConnection c=(HttpURLConnection)new URL(STATUS_URL).openConnection(Proxy.NO_PROXY);
   // Magpie bounds its own probe at 90 s (starting agy and asking for a session).
   c.setConnectTimeout(1500);c.setReadTimeout(100_000);
-  c.setRequestProperty("Authorization","Bearer taku-android");c.setRequestProperty("User-Agent","taku-android/1");
+  c.setRequestProperty("Authorization",MagpieGatewayAuth.bearerHeader());c.setRequestProperty("User-Agent","taku-android/1");
   try{
    int code=c.getResponseCode();InputStream in=code>=400?c.getErrorStream():c.getInputStream();
    String body="";if(in!=null)try(InputStream s=in){body=NativeBridge.read(s,262144);}

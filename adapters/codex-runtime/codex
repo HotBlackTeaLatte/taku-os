@@ -6,15 +6,18 @@ export SSL_CERT_FILE=/system_ext/etc/codex/cacert.pem
 export CODEX_CA_CERTIFICATE=/system_ext/etc/codex/cacert.pem
 export SHELL=/system/bin/sh
 export PATH=/system_ext/bin:/system/bin:/system/xbin:/vendor/bin
-# This runtime is executed by the root broker. Older development images could
-# leave this directory world-writable, allowing another user to plant a binary.
+# This runtime is executed by the system broker (or root on development images).
 agentos=/data/local/agentos
-[ "$(id -u)" = 0 ] || { echo 'codex launcher requires root' >&2; exit 1; }
+caller_uid=$(id -u)
+[ "$caller_uid" = 0 ] || [ "$caller_uid" = 1000 ] || { echo 'codex launcher requires root or system' >&2; exit 1; }
 [ ! -L "$agentos" ] || exit 1
 mkdir -p "$agentos" || exit 1
-[ "$(stat -c %u "$agentos")" = 0 ] || exit 1
-chown root:system "$agentos" || exit 1
-chmod 750 "$agentos" || exit 1
+agentos_uid=$(stat -c %u "$agentos")
+[ "$agentos_uid" = 0 ] || [ "$agentos_uid" = 1000 ] || exit 1
+if [ "$caller_uid" = 0 ]; then
+  chown root:system "$agentos" || exit 1
+  chmod 750 "$agentos" || exit 1
+fi
 if [ -r /data/local/agentos/network-proxy ]; then
   taku_proxy=$(cat /data/local/agentos/network-proxy)
   if [ -n "$taku_proxy" ]; then
@@ -23,6 +26,10 @@ if [ -r /data/local/agentos/network-proxy ]; then
   fi
 fi
 mkdir -p "$CODEX_HOME" "$TMPDIR"
+if [ -x /system_ext/bin/codex-aarch64-unknown-linux-musl ]; then
+  exec /system_ext/bin/codex-aarch64-unknown-linux-musl "$@"
+fi
+[ "$caller_uid" = 0 ] || { echo 'codex prebuilt missing and archive extraction requires root' >&2; exit 1; }
 archive=/system_ext/etc/codex/codex.tar.gz
 host_archive=/system_ext/etc/codex/code-mode-host.tar.gz
 # The version alone does not identify a locally patched build. Derive the cache

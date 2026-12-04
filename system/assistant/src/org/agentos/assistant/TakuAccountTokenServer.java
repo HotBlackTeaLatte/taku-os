@@ -3,10 +3,18 @@ package org.agentos.assistant;
 import android.content.Context;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
+import android.system.Os;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -16,13 +24,22 @@ import org.json.JSONObject;
 /**
  * UID-restricted local socket bridge exposing only short-lived access tokens to the root/system
  * Broker (TakuProxyRelay). Refresh tokens and Keystore ciphertext never leave org.agentos.assistant.
+ * Uses a filesystem Unix socket under /data/local/agentos/runtime/sockets (0750 system:system)
+ * so ordinary apps cannot pre-bind/squat the socket name before this service starts.
  */
 final class TakuAccountTokenServer {
     static final String SOCKET_NAME = "taku-account-token";
+    static final File SOCKET_DIR = new File("/data/local/agentos/runtime/sockets");
+    static final File SOCKET_FILE = new File(SOCKET_DIR, SOCKET_NAME);
     private static final int MAX_REQUEST_BYTES = 4096;
     /** Longer than a refresh (10s connect + 15s read) so a slow refresh is answered, not dropped. */
     static final int CLIENT_TIMEOUT_MS = 40_000;
     private static volatile boolean started;
+    private static FileOutputStream lockStream;
+    private static FileLock socketLock;
+    /** Retain the bound LocalSocket so GC does not close the FD wrapped by LocalServerSocket. */
+    private static LocalSocket boundSocket;
+    private static LocalServerSocket serverSocket;
     /**
      * One worker per connection: a refresh blocks only the requests that need its token, and the
      * other relay requests (and their single-flight waiters) are answered concurrently.
@@ -39,8 +56,36 @@ final class TakuAccountTokenServer {
     static synchronized void ensureStarted(Context context) {
         if (started) return;
         final Context appContext = context.getApplicationContext();
+        FileOutputStream guard = null;
+        FileLock lock = null;
+        LocalSocket raw = null;
         try {
-            LocalServerSocket server = new LocalServerSocket(SOCKET_NAME);
+            if (!SOCKET_DIR.exists()) SOCKET_DIR.mkdirs();
+            if (!SOCKET_DIR.isDirectory()
+                    || !SOCKET_DIR.getCanonicalPath().equals(SOCKET_DIR.getAbsolutePath())) {
+                return;
+            }
+            guard = new FileOutputStream(new File(SOCKET_DIR, SOCKET_NAME + ".lock"));
+            lock = guard.getChannel().tryLock();
+            if (lock == null) {
+                guard.close();
+                return;
+            }
+            Path socketPath = SOCKET_FILE.toPath();
+            if (Files.exists(socketPath, LinkOption.NOFOLLOW_LINKS)) {
+                if (Files.isDirectory(socketPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Token socket path is a directory");
+                }
+                Files.delete(socketPath);
+            }
+            raw = new LocalSocket(LocalSocket.SOCKET_STREAM);
+            raw.bind(new LocalSocketAddress(SOCKET_FILE.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
+            Os.chmod(SOCKET_FILE.getPath(), 0600);
+            LocalServerSocket server = new LocalServerSocket(raw.getFileDescriptor());
+            lockStream = guard;
+            socketLock = lock;
+            boundSocket = raw;
+            serverSocket = server;
             started = true;
             Thread listener =
                     new Thread(
@@ -62,7 +107,14 @@ final class TakuAccountTokenServer {
                             "taku-account-token-server");
             listener.setDaemon(true);
             listener.start();
-        } catch (IOException ignored) {
+        } catch (Exception ignored) {
+            if (raw != null) closeQuietly(raw);
+            if (lock != null) {
+                try { lock.release(); } catch (IOException ignoredRelease) {}
+            }
+            if (guard != null) {
+                try { guard.close(); } catch (IOException ignoredClose) {}
+            }
             // Avoid failing service creation if another instance already bound the socket.
         }
     }

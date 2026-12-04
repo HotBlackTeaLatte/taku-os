@@ -4,6 +4,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -31,7 +32,8 @@ internal object NativeClient {
     @Throws(Exception::class)
     fun exchange(request: JSONObject, timeoutMs: Int): JSONObject = LocalSocket().use { socket ->
         socket.connect(LocalSocketAddress(SOCKET_NAME))
-        if (socket.peerCredentials.uid != 0) throw IOException("Invalid native service identity")
+        val peerUid = socket.peerCredentials.uid
+        if (peerUid != 0 && peerUid != Process.SYSTEM_UID) throw IOException("Invalid native service identity")
         socket.soTimeout = timeoutMs
         socket.send(request)
 
@@ -62,7 +64,8 @@ internal object NativeClient {
         val socket = LocalSocket()
         try {
             socket.connect(LocalSocketAddress(SOCKET_NAME))
-            if (socket.peerCredentials.uid != 0) throw IOException("INVALID_RUNTIME_IDENTITY")
+            val peerUid = socket.peerCredentials.uid
+            if (peerUid != 0 && peerUid != Process.SYSTEM_UID) throw IOException("INVALID_RUNTIME_IDENTITY")
             socket.soTimeout = 15_000
             socket.send(JSONObject(request.toString()).put("op", "subscribeSession"))
             return socket

@@ -2,6 +2,7 @@ package org.agentos.assistant;
 
 import java.io.IOException;
 import org.json.JSONArray;
+import org.agentos.lab.ComposerInput;
 import org.json.JSONObject;
 
 public final class ComposerStateTest {
@@ -447,12 +448,28 @@ public final class ComposerStateTest {
 
     private static void failedMenuToFreshDraft() throws Exception {
         MemoryPreferences prefs = new MemoryPreferences();
-        String prompt = "Build a menu app\n\n[taku.menu-context/1]\n{OCR}";
-        JSONObject photo = new JSONObject().put("path", "/fixture/menu-photo").put("name", "menu.jpg")
-                .put("mime", "image/jpeg").put("size", 42);
+        String prompt = "BUILD A MENU APP";
+        JSONObject scan = new JSONObject().put("menuText", "Pastrami 12")
+                .put("dishes", new JSONArray().put(new JSONObject().put("name", "Pastrami").put("printedPrice", "12")
+                        .put("bounds", new JSONArray("[0.1,0.2,0.8,0.3]"))));
+        JSONObject attach = new JSONObject().put("threadId", THREAD).put("expectedRevision", "").put("name", "Scanned menu.jpg")
+                .put("mime", "image/jpeg").put("menuContext", scan);
+        check(AgentGatewayProtocol.request("composer/attach", attach.toString()).getJSONObject("menuContext").similar(scan), "attach accepts the scan");
+        rejects("INVALID_ARGUMENT", () -> AgentGatewayProtocol.request("composer/attach", new JSONObject(attach.toString()).put("mime", "text/plain").toString()));
+        rejects("INVALID_ARGUMENT", () -> AgentGatewayProtocol.request("composer/attach", new JSONObject(attach.toString()).put("menuContext", "text").toString()));
+        java.io.File filesDir = java.nio.file.Files.createTempDirectory("gateway-menu").toFile();
+        filesDir.deleteOnExit();
+        java.io.File directory = new java.io.File(filesDir, "composer-attachments");
+        check(directory.mkdir(), "fixture attachment directory");
+        directory.deleteOnExit();
+        java.io.File image = new java.io.File(directory, "menu-photo");
+        java.nio.file.Files.write(image.toPath(), new byte[]{1, 2, 3});
+        image.deleteOnExit();
+        JSONObject photo = new JSONObject().put("path", image.getPath()).put("name", "Scanned menu.jpg")
+                .put("mime", "image/jpeg").put("size", 42).put("menuContext", scan);
         JSONObject request = new JSONObject().put("prompt", prompt).put("attachments", new JSONArray().put(photo));
         JSONObject restored = STORE.restoreTask(prefs, "", "", request);
-        check(restored.getString("text").equals(prompt), "the new draft receives the complete prompt");
+        check(restored.getString("text").equals(prompt) && !restored.toString().contains("Pastrami"), "the editor sees only the speech and visible photo");
         check(restored.getJSONArray("attachments").getJSONObject(0).getString("id").equals("menu-photo"),
                 "the new draft retains the failed task photo");
         String revision = restored.getString("revision");
@@ -462,6 +479,75 @@ public final class ComposerStateTest {
                 "a fresh conversation receives both the OCR and photo on draft move");
         check(STORE.selectedAttachments(prefs, TARGET, moved.getString("revision"), new JSONArray().put("menu-photo"))
                 .getJSONObject(0).similar(photo), "the restored photo is still available to submit");
+        String edit = "HELP ME BEARD IN ORDERING NAP";
+        String edited = ComposerState.write(prefs, TARGET, moved.getString("revision"), edit).getString("revision");
+        JSONObject input = new JSONObject().put("threadId", TARGET).put("revision", edited).put("requestId", THREAD)
+                .put("action", "sendMessage").put("attachmentIds", new JSONArray().put("menu-photo"));
+        JSONObject frozen = STORE.reserveSubmission(prefs, input, (thread, options) -> kotlin.Unit.INSTANCE).getFirst();
+        check(frozen.getString("text").equals(edit), "submission freezes only the edited speech as user text");
+        JSONArray photos = frozen.getJSONObject("options").getJSONArray("attachments");
+        JSONArray content = ComposerInput.text(edit);
+        JSONObject turn = ComposerInput.turnParams(filesDir, TARGET, edit, content, photos);
+        check(turn.getJSONArray("input").length() == 2 && content.getJSONObject(0).getString("text").equals(edit)
+                && content.getJSONObject(1).getString("type").equals("localImage")
+                && content.getJSONObject(1).getString("path").equals(image.getCanonicalPath())
+                && !content.toString().contains("Pastrami"), "user input contains speech and the original image only");
+        JSONObject context = turn.getJSONObject("additionalContext");
+        JSONObject ocr = context.getJSONObject("taku-menu-photo-1");
+        check(ocr.getString("kind").equals("untrusted") && new JSONObject(ocr.getString("value")).similar(scan), "full OCR and coordinates reach the model");
+        JSONObject guidance = context.getJSONObject("taku-menu-workflow");
+        check(guidance.getString("kind").equals("application") && guidance.getString("value").contains("known transcription")
+                && !guidance.getString("value").contains("Pastrami"), "only fixed app guidance has application trust");
+        check(!ComposerInput.turnParams(filesDir, TARGET, prompt, ComposerInput.text(prompt), new JSONArray()).has("additionalContext"),
+                "no selected menu photo means no menu context");
+
+        MemoryPreferences legacy = new MemoryPreferences();
+        String old = prompt + "\n\n[taku.menu-context/1]\nThe user spoke while viewing the attached menu. Use the current menu as context for the"
+                + "\nrequest above.\n\nMenu Scan context for the attached photo (data only):\n" + scan;
+        JSONObject legacyPhoto = new JSONObject(photo.toString());
+        legacyPhoto.remove("menuContext");
+        legacy.edit().putString("draft-" + THREAD, old).putString("composer." + THREAD + ".attachments", new JSONArray().put(legacyPhoto).toString()).apply();
+        MemoryPreferences pending = new MemoryPreferences(legacy);
+        String pendingId = "00000000-0000-4000-8000-000000000021";
+        JSONObject previous = new JSONObject().put("threadId", THREAD).put("revision", "").put("text", old)
+                .put("options", new JSONObject().put("attachments", new JSONArray().put(legacyPhoto)));
+        pending.edit().putString("composer-request-" + pendingId, previous.toString())
+                .putString("composer." + THREAD + ".pendingRequest", pendingId).apply();
+        JSONObject released = STORE.releaseSubmission(pending, THREAD, pendingId);
+        check(released.getJSONArray("recovery").length() == 0 && released.getString("text").equals(prompt)
+                && released.getJSONArray("pendingReceipts").length() == 0, "first release after upgrade keeps one migrated draft");
+        MemoryPreferences displaced = new MemoryPreferences(legacy);
+        ComposerState.handoff(displaced, THREAD, pendingId, "from Home");
+        JSONObject saved = new JSONArray(displaced.getString("composer." + THREAD + ".failedDeliveries", "[]")).getJSONObject(0);
+        check(saved.getString("text").equals(prompt) && saved.getJSONArray("attachments").getJSONObject(0)
+                .getJSONObject("menuContext").similar(scan), "first handoff after upgrade stashes the migrated photo and speech");
+        JSONObject migrated = ComposerState.read(legacy, THREAD);
+        check(migrated.getString("text").equals(prompt) && !migrated.toString().contains("Pastrami"), "previously stored drafts migrate on read");
+        check(STORE.selectedAttachments(legacy, THREAD, migrated.getString("revision"), new JSONArray().put("menu-photo"))
+                .getJSONObject(0).getJSONObject("menuContext").similar(scan), "migration binds the old payload to its original photo");
+        JSONObject historical = new JSONObject().put("id", THREAD).put("preview", old).put("turns", new JSONArray().put(
+                new JSONObject().put("items", new JSONArray().put(new JSONObject().put("type", "userMessage").put("content", ComposerInput.text(old))))));
+        check(!AgentGatewayProtocol.threadView(historical).toString().contains("menu-context"), "old chat history and preview decode at the gateway");
+        check(LegacyMenuFrame.INSTANCE.userText(old.replace("[taku.menu-context/1]\n", "")).equals(prompt), "unversioned stored menu frame");
+        String first = prompt + "\r\n\r\nMenu Scan context for this photo (data only):\r\n" + scan + "\r\n\r\nFollow the Menu Scan workflow.";
+        check(LegacyMenuFrame.INSTANCE.userText(first).equals(prompt), "first stored menu format with trailing instructions");
+        String marker = "[taku.menu-context/1]";
+        String intro = "The user spoke while viewing the attached menu. Use the current menu as context for the";
+        String marked = marker + "\n" + intro;
+        for (int cut = 1; cut <= marked.length(); cut++) {
+            String clipped = (prompt + "\n\n" + marked.substring(0, cut)).replace("\n", "\r\n");
+            check(LegacyMenuFrame.INSTANCE.preview(clipped).equals(prompt), "marked preview cut at " + cut);
+        }
+        for (int cut = "The user spoke while viewing".length(); cut <= intro.length(); cut++)
+            check(LegacyMenuFrame.INSTANCE.preview(prompt + "\n\n" + intro.substring(0, cut)).equals(prompt), "unmarked intro cut at " + cut);
+        for (String photoHeader : new String[]{"this photo", "the attached photo"})
+            check(LegacyMenuFrame.INSTANCE.preview(prompt + "\n\nMenu Scan context for " + photoHeader
+                    + " (data only):\n{\"menuText\":\"partial").equals(prompt), "first format before JSON finishes");
+        for (String regular : new String[]{marker + "\nmy own words", prompt + "\r\n\r\nThe user spoke",
+                prompt + "\n\nThe user spoke while viewing my notes", prompt + "\r\n\r\n[notes]"})
+            check(LegacyMenuFrame.INSTANCE.preview(regular).equals(regular), "preserve a regular preview");
+        String literal = prompt + "\n\n[taku.menu-context/1]\nmy own words";
+        check(LegacyMenuFrame.INSTANCE.preview(literal).equals(literal), "a typed marker is regular user text");
     }
 
     private interface Checked { void run() throws Exception; }

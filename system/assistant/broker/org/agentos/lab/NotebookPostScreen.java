@@ -462,7 +462,7 @@ final class NotebookPostScreen implements AutoCloseable {
         Mirror(PhoneExecutionScreens.Screen screen) throws Exception {
             this.screen = screen;
             try {
-                socket.connect(new LocalSocketAddress("taku-mirror-" + KEY, LocalSocketAddress.Namespace.ABSTRACT));
+                socket.connect(new LocalSocketAddress("/data/local/agentos/runtime/sockets/taku-mirror-" + KEY, LocalSocketAddress.Namespace.FILESYSTEM));
                 socket.setSoTimeout(5_000);
                 input = new DataInputStream(socket.getInputStream());
                 output = socket.getOutputStream();

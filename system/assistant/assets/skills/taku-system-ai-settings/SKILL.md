@@ -83,7 +83,7 @@ Memory group. Select IDs from the actual catalog. Missing models remain visible
 as unavailable and are not silently replaced.
 
 Magpie management owns provider credentials and routing configuration. The Expo
-page opens that existing browser flow. ChatGPT sign-in and OpenRouter keys are
+page opens it in TakuAgent's console screen, never in a browser. ChatGPT sign-in and OpenRouter keys are
 handled on the same Expo page, under `/system-ai?section=account`, through the
 `accounts/*` methods in the installed open-access guide. `manageSystemAi` does not
 accept secrets.

@@ -1,0 +1,73 @@
+#!/system/bin/sh
+# ROM launcher for the REA tool provider (manifest `mcp.command`).
+#
+# REA drives Frida through a TCP server on loopback. Android shares loopback
+# with every application UID, and frida-server runs as root, so the port is
+# limited to UID 0 (the God Mode host and REA run as root) before the server
+# starts. If the firewall cannot be installed, REA still starts without Frida.
+# The server lives only as long as REA: a watchdog stops it when REA exits.
+# While boot provisioning registers REA (the hold file exists), Frida is not started.
+set -eu
+
+P=${TAKU_REA_PACK:-/data/local/agentos/rea-pack}
+HOLD=${TAKU_REA_HOLD:-/data/local/agentos/rea-provision.hold}
+PORT=27042
+CHAIN=taku_frida
+
+say() {
+    if command -v log >/dev/null 2>&1; then log -t taku-rea "$*" >/dev/null 2>&1 || true; fi
+}
+
+guard() {
+    tool=$1
+    "$tool" -w 2 -N "$CHAIN" 2>/dev/null || true
+    "$tool" -w 2 -F "$CHAIN" || return 1
+    "$tool" -w 2 -A "$CHAIN" -m owner --uid-owner 0 -j RETURN || return 1
+    "$tool" -w 2 -A "$CHAIN" -p tcp -j REJECT --reject-with tcp-reset || return 1
+    "$tool" -w 2 -C OUTPUT -o lo -p tcp --dport "$PORT" -j "$CHAIN" 2>/dev/null || \
+        "$tool" -w 2 -I OUTPUT -o lo -p tcp --dport "$PORT" -j "$CHAIN" || return 1
+}
+
+stop_frida() {
+    pids=$(pidof frida-server 2>/dev/null || true)
+    [ -n "$pids" ] && kill $pids 2>/dev/null || true
+}
+
+# Stops only the server this launcher started, so a watchdog that outlives its REA (a reload
+# or upgrade starts the next REA right away) never kills the next launcher's server.
+stop_own_frida() {
+    case "$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null || true)" in
+        *frida-server*) kill "$1" 2>/dev/null || true ;;
+    esac
+}
+
+if [ -f "$HOLD" ]; then
+    say "REA is being registered; starting it without Frida"
+else
+    # Never reuse a server started by an older launcher without the firewall.
+    stop_frida
+    if guard /system/bin/iptables; then
+        guard /system/bin/ip6tables || say "ip6tables guard unavailable; Frida listens on IPv4 loopback only"
+        cd "$P"
+        mkdir -p "$P/home"
+        LD_LIBRARY_PATH="/system/lib64:/vendor/lib64:/apex/com.android.runtime/lib64:/apex/com.android.art/lib64:/apex/com.android.os.statsd/lib64" \
+            "$P/bin/frida-server" -l "127.0.0.1:$PORT" >"$P/home/frida-server.log" 2>&1 </dev/null &
+        frida=$!
+        # `exec` below keeps this PID for REA; stop Frida as soon as REA is gone.
+        self=$$
+        (
+            trap '' HUP
+            while kill -0 "$self" 2>/dev/null; do sleep 2; done
+            stop_own_frida "$frida"
+        ) </dev/null >/dev/null 2>&1 &
+        i=0
+        until pidof frida-server >/dev/null 2>&1 || [ "$i" -ge 30 ]; do
+            i=$((i + 1))
+            sleep 0.1
+        done
+    else
+        say "loopback guard for Frida could not be installed; starting REA without Frida"
+    fi
+fi
+
+exec "$P/bin/node" "$P/rea/scripts/rea.mjs" mcp

@@ -121,7 +121,8 @@ final class AgentConversation {
                                 String prefix = value.startsWith("用户选择的附件：") ? "用户选择的附件：" : "User-selected attachment: ";
                                 String[] file = value.split(prefix.equals("用户选择的附件：") ? "\\n本机路径：" : "\\nLocal path: ", -1);
                                 if (value.startsWith(prefix) && file.length == 2
-                                        && file[1].startsWith("/data/user/0/org.agentos.assistant/files/composer-attachments/")) {
+                                        && (file[1].startsWith("/data/local/agentos/runtime/composer-attachments/")
+                                                || file[1].startsWith("/data/user/0/org.agentos.assistant/files/composer-attachments/"))) {
                                     user.attachments.add(file[0].substring(prefix.length()));
                                 } else if (PLUGIN_NOTE.matcher(value).matches()) {
                                     // ComposerInput.appendPlugins: the composer's plugin chip, not words the user typed.
@@ -236,7 +237,7 @@ final class AgentConversation {
 
     /** Presentation-only provenance; user-selected files keep their actual names. */
     static boolean workspaceObservation(String path) {
-        return path.matches("/data/(?:user/0|data)/org\\.agentos\\.assistant/files/runtime/workspace-executions/"
+        return path.matches("(?:/data/local/agentos/runtime|/data/(?:user/0|data)/org\\.agentos\\.assistant/files/runtime)/workspace-executions/"
                 + "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/observation\\.png");
     }
 }

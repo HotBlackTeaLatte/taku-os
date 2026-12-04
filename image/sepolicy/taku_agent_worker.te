@@ -1,0 +1,96 @@
+# Restricted domain for Codex worker and its spawned agent/tool subprocesses.
+# Isolated from taku_secret_file (plaintext API keys, web.key, gateway.key,
+# providers.json, taku-credentials.json, fal/gemini-live keys, GitHub tokens)
+# and from taku_system_app's taku-account-token Supabase JWT socket.
+type taku_agent_worker, domain, coredomain, mlstrustedsubject;
+domain_auto_trans(taku_broker, taku_codex_exec, taku_agent_worker)
+
+net_domain(taku_agent_worker)
+binder_use(taku_agent_worker)
+userfaultfd_use(taku_agent_worker)
+binder_call(taku_agent_worker, { system_server surfaceflinger servicemanager platform_app_all taku_system_app priv_app })
+binder_call({ system_server platform_app_all taku_system_app priv_app }, taku_agent_worker)
+allow system_server taku_agent_worker:fifo_file { getattr read write };
+allow surfaceflinger taku_agent_worker:fifo_file { getattr read write };
+
+allow taku_agent_worker {
+    activity_service
+    package_service
+    package_native_service
+    role_service
+    settings_service
+    content_service
+    display_service
+    input_service
+    surfaceflinger_service
+    window_service
+    notification_service
+    power_service
+    audio_service
+    connectivity_service
+    wifi_service
+    location_service
+    alarm_service
+    clipboard_service
+    telecom_service
+    accessibility_service
+    permission_service
+    permissionmgr_service
+    appops_service
+    user_service
+    statusbar_service
+    device_config_service
+    media_session_service
+    shortcut_service
+    autofill_service
+    trust_service
+    batterystats_service
+    sensorservice_service
+    vibrator_manager_service
+    dropbox_service
+    usagestats_service
+    netstats_service
+    network_management_service
+    procstats_service
+    meminfo_service
+    cpuinfo_service
+    diskstats_service
+}:service_manager find;
+
+allow taku_agent_worker { zygote_exec shell_exec toolbox_exec system_file taku_codex_exec }:file { rx_file_perms execute_no_trans };
+allow taku_agent_worker system_file:dir r_dir_perms;
+allow taku_agent_worker system_file:lnk_file r_file_perms;
+allow taku_agent_worker system_file:file lock;
+allow taku_agent_worker apex_info_file:file r_file_perms;
+allow taku_agent_worker apex_module_data_file:dir search;
+get_prop(taku_agent_worker, { device_config_runtime_native_prop device_config_runtime_native_boot_prop odsign_prop })
+r_dir_file(taku_agent_worker, { dalvikcache_data_file apex_art_data_file keychain_data_file })
+allow taku_agent_worker dalvikcache_data_file:lnk_file r_file_perms;
+dontaudit taku_agent_worker { dalvikcache_data_file apex_art_data_file }:file execute;
+allow taku_agent_worker self:memfd_file { create read write getattr map execute };
+allow taku_agent_worker self:process execmem;
+allow taku_agent_worker proc_meminfo:file r_file_perms;
+allow taku_agent_worker proc_stat:file r_file_perms;
+allow taku_agent_worker proc_cpuinfo:file r_file_perms;
+allow taku_agent_worker proc_version:file r_file_perms;
+allow taku_agent_worker proc_net_type:file r_file_perms;
+allow taku_agent_worker self:netlink_route_socket create_socket_perms_no_ioctl;
+allow taku_agent_worker tmpfs:file rw_file_perms;
+dontaudit taku_agent_worker tmpfs:file execute;
+
+allow taku_agent_worker taku_broker:fd use;
+allow taku_agent_worker taku_broker:fifo_file rw_file_perms;
+allow taku_agent_worker node:tcp_socket node_bind;
+allow taku_agent_worker port:tcp_socket name_bind;
+
+allow taku_agent_worker taku_data_file:dir create_dir_perms;
+allow taku_agent_worker taku_data_file:{ file lnk_file sock_file } create_file_perms;
+allow taku_agent_worker self:unix_stream_socket { create_stream_socket_perms connectto };
+allow taku_agent_worker taku_broker:unix_stream_socket connectto;
+allow taku_agent_worker taku_display:unix_stream_socket connectto;
+
+# Compile-time guarantees enforced by secilc:
+# 1. Worker and app domains must never read or write plaintext credential storage.
+neverallow { taku_agent_worker taku_system_app } taku_secret_file:{ dir file lnk_file sock_file fifo_file } *;
+# 2. Worker must never connect directly to taku_system_app's Supabase JWT token socket.
+neverallow taku_agent_worker taku_system_app:unix_stream_socket connectto;

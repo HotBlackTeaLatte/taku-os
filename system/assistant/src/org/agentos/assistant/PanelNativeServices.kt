@@ -52,7 +52,7 @@ internal class PanelNativeServices(private val context: Context) {
         val prefs = preferences()
         val options = input.optJSONObject("options")?.let { JSONObject(it.toString()) } ?: JSONObject().also {
             it.put("includeScreenshot", false)
-            ComposerOptions.prepareSubmission().apply(prefs, thread, it)
+            ComposerOptions.withSubmission(context) { options -> options.apply(prefs, thread, it) }
         }
         if (input.has("options")) options.put("composerRequestId", input.getString("requestId"))
         if (input.optBoolean("requireConfirmation")) options.put("permissionMode", "ask")

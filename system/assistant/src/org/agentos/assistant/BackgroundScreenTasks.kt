@@ -195,7 +195,7 @@ internal class BackgroundScreenTasks private constructor(context: Context) : Sur
                 job.thread = thread.getJSONObject("thread").getString("id")
                 if (job.cancelRequested) throw IllegalStateException("This background task was cancelled")
                 val options = JSONObject().put("includeScreenshot", true).put("responseStyle", "concise")
-                ComposerOptions.prepareSubmission().apply(context.getSharedPreferences("agent-settings", 0), job.thread, options)
+                ComposerOptions.withSubmission(context) { it.apply(context.getSharedPreferences("agent-settings", 0), job.thread, options) }
                 TaskRequests.submit(capture.prompt(), capture.foreground, capture.screenshot, job.thread, options) { id ->
                     if (job.cancelRequested) throw IllegalStateException("This background task was cancelled")
                     job.task = id

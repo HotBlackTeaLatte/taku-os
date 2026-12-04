@@ -248,13 +248,15 @@ internal object ComposerState {
     }
 
     fun releaseSubmission(prefs: SharedPreferences, thread: String, id: String): JSONObject = synchronized(monitor) {
+        migrateMenuDraft(prefs, thread)
         val request = submission(prefs, id) ?: throw IOException("REQUEST_UNAVAILABLE")
         if (request.getString("threadId") != thread) throw IOException("REQUEST_ID_REUSED")
         val pending = pendingKey(thread)
         if (id == prefs.getString(pending, null)) {
             val editor = prefs.edit().remove(pending)
             val options = request.getJSONObject("options")
-            val sent = ComposerDraft(thread, request.getString("revision"), request.getString("text"), options.getJSONArray("attachments").toString(),
+            val items = options.getJSONArray("attachments")
+            val sent = ComposerDraft(thread, request.getString("revision"), LegacyMenuFrame.restore(request.getString("text"), items), items.toString(),
                 (options.optJSONArray("plugins") ?: JSONArray()).toString())
             // The request holds the trimmed text; surrounding whitespace alone is not a different draft.
             val current = ComposerPreferences.draft(prefs, thread)
@@ -266,6 +268,7 @@ internal object ComposerState {
 
     @JvmStatic
     fun handoff(prefs: SharedPreferences, thread: String, id: String, text: String): JSONObject = synchronized(monitor) {
+        migrateMenuDraft(prefs, thread)
         val key = "composer-handoff-$id"
         val hash = PanelProtocol.hash("$thread\n$text")
         val previous = prefs.getString(key, null)
@@ -328,7 +331,7 @@ internal object ComposerState {
     private fun restoreDraft(prefs: SharedPreferences, editor: SharedPreferences.Editor, thread: String, text: String, items: JSONArray,
                              plugins: JSONArray, vararg extra: String) {
         if (!ComposerPreferences.draft(prefs, thread).isEmpty) throw IOException("DRAFT_NOT_EMPTY")
-        ComposerPreferences.putDraftText(editor, thread, text)
+        ComposerPreferences.putDraftText(editor, thread, LegacyMenuFrame.restore(text, items))
         val attachmentKey = ComposerPreferences.key(thread, "attachments")
         val pluginKey = ComposerPreferences.key(thread, "plugins")
         editor.putString(attachmentKey, items.toString())
@@ -341,7 +344,7 @@ internal object ComposerState {
         val result = JSONArray()
         for (index in 0 until entries.length()) {
             val entry = entries.optJSONObject(index) ?: continue
-            result.put(JSONObject().put("id", entry.optString("token")).put("text", entry.optString("text"))
+            result.put(JSONObject().put("id", entry.optString("token")).put("text", LegacyMenuFrame.userText(entry.optString("text")))
                 .put("status", entry.optString("status")).put("attachments", attachmentMetadata(entry.optJSONArray("attachments") ?: JSONArray()))
                 .put("plugins", pluginMetadata(entry.optJSONArray("plugins") ?: JSONArray())))
         }
@@ -354,6 +357,7 @@ internal object ComposerState {
         val entry = JSONObject()
         for (key in arrayOf("requestId", "threadId", "text", "action", "revision", "attachmentIds", "pluginIds", "expectedTurnId", "panelId", "expectedSourceVersion"))
             if (request.has(key)) entry.put(key, request.get(key))
+        entry.put("text", LegacyMenuFrame.userText(entry.getString("text")))
         return JSONArray().put(entry)
     }
 
@@ -390,8 +394,20 @@ internal object ComposerState {
     private fun recoveryKey(thread: String) = ComposerPreferences.key(thread, "failedDeliveries")
 
     private fun checkRevision(prefs: SharedPreferences, thread: String, expected: String) {
+        migrateMenuDraft(prefs, thread)
         val actual = ComposerPreferences.draftRevision(prefs, thread)
         if (actual != expected) throw RevisionConflict(actual)
+    }
+
+    private fun migrateMenuDraft(prefs: SharedPreferences, thread: String) {
+        val textKey = ComposerPreferences.draftTextKey(thread)
+        val old = prefs.getString(textKey, "").orEmpty()
+        if (LegacyMenuFrame.userText(old) == old) return
+        val items = ComposerPreferences.attachments(prefs, thread)
+        val attachmentKey = ComposerPreferences.key(thread, "attachments")
+        val spoken = LegacyMenuFrame.restore(old, items)
+        // Preserve the revision: an in-flight receipt still owns this exact draft.
+        persist(prefs, prefs.edit().putString(textKey, spoken).putString(attachmentKey, items.toString()), textKey, attachmentKey)
     }
 
     private fun recoverLegacyDelivery(prefs: SharedPreferences, thread: String) {
@@ -448,13 +464,15 @@ internal object ComposerState {
             ComposerPreferences.draftTextKey(thread), ComposerPreferences.draftRevisionKey(thread), attachments, plugins, recoveryKey(thread))
     }
 
-    private fun snapshot(prefs: SharedPreferences, thread: String): JSONObject = JSONObject()
-        .put("threadId", thread).put("revision", ComposerPreferences.draftRevision(prefs, thread))
-        .put("text", ComposerPreferences.draftText(prefs, thread))
-        .put("attachments", attachmentMetadata(ComposerPreferences.attachments(prefs, thread)))
-        .put("plugins", pluginMetadata(ComposerPreferences.plugins(prefs, thread)))
-        .put("recovery", recoveryMetadata(prefs, thread))
-        .put("pendingReceipts", pendingMetadata(prefs, thread))
+    private fun snapshot(prefs: SharedPreferences, thread: String): JSONObject {
+        migrateMenuDraft(prefs, thread)
+        return JSONObject().put("threadId", thread).put("revision", ComposerPreferences.draftRevision(prefs, thread))
+            .put("text", ComposerPreferences.draftText(prefs, thread))
+            .put("attachments", attachmentMetadata(ComposerPreferences.attachments(prefs, thread)))
+            .put("plugins", pluginMetadata(ComposerPreferences.plugins(prefs, thread)))
+            .put("recovery", recoveryMetadata(prefs, thread))
+            .put("pendingReceipts", pendingMetadata(prefs, thread))
+    }
 
     private fun attachmentMetadata(items: JSONArray): JSONArray {
         val result = JSONArray()

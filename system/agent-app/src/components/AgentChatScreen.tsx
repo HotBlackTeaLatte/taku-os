@@ -15,13 +15,14 @@ import {formatLiveTemplate, liveConnectionBanner, liveVideoLabel, liveVideoStatu
 import * as Haptics from 'expo-haptics';
 import {colors as baseColors, containsChinese, layout, typography, type TypeRole} from '../theme';
 import {languageFor, textFor, type Language, type TextKey} from '../i18n';
-import {activityName, list, record, spokenText, string, type Activity, type Json, type MessagePart, type PendingQuestion, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
-import {humanizeToolNames} from '../model/phoneTools';
+import {list, record, string, type Json, type MessagePart, type PendingQuestion, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
 import {Icon, IconButton} from './Icon';
 import {chatPresentation, type ChatMessageBlock} from '../model/chatPresentation';
+import {turnError, turnErrorKey} from '../model/turnError';
+import {taskMessage} from '../model/taskMessage';
 import {FIRST_RESPONSE_TIMEOUT_MS, type OptimisticSubmission} from '../model/optimisticChat';
-import {ReplyLoading} from './ReplyLoading';
-import {ThinkingBlock} from '../chat/ThinkingBlock';
+import {WorkingDots} from '../chat/WorkingDots';
+import {workStatusText, workStep} from '../chat/workStatus';
 import {gatewayLoad, onImeInsets, showKeyboard, type PanelTarget} from '../native/agent';
 import {useChatBackdrop} from '../chat/useChatBackdrop';
 import {ReplyMenu, type ReplyMenuTarget} from './ReplyMenu';
@@ -70,6 +71,8 @@ export interface AgentChatScreenProps {
   workspaces: WorkspaceView[];
   loading: boolean;
   busy: boolean;
+  /** False until the conversation's saved draft is restored; draft actions wait for it (BUG-0058). */
+  draftReady?: boolean;
   error?: string;
   historyError?: string;
   workspaceError?: string;
@@ -146,14 +149,13 @@ function Label({children, role = 'body', style, ...props}: Omit<TextProps, 'role
 
 function OriginalRequestPreview({text, language}: {text: string; language: Language}) {
   const [expanded, setExpanded] = useState(false), t = textFor(language);
-  const visible = spokenText(text);
   return <>
     <Pressable accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={t(expanded ? 'hideOriginalRequest' : 'showOriginalRequest')}
       onPress={() => setExpanded(!expanded)} style={styles.pendingPreviewToggle}>
-      <Label role="caption" numberOfLines={2} style={styles.flex}>{expanded ? t('originalRequest') : visible}</Label>
+      <Label role="caption" numberOfLines={2} style={styles.flex}>{expanded ? t('originalRequest') : text}</Label>
       <Icon name={expanded ? 'chevron_down' : 'chevron_right'} size={16} color={colors.secondary}/>
     </Pressable>
-    {expanded && <ScrollView style={styles.pendingPreviewExpanded} nestedScrollEnabled keyboardShouldPersistTaps="handled"><Label selectable role="caption">{visible}</Label></ScrollView>}
+    {expanded && <ScrollView style={styles.pendingPreviewExpanded} nestedScrollEnabled keyboardShouldPersistTaps="handled"><Label selectable role="caption">{text}</Label></ScrollView>}
   </>;
 }
 
@@ -177,17 +179,17 @@ function PendingSubmissionCard({text, language, onRetry, onContinue}: {text: str
  * [afresh] is offered on TAKU's own conversation only: when a request fails there, TAKU can carry
  * on in a new conversation instead of leaving the user with a main conversation that cannot answer.
  */
-function FailedTaskCard({failure, language, busy, onRestore, afresh}: {failure: {taskId: string; message: string; prompt: string}; language: Language; busy: boolean; onRestore: (taskId: string) => void;
+function FailedTaskCard({failure, language, busy, draftReady, onRestore, afresh}: {failure: {taskId: string; message: string; messageCode?: string; messageNotes?: readonly string[]; prompt: string}; language: Language; busy: boolean; draftReady: boolean; onRestore: (taskId: string) => void;
   afresh?: {label: string; hint: string; run: () => void}}) {
   const t = textFor(language);
   return <View testID="failed-task-card" style={styles.pendingSubmission}>
     <Label role="meta" style={{color: colors.error}}>{t('taskFailed')}</Label>
-    {!!failure.message && <Label selectable role="meta">{failure.message}</Label>}
+    {!!failure.message && <Label selectable role="meta">{taskMessage(language, failure.messageCode, failure.message, failure.messageNotes)}</Label>}
     {!!failure.prompt && <OriginalRequestPreview text={failure.prompt} language={language}/>}
-    <Label role="caption" style={styles.secondary}>{t('restoreDraftExplanation')}</Label>
+    <Label role="caption" style={styles.secondary}>{t(busy || draftReady ? 'restoreDraftExplanation' : 'restoreNeedsDraft')}</Label>
     <Pressable testID="restore-failed-task" accessibilityRole="button" accessibilityLabel={t('restoreFailedRequest')}
-      accessibilityState={{disabled: busy}} disabled={busy} onPress={() => onRestore(failure.taskId)}
-      style={[styles.pendingRetry, busy && styles.sendDisabled]}>
+      accessibilityState={{disabled: busy || !draftReady}} disabled={busy || !draftReady} onPress={() => onRestore(failure.taskId)}
+      style={[styles.pendingRetry, (busy || !draftReady) && styles.sendDisabled]}>
       <Icon name="arrow_left" size={16} color={chatColors.icon}/><Label role="meta">{t('restoreFailedRequest')}</Label>
     </Pressable>
     {afresh && <>
@@ -201,21 +203,6 @@ function FailedTaskCard({failure, language, busy, onRestore, afresh}: {failure: 
 }
 
 const statusKey: Record<string, TextKey> = {running: 'working', completed: 'completed', failed: 'failed', stopped: 'stopped', waiting: 'waiting', unknown: 'unknown'};
-
-function ActivityRow({item, language}: {item: Activity; language: Language}) {
-  const [open, setOpen] = useState(false), t = textFor(language);
-  const name = activityName(item, key => t(key as TextKey));
-  return <View style={styles.activityItem}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`${name}. ${t(statusKey[item.status])}. ${t(open ? 'hideDetails' : 'showDetails')}`}
-      accessibilityState={{expanded: open}} onPress={() => setOpen(!open)} style={styles.activityRow}>
-      <View style={[styles.statusDot, {backgroundColor: item.status === 'failed' ? colors.error : item.status === 'running' ? colors.brand : colors.muted}]}/>
-      <Label role="meta" style={[styles.activityName, styles.secondary]}>{name}</Label>
-      <Label role="caption" style={[styles.activityStatus, {color: item.status === 'failed' ? colors.error : colors.secondary}]}>{t(statusKey[item.status])}</Label>
-      <View style={styles.activityChevron}>{!!item.text && <Icon name={open ? 'chevron_down' : 'chevron_right'} size={16} color={colors.secondary}/>}</View>
-    </Pressable>
-    {open && !!item.text && <Label selectable role="caption" style={styles.details}>{humanizeToolNames(item.text, key => t(key as TextKey))}</Label>}
-  </View>;
-}
 
 type ViewHandle = React.ComponentRef<typeof View>;
 
@@ -236,7 +223,16 @@ function MessageBody({block, language, renderMarkdown, renderCard, demand}: {blo
   </View>;
 }
 
-function Message({block, language, renderMarkdown, renderCard, expanded, thinkingExpanded, demand, onToggleActivity, onToggleThinking, onLongPressReply}: {block: ChatMessageBlock; language: Language; renderMarkdown?: AgentChatScreenProps['renderMarkdown']; renderCard?: AgentChatScreenProps['renderCard']; expanded: boolean; thinkingExpanded: boolean; demand: CardDemand; onToggleActivity: () => void; onToggleThinking: () => void; onLongPressReply?: (block: ChatMessageBlock, body: ViewHandle) => void}) {
+/** What Taku is doing now: the nine-dot loader and one short line, updated step by step (BUG-0061). */
+function WorkStatus({text}: {text: string}) {
+  return <View testID="work-status" accessible accessibilityRole="progressbar" accessibilityLabel={text} accessibilityState={{busy: true}}
+    accessibilityLiveRegion="polite" style={styles.workStatus}>
+    <WorkingDots/>
+    <Label role="meta" numberOfLines={1} style={[styles.secondary, styles.workStatusText]}>{text}</Label>
+  </View>;
+}
+
+function Message({block, language, renderMarkdown, renderCard, demand, onLongPressReply}: {block: ChatMessageBlock; language: Language; renderMarkdown?: AgentChatScreenProps['renderMarkdown']; renderCard?: AgentChatScreenProps['renderCard']; demand: CardDemand; onLongPressReply?: (block: ChatMessageBlock, body: ViewHandle) => void}) {
   const t = textFor(language);
   const body = useRef<ViewHandle>(null);
   const {fontScale} = useWindowDimensions();
@@ -280,30 +276,20 @@ function Message({block, language, renderMarkdown, renderCard, expanded, thinkin
   }
   // Long press opens Copy / Select once the reply text is final (or a primary card while streaming).
   const canCopy = !!block.text && (!block.active || block.parts.some(part => part.card?.kind === 'primary'));
-  const responseError = block.responseError || (block.responseErrorKey ? t(block.responseErrorKey) : untrackedPending && untrackedTimeout ? t('replyTimeout') : '');
+  const responseError = (block.responseError && taskMessage(language, block.responseErrorCode, block.responseError)) || (block.responseErrorKey ? t(block.responseErrorKey) : untrackedPending && untrackedTimeout ? t('replyTimeout') : '');
   const pending = !responseError && ((block.responsePending ?? untrackedPending) || waiting && !!block.thinking);
   const showState = !responseError && (block.status === 'failed' || block.status === 'stopped');
+  // While the turn runs, one line says what Taku is doing; finished tool calls are not listed.
+  const step = responseError ? null : workStep(block) ?? (pending && !hasBody(block) ? {kind: 'working' as const} : null);
   return <View style={styles.assistant}>
-    {block.thinking && <ThinkingBlock thinking={block.thinking} language={language} expanded={thinkingExpanded} onToggle={onToggleThinking}/>}
-    {(hasBody(block) || pending || !!responseError) && <Pressable ref={body} testID={`reply-body-${block.id}`} style={{minHeight: 26 * fontScale}}
+    {(hasBody(block) || !!responseError) && <Pressable ref={body} testID={`reply-body-${block.id}`} style={{minHeight: 26 * fontScale}}
       disabled={!canCopy || !onLongPressReply} onLongPress={() => { if (body.current) onLongPressReply?.(block, body.current); }}
       accessibilityActions={canCopy ? [{name: 'longpress', label: t('copy')}] : undefined}
       onAccessibilityAction={() => { if (body.current) onLongPressReply?.(block, body.current); }}>
       {hasBody(block) && <MessageBody block={block} language={language} renderMarkdown={renderMarkdown} renderCard={renderCard} demand={demand}/>}
-      {pending && !hasBody(block) && <View style={{height: 26 * fontScale}}><ReplyLoading label={t('working')}/></View>}
       {!!responseError && <Label accessibilityLiveRegion="polite" role="meta" style={{color: colors.error}}>{responseError}</Label>}
     </Pressable>}
-    {block.activity.length > 0 && <View style={styles.activityGroup}>
-      <View style={styles.replyActions}>
-        {block.activity.length > 0 && <Pressable testID={`activity-${block.id}`} style={[styles.activityToggle, expanded && styles.activityToggleExpanded]} accessibilityRole="button" accessibilityState={{expanded}}
-          accessibilityLabel={t(expanded ? 'collapseActivity' : 'expandActivity')} onPress={onToggleActivity}>
-          <Icon name={block.status === 'completed' ? 'check' : 'history'} size={16} color={colors.secondary}/>
-          <Label role="meta" style={[styles.secondary, styles.activityHeading]}>{`${t('activity')}  ${block.activity.length}`}</Label>
-          <Icon name={expanded ? 'chevron_down' : 'chevron_right'} size={16} color={colors.secondary}/>
-        </Pressable>}
-      </View>
-      {expanded && <View style={styles.activityPanel}><View style={styles.activities}>{block.activity.map(item => <ActivityRow key={item.id} item={item} language={language}/>)}</View></View>}
-    </View>}
+    {step && <WorkStatus text={workStatusText(step, key => t(key as TextKey))}/>}
     {showState && <View style={styles.stateRow}><Label role="meta" style={{color: block.status === 'failed' ? colors.error : colors.secondary}}>{t(block.status === 'stopped' ? (hasText || block.activity.length ? 'responseStopped' : 'requestStopped') : statusKey[block.status])}</Label></View>}
   </View>;
 }
@@ -426,8 +412,6 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   // Taku Home lists panels; opening one hands off to the desktop.
   const [composerHeight, setComposerHeight] = useState(40);
   const [composerBox, setComposerBox] = useState(64);
-  const [expandedActivities, setExpandedActivities] = useState<Set<string>>(() => new Set());
-  const [expandedThinking, setExpandedThinking] = useState<Set<string>>(() => new Set());
   // Android uses one complete native geometry snapshot, never KAV's asynchronously resized child.
   const space = sheetSpace(nativeIme ? imeGeometry : null, measuredHostHeight ?? dimensions.height, 0);
   // Full host height; the keyboard covers its bottom `space.bottom` dp. Absolutely placed children
@@ -550,7 +534,28 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     const nativeBlocks = props.session?.blocks || [];
     return chatPresentation(nativeBlocks, props.optimisticSubmissions);
   }, [props.session?.blocks, props.optimisticSubmissions]);
-  const error = props.error || props.session?.error;
+  // A runtime turn error stays in the conversation's state until the next turn starts, so a
+  // refresh reads it again; dismissing hides that error for that turn only. A later failure,
+  // even with the same text, is a new turn and shows again (BUG-0056).
+  const [dismissedError, setDismissedError] = useState('');
+  const sessionError = props.session?.error || '';
+  const errorKey = props.error ? '' : turnErrorKey(props.session?.id, props.session?.turnIds, sessionError);
+  const error = props.error || (errorKey && errorKey === dismissedError ? '' : sessionError);
+  // Refresh shares the controller's one action at a time: while one runs, it shows progress
+  // instead of looking tappable and ignoring the tap.
+  const refreshing = props.busy || props.loading;
+  const draftReady = props.draftReady ?? true;
+  // A runtime turn error is summarized and capped, its full text behind Show details; app errors
+  // (props.error) are already localized and shown in full (BUG-0055).
+  const banner = !error ? null : props.error ? {summary: props.error, detail: ''} : turnError(error, language === 'zh');
+  const [errorExpanded, setErrorExpanded] = useState(false);
+  const [errorHeight, setErrorHeight] = useState(0);
+  const [previousError, setPreviousError] = useState(error);
+  // Reset before rendering a different error, without an effect-driven second commit.
+  if (previousError !== error) {
+    setPreviousError(error);
+    setErrorExpanded(false);
+  }
   const taskFailure = props.session?.taskFailure;
   // No thread is open: a fresh device, or TAKU started afresh. Its first message creates the thread.
   const newConversation = props.session?.knownEmpty || (!props.session && !props.loading && !error && !props.draftSessionId);
@@ -569,7 +574,8 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   };
   // Where the conversation starts: under the title row, and under the Task row when it shows.
   const contentTop = headerBottom + (stripShown ? chatMetrics.strip : 0);
-  const listTopPadding = contentTop + (error ? 56 : 0);
+  // The conversation starts under the banner at whatever height it has, never beneath it.
+  const listTopPadding = contentTop + (banner ? Math.max(errorHeight, 56) : 0);
   // Layout effects run before the passive effect that binds a sent message and before its rAF re-pin.
   useLayoutEffect(() => { pinGeometry.current = {blocks: visibleBlocks, topPadding: listTopPadding}; }, [visibleBlocks, listTopPadding]);
   const pinnedTurn = useMemo(() => findPinnedTurn(visibleBlocks, scrollState.anchor), [visibleBlocks, scrollState.anchor]);
@@ -844,7 +850,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
       const last = props.plugins.at(-1);
       if (event.nativeEvent.key === 'Backspace' && last && range?.start === 0 && range.end === 0) props.onRemovePlugin(last.id);
     }}
-    editable={!props.loading && !props.busy} onFocus={() => { setInputFocused(true); void showKeyboard().catch(() => {}); }}
+    editable={!props.loading && !props.busy && draftReady} onFocus={() => { setInputFocused(true); void showKeyboard().catch(() => {}); }}
     onBlur={() => setInputFocused(false)}
     onContentSizeChange={event => setComposerHeight(Math.max(40, Math.min(144, Math.ceil(event.nativeEvent.contentSize.height))))}
     style={[chatType.bodyLg(language === 'zh' || containsChinese(props.draft)), styles.input, composerExpanded && styles.inputExpanded,
@@ -927,21 +933,9 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
       {!props.session?.historyComplete && blocks.length > 0 && <Label role="caption" style={[styles.secondary, styles.historyHint]}>{t('historyIncomplete')}</Label>}
       </View>}
       renderItem={({item: block, index}) => {
-        // Keyed by the reasoning itself: a reply keeps its opened thinking when its row id changes hands.
-        const thinkingKey = `${sessionId}/${block.thinking?.id ?? ''}`;
-        const messageNode = <Message block={block} language={language} renderMarkdown={props.renderMarkdown} renderCard={props.renderCard} expanded={expandedActivities.has(`${sessionId}/${block.id}`)}
-        thinkingExpanded={expandedThinking.has(thinkingKey)} demand={rowDemand(demandBand, index)}
-        onToggleThinking={() => {
-          // Opening it is reading, as with activity: the list stays where the reader is.
-          if (!expandedThinking.has(thinkingKey)) dispatchScroll({type: 'scrolled', distance: Number.POSITIVE_INFINITY, byUser: true, spacerActive: pinnedSpacer > 0});
-          setExpandedThinking(previous => {const next = new Set(previous); if (next.has(thinkingKey)) next.delete(thinkingKey); else next.add(thinkingKey); return next;});
-        }}
-        onLongPressReply={openReplyMenu} onToggleActivity={() => {
-          const key = `${sessionId}/${block.id}`;
-          // Expanding is a reading action: keep the tapped reply in view instead of following the footer.
-          if (!expandedActivities.has(key)) dispatchScroll({type: 'scrolled', distance: Number.POSITIVE_INFINITY, byUser: true, spacerActive: pinnedSpacer > 0});
-          setExpandedActivities(previous => {const next = new Set(previous); if (next.has(key)) next.delete(key); else next.add(key); return next;});
-        }}/>;
+        // Reasoning is not shown (BUG-0061); while it runs, the work status says Taku is thinking.
+        const messageNode = <Message block={block} language={language} renderMarkdown={props.renderMarkdown} renderCard={props.renderCard}
+        demand={rowDemand(demandBand, index)} onLongPressReply={openReplyMenu}/>;
         if (pinnedTurn && (block.id === pinnedTurn.userId || block.id === pinnedTurn.assistantId)) {
           const roleKey = block.id === pinnedTurn.userId ? 'user' : 'assistant';
           return <View onLayout={event => {
@@ -970,12 +964,13 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
         onView={() => selectTaskThread(card.thread.id)}/>)}
       {props.session?.questions.map(question => <PendingCard key={question.key} question={question} language={language} busy={props.busy} onAnswer={props.onAnswer} onOpenRequest={() => openRequests(question.key)}/>)}
       {!!props.session?.nativeOnlyRequests && <View style={styles.question}><Label role="label">{t('needsYou')}</Label><Pressable accessibilityRole="button" onPress={() => openRequests()} style={styles.answerButton}><Label role="meta">{language === 'zh' ? '查看待处理请求' : 'Review pending requests'}</Label></Pressable></View>}
-      {taskFailure && <FailedTaskCard key={taskFailure.taskId} failure={taskFailure} language={language} busy={props.busy || props.loading} onRestore={props.onRestoreFailedTask}
+      {taskFailure && <FailedTaskCard key={taskFailure.taskId} failure={taskFailure} language={language} busy={props.busy || props.loading} draftReady={draftReady} onRestore={props.onRestoreFailedTask}
         afresh={isMainChat && sessionId && onStartMainAfresh ? {label: ct('continueAfresh'), hint: ct('continueAfreshHint'), run: () => onStartMainAfresh(taskFailure.prompt, taskFailure.taskId)} : undefined}/>}
       {props.recovery.map(entry => <View key={entry.id} style={styles.pendingSubmission}>
         {!!entry.text && <OriginalRequestPreview text={entry.text} language={language}/>}
         {entry.attachments.map(item => <Label key={item.id} role="caption">{item.name}</Label>)}
-        <Pressable testID="restore-saved-draft" accessibilityRole="button" disabled={props.busy || props.loading} style={styles.pendingRetry}
+        <Pressable testID="restore-saved-draft" accessibilityRole="button" accessibilityState={{disabled: props.busy || props.loading || !draftReady}}
+          disabled={props.busy || props.loading || !draftReady} style={[styles.pendingRetry, !draftReady && styles.sendDisabled]}
           onPress={() => props.onRestoreSavedDraft(entry.id)}><Label role="meta">{language === 'zh' ? '恢复已保存草稿' : 'Restore saved draft'}</Label></Pressable>
       </View>)}
       {panelTarget && !running && !props.session?.queued && !pendingSubmission && <PanelEditPrompt language={language} onSuggest={suggestEdit}/>}
@@ -999,7 +994,22 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     </View>
     {stripShown && <TaskStrip language={language} top={headerBottom} onOpen={selectTaskThread}
       tasks={capsules.map(item => ({id: item.thread.id, title: item.thread.title || ct('task'), status: item.status}))}/>}
-    {!!error && <View style={[styles.error, styles.errorBar, {top: contentTop}]}><Label role="meta" style={styles.errorText}>{error}</Label><IconButton name="refresh" label={t('retry')} color={chatColors.icon} onPress={props.onRefresh}/></View>}
+    {!!banner && <View style={[styles.errorBar, {top: contentTop}]} onLayout={event => setErrorHeight(event.nativeEvent.layout.height)}>
+      <View style={styles.error}>
+        <Label role="meta" accessibilityLiveRegion="polite" numberOfLines={banner.detail && !errorExpanded ? 2 : undefined} style={styles.errorText}>{banner.summary}</Label>
+        {!!banner.detail && <Pressable accessibilityRole="button" accessibilityState={{expanded: errorExpanded}} accessibilityLabel={t(errorExpanded ? 'hideDetails' : 'showDetails')}
+          onPress={() => setErrorExpanded(!errorExpanded)} hitSlop={8} style={styles.errorToggle}>
+          <Icon name={errorExpanded ? 'chevron_down' : 'chevron_right'} size={18} color={colors.error}/>
+        </Pressable>}
+        {refreshing
+          ? <View style={styles.errorAction} accessible accessibilityRole="progressbar" accessibilityLabel={t('loading')}><ActivityIndicator size="small" color={chatColors.icon}/></View>
+          : <IconButton name="refresh" label={t('refresh')} color={chatColors.icon} onPress={props.onRefresh}/>}
+        {!!errorKey && <IconButton testID="dismiss-error" name="close" label={t('dismissError')} color={chatColors.icon} onPress={() => setDismissedError(errorKey)}/>}
+      </View>
+      {errorExpanded && !!banner.detail && <ScrollView style={styles.errorDetail} contentContainerStyle={styles.errorDetailContent} nestedScrollEnabled>
+        <Label selectable role="caption" style={styles.errorText}>{banner.detail}</Label>
+      </ScrollView>}
+    </View>}
     {voice ? <View style={[styles.livePanel, {bottom: composerBottom}]} onLayout={event => setComposerBox(event.nativeEvent.layout.height)}>
       <View style={styles.liveTranscript}>
         {/* Waveform plus visible connection, signal, video and actionable error status. */}
@@ -1152,7 +1162,7 @@ const styles = themedStyles(() => StyleSheet.create({
   modalHeader: {minHeight: 56, paddingLeft: layout.gutter, paddingRight: 4, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border},
   headerTitle: {flex: 1, minWidth: 0, marginRight: 8}, messages: {paddingHorizontal: chatMetrics.side, gap: chatMetrics.itemGap}, stack: {gap: layout.gap},
   userText: {color: chatColors.userText},
-  replyText: {color: chatColors.textSecondary}, errorBar: {position: 'absolute', left: 0, right: 0},
+  replyText: {color: chatColors.textSecondary}, errorBar: {position: 'absolute', left: 0, right: 0, backgroundColor: colors.errorSurface},
   empty: {alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 64, gap: 16}, emptyRefresh: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 16},
   // Figma 2-1 bubble: 8 dp padding, 16 dp corners but the bottom-right, Content/100. A short message
   // shrinks to its text as in the frame; a long one uses the width up to a 48 dp left margin
@@ -1166,17 +1176,10 @@ const styles = themedStyles(() => StyleSheet.create({
   reactionTint: {...StyleSheet.absoluteFill, borderRadius: 12, borderWidth: 2,
     borderColor: chatColors.reactionRing, backgroundColor: chatColors.reactionFill},
   reactionText: {...chatType.bodyLg(), color: '#FFFFFF'}, assistant: {gap: chatMetrics.replyGap}, messageParts: {gap: chatMetrics.replyGap},
-  replyActions: {flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', maxWidth: '100%', gap: 8},
-  activityToggle: {flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, flexShrink: 1, paddingRight: 4},
-  activityGroup: {gap: 8}, activityHeading: {lineHeight: 20},
-  // Leave 8dp outside the panel; its first 32dp row centers a 20dp label with 6dp of inner space.
-  activityToggleExpanded: {minHeight: 32, paddingTop: 12},
-  activityPanel: {backgroundColor: colors.subtle, borderRadius: 12, paddingHorizontal: 12},
-  activities: {gap: 0}, activityItem: {gap: 0},
-  activityRow: {minHeight: 32, paddingVertical: 2, flexDirection: 'row', alignItems: 'center', gap: 8},
-  activityName: {flex: 1, minWidth: 0, lineHeight: 20}, activityStatus: {flexShrink: 0, lineHeight: 20},
-  activityChevron: {width: 16, alignItems: 'center', justifyContent: 'center'},
-  statusDot: {width: 6, height: 6, borderRadius: 3, flexShrink: 0}, details: {color: colors.secondary, paddingLeft: 14, marginBottom: 4},
+  // Live work status (BUG-0061): the 16dp nine-dot loader, then one line of what Taku is doing.
+  workStatus: {flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 28, alignSelf: 'flex-start', maxWidth: '100%'},
+  workStatusText: {flexShrink: 1, lineHeight: 20},
+  statusDot: {width: 6, height: 6, borderRadius: 3, flexShrink: 0},
   stateRow: {flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 28}, historyHint: {color: colors.muted},
   workspace: {backgroundColor: chatColors.surfaceRaised, borderRadius: 16, padding: 8, gap: 8}, workspaceHeading: {minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4},
   workspaceTitle: {color: colors.white, flex: 1}, preview: {width: '100%', aspectRatio: 1.6, maxHeight: 244, backgroundColor: '#252525', overflow: 'hidden', borderRadius: 12},
@@ -1188,7 +1191,11 @@ const styles = themedStyles(() => StyleSheet.create({
   answerButton: {minHeight: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center', alignItems: 'center', borderRadius: 6, backgroundColor: colors.control, marginTop: 4},
   primaryButton: {backgroundColor: chatColors.inverse}, questionInput: {gap: 8, marginTop: 8}, option: {minHeight: 48, justifyContent: 'center', borderColor: colors.border, borderWidth: 1, borderRadius: 8, padding: 12, gap: 4},
   answerInput: {color: chatColors.textPrimary, minHeight: 48, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 6},
-  error: {flexDirection: 'row', backgroundColor: colors.errorSurface, paddingLeft: 16, alignItems: 'center'}, errorText: {flex: 1, color: colors.error},
+  error: {flexDirection: 'row', minHeight: 56, paddingLeft: 16, alignItems: 'center'}, errorText: {flex: 1, color: colors.error},
+  errorToggle: {width: 32, height: 48, alignItems: 'center', justifyContent: 'center'},
+  errorAction: {width: 48, height: 48, alignItems: 'center', justifyContent: 'center'},
+  // Details scroll inside a bounded box so a long diagnostic never covers the conversation.
+  errorDetail: {maxHeight: 160}, errorDetailContent: {paddingHorizontal: 16, paddingBottom: 12},
   // Figma 2-1 field: Surface/900 pill, 12 dp padding, 48 dp ambient shadow, 16 dp from the sides.
   hidden: {opacity: 0},
   composerStack: {position: 'absolute', left: chatMetrics.side, right: chatMetrics.side, gap: 8},

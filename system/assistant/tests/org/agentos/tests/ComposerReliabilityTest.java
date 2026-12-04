@@ -22,7 +22,7 @@ public final class ComposerReliabilityTest extends UiAutomatorTestCase {
     static final String INPUT = "message-input";
     static final String SEND = "send-message";
     static final String STOP = "stop-turn";
-    static final String RUNTIME = APP + "/files/runtime/";
+    static final String RUNTIME = "/data/local/agentos/runtime/";
     String run, phase, thread = "", ownedTurn = "", imageCode, textCode;
     String unavailableModel = "";
     boolean staleModelInstalled;
@@ -424,7 +424,7 @@ public final class ComposerReliabilityTest extends UiAutomatorTestCase {
         assertEquals("document.txt", attachment.getString("name"));
         String id = attachment.getString("id");
         assertTrue(id.matches("[a-f0-9-]{36}"));
-        File copy = new File(APP + "/files/composer-attachments", id);
+        File copy = new File(RUNTIME + "composer-attachments", id);
         assertTrue("Invalidate only the freshly selected fixture copy", !java.nio.file.Files.isSymbolicLink(copy.toPath()) && copy.delete());
         assertTrue(new Node(SEND).act());
         String task = waitOwnTask();

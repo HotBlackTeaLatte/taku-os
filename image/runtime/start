@@ -6,19 +6,43 @@ if [ "${1:-}" = resolver ]; then
     exec /system/bin/app_process /system/bin org.agentos.lab.ResolverBridge
 fi
 
+if [ "${1:-}" = broker ]; then
+    # TaskBroker takes its socket names right away (apps can run before unlock), waits for
+    # user 0 to unlock itself, then runs `taku-runtime-start broker-setup`.
+    export CLASSPATH=/system_ext/framework/agentos-task-broker.jar
+    exec /system/bin/app_process /system/bin org.agentos.lab.TaskBroker
+fi
+
 # Task storage is credential-encrypted. Never create it before user 0 unlocks.
 while ! /system/bin/am get-started-user-state 0 2>/dev/null | grep -q RUNNING_UNLOCKED; do
     sleep 3
 done
 
 case "${1:-}" in
-    broker)
-        # The native worker uses the phone client's loopback HTTP proxy.
-        # A private override survives component and image updates.
+    broker-setup)
+        # Root runtimes (broker, Codex, Magpie) use /data/local/agentos/network-proxy when it
+        # exists. Set explicitly, it survives component and image updates. It is configured
+        # automatically only for the ROM's preinstalled FlClash: a system package can't be
+        # replaced by an app with another signer, while a package name alone can be claimed by
+        # any app. A setting written automatically is removed once that system FlClash is gone.
         proxy=/data/local/agentos/network-proxy
-        if [ ! -f "$proxy" ] && pm path com.follow.clash >/dev/null 2>&1; then
-            mkdir -p /data/local/agentos
-            (umask 077; printf 'http://127.0.0.1:7890\n' > "$proxy")
+        auto=/data/local/agentos/network-proxy.auto
+        auto_value=http://127.0.0.1:7890
+        current=
+        [ -f "$proxy" ] && current=$(cat "$proxy")
+        # A manual override releases ownership. An unmarked legacy value is ambiguous:
+        # never infer ownership from the URL alone, since users can set the same URL.
+        if [ -f "$auto" ] && [ "$current" != "$auto_value" ]; then
+            rm -f "$auto"
+        fi
+        if pm list packages -s 2>/dev/null | grep -qx 'package:com.follow.clash'; then
+            if [ ! -f "$proxy" ]; then
+                mkdir -p /data/local/agentos
+                (umask 077; printf '%s\n' "$auto_value" > "$proxy"; : > "$auto")
+            fi
+        elif [ -f "$auto" ] && [ "$current" = "$auto_value" ]; then
+            rm -f "$proxy" "$auto"
+            log -t TakuNetwork 'Removed the automatic FlClash proxy: no preinstalled FlClash'
         fi
         # Retry the same product bindings at every start/OTA. No old-home fallback or
         # one-time marker: RoleController/VIMS enforce these even before this worker starts.
@@ -35,8 +59,6 @@ case "${1:-}" in
         settings put global power_button_long_press_duration_ms 500
         # Backend notifications still belong to their native runtime owner.
         pm grant org.agentos.assistant android.permission.POST_NOTIFICATIONS || true
-        export CLASSPATH=/system_ext/framework/agentos-task-broker.jar
-        exec /system/bin/app_process /system/bin org.agentos.lab.TaskBroker
         ;;
     display)
         # Avoid duplicate ownership if TaskBroker's wrapper already started a host.
@@ -48,9 +70,9 @@ case "${1:-}" in
                 while cmd display get-displays --ids-only | grep -qx "$existing"; do sleep 3; done
             fi
         fi
-        rm -f "$directory/display.id" "$directory/capture.request"
+        rm -f "$directory/display.id" "$directory/stop.request" "$directory/capture.request"
         export CLASSPATH=/system_ext/framework/agentos-virtual-display.jar
         exec /system/bin/app_process /system/bin org.agentos.lab.VirtualDisplayHost
         ;;
-    *) echo 'Usage: taku-runtime-start broker|display' >&2; exit 2 ;;
+    *) echo 'Usage: taku-runtime-start broker|broker-setup|display|resolver' >&2; exit 2 ;;
 esac

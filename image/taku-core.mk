@@ -1,6 +1,4 @@
-# The current root runtime uses the upstream userdebug su domain.
-# Product discovery also parses eng configurations. Install these only in debug
-# images; the build entry additionally requires userdebug after lunch selection.
+TAKU_RELEASE_HARDENED ?= true
 
 $(call inherit-product, vendor/taku/image/product-branding.mk)
 TAKU_INCLUDE_GOOGLE_APPS ?= true
@@ -11,8 +9,8 @@ $(call inherit-product, vendor/taku/image/google-apps.mk)
 endif
 endif
 
-$(eval PRODUCT_PACKAGES_DEBUG += $(_taku_device_debug_packages))
-PRODUCT_PACKAGES_DEBUG += \
+$(eval PRODUCT_PACKAGES += $(_taku_device_debug_packages))
+_taku_core_packages := \
     TakuSurfaces \
     TakuArrival \
     TakuNotebook \
@@ -26,45 +24,75 @@ PRODUCT_PACKAGES_DEBUG += \
     TakuWeather \
     TakuAudioEngine \
     agentos-task-broker \
-    taku-godmode-plugin-sdk \
-    taku-godmode-host \
-    taku-godmode-host-launcher \
-    taku-adb \
-    taku-rea-pack \
-    taku-rea-provision \
-    taku-rea-pack-config \
-    TakuGodMode \
     agentos-virtual-display \
     agentos-resolver-bridge \
     taku-device \
     taku-device-probe \
     phone-display \
     taku-runtime-start \
+    taku-netguard \
     taku-codex-launcher \
+    taku-codex-runtime \
+    taku-code-mode-host \
     taku-plugin \
     taku-magpie-launcher \
+    taku-magpie-gate \
     taku-magpie-runtime \
     taku-codex-license \
     taku-codex-notice \
     taku-magpie-license \
     taku-task-result-schema \
-    taku-codex-runtime-archive \
-    taku-code-mode-runtime-archive \
     taku-runtime-ca-bundle
 
-ifneq ($(filter userdebug eng,$(TARGET_BUILD_VARIANT)),)
+_taku_debug_packages :=
+ifneq ($(TAKU_RELEASE_HARDENED),true)
+_taku_debug_packages += \
+    taku-godmode-plugin-sdk \
+    taku-godmode-host \
+    taku-godmode-host-launcher \
+    taku-adb \
+    taku-rea-pack \
+    taku-rea-provision \
+    taku-rea-mcp \
+    taku-rea-pack-config \
+    TakuGodMode \
+    taku-codex-runtime-archive \
+    taku-code-mode-runtime-archive
+PRODUCT_COPY_FILES += $(call find-copy-subdir-files,*,vendor/taku/system/plugins/rea-provider,$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/taku/rea-provider)
+endif
+
+# These modules ship locked ARM64-only native code (JNI or executables). Custom
+# Goldfish x86_64 images have no ARM translation, so x86_64 products set
+# TAKU_NATIVE_ABI := x86_64 and leave them out instead of installing dead bytes.
+# image/emulator/build.sh records the omitted modules in images.json.
+TAKU_NATIVE_ABI ?= arm64
+TAKU_ARM64_ONLY_PACKAGES := \
+    TakuInputMethod \
+    TakuAudioEngine \
+    taku-magpie-runtime \
+    taku-codex-runtime \
+    taku-code-mode-host \
+    taku-codex-runtime-archive \
+    taku-code-mode-runtime-archive
+ifeq ($(TAKU_NATIVE_ABI),arm64)
+PRODUCT_PACKAGES += $(_taku_core_packages)
+PRODUCT_PACKAGES_DEBUG += $(_taku_debug_packages)
+else ifeq ($(TAKU_NATIVE_ABI),x86_64)
+PRODUCT_PACKAGES += $(filter-out $(TAKU_ARM64_ONLY_PACKAGES),$(_taku_core_packages))
+PRODUCT_PACKAGES_DEBUG += $(filter-out $(TAKU_ARM64_ONLY_PACKAGES),$(_taku_debug_packages))
+else
+$(error Unsupported TAKU_NATIVE_ABI=$(TAKU_NATIVE_ABI) (expected arm64 or x86_64))
+endif
 PRODUCT_SYSTEM_EXT_PROPERTIES += ro.taku.image.channel=development
 PRODUCT_SYSTEM_EXT_PROPERTIES += ro.taku.home.package=org.agentos.agent
-SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += vendor/taku/image/home/sepolicy
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += vendor/taku/image/home/sepolicy vendor/taku/image/sepolicy
 $(eval PRODUCT_SYSTEM_EXT_PROPERTIES += $(_taku_device_system_ext_properties))
 
 PRODUCT_COPY_FILES += \
     vendor/taku/image/runtime/resolv.conf:$(TARGET_COPY_OUT_SYSTEM)/etc/resolv.conf
-PRODUCT_COPY_FILES += $(call find-copy-subdir-files,*,vendor/taku/system/plugins/rea-provider,$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/taku/rea-provider)
 PRODUCT_COPY_FILES += $(foreach file,$(shell cat vendor/taku/image/app-kit-files.txt), \
     vendor/taku/tooling/app-kit/$(file):$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/taku/app-kit/$(file))
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/etc/resolv.conf
-endif
 
 # Pixel Launcher/Gemini are absent from the selected Lineage package set.
 # Keep the upstream recents provider until Taku implements the Quickstep contract.
@@ -97,4 +125,6 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PRODUCT_PROPERTIES += ro.config.lock_wallpaper=/product/media/taku/lockscreen/default_lock_wallpaper.jpg
 
 # Locked, read-only ASR/TTS resources; no first-boot download or data seeding.
+ifeq ($(TAKU_NATIVE_ABI),arm64)
 include vendor/taku/system/audio-engine/models/rom-files.mk
+endif

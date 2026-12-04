@@ -12,7 +12,8 @@ public final class AccountBridgeProbe {
     public static void main(String[] args) {
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(new LocalSocketAddress("taku-agent-account"));
-            if (socket.getPeerCredentials().getUid() != 0) throw new Exception();
+            int peerUid = socket.getPeerCredentials().getUid();
+            if (peerUid != 0 && peerUid != android.os.Process.SYSTEM_UID) throw new Exception();
             socket.setSoTimeout(3000);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] b = new byte[1024];

@@ -70,6 +70,13 @@ broadcast carries the action only. Use it as a signal to read `pending`.
 </receiver>
 ```
 
+Watches the on-device Agent registers itself (root, system or shell, which
+pass no `receiverClass`) have no broadcast target. Their arrival is published to
+the Taku proactive event bus as a `location_arrival` event (`matchKey` is the
+`placeId`, the event ID deduplicates), retried every 30 seconds until the task
+service accepts it, and stays readable through `pending` until acknowledged.
+Other apps' arrivals never reach the event bus. See `docs/proactive-event-bus.md`.
+
 Use the stable `eventId` for idempotent handling, then acknowledge the event.
 For an Android notification, use `eventId` as the notification tag to update
 the same notification on a retry. The host retries the wakeup while the event

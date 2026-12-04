@@ -126,6 +126,13 @@ condition = "AND"
 regexTarget = "secret"
 paths = ['''^image/runtime\-assets\.lock\.json$''']
 regexes = [
+    # PR #93 source digests, verified against the pinned 43f4f779 source blobs:
+    # SecretFieldView.kt, HomeAssistantAccess.kt and SecretField.tsx (not credentials).
+    '''^1775f09d44951b8875bae7c509bb769763f5e6d7656035f73a973a6d0ef8c485$''',
+    '''^28d5cd9b3a847349cbe89368ea48705f66ea9027c3cc914cbde0e3e44969c0a6$''',
+    '''^e477ecb5d0f02776f9ffb5f3f13d7f049cc7863b552b259bd1e9fb4cc0322652$''',
+    # SecretField.tsx after the main merge, verified against cb520855's source blob.
+    '''^f35ce69c73c1f6f55275c439d13277722e4c2f0185116c1b0aaf86d52f101a61$''',
     # SHA-256 of system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/design/Tokens.kt.
     '''^56d2d3c9a73137ca1d84d335e355f83b5acebe2db26e72517b66ce216255aad7$''',
     # Verified onboarding source SHA-256 digests: Tokens.kt and TakuCallerAccess.kt.
@@ -224,6 +231,10 @@ regexes = [
     '''^c85e2382e2ca12b0513826be926eaccfea896b4cbf568182e287671ba526f80d$''',
     '''^c8cbb28bdaf7855d38702703e1319e206e8040110a85fd2cdc15472e13b0e55f$''',
     '''^c9514a5836cd515e7dfdfb6e89362e944956b5578076b11a22b824c3d251aed6$''',
+    # SHA-256 of AudioOpenAccessProvider.kt after trusted-only credential hardening.
+    '''^f02875f8a2d7a74122617cce82a8f2e5e85114fb8a73e957d88eb3e777674ea9$''',
+    # SHA-256 of AudioOpenAccessProvider.kt after Binder socketpair CLI transport migration.
+    '''^633a2d4ef93e9a6a7138766adce7bd2a1196516bb5adfedf843aed4338a4fed0$''',
 ]
 
 [[rules.allowlists]]

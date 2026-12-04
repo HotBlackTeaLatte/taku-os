@@ -41,9 +41,9 @@ See [Agent module](../../docs/agent-module.md), [v57 synthetic regression](../..
 | Launch wrapper | `/system_ext/bin/magpie` |
 | Upstream Android ARM64 binary | `/system_ext/bin/magpie-runtime` |
 | init service | `/system_ext/etc/init/taku-magpie.rc`, service name `taku_magpie` |
-| Gateway and administration page | `127.0.0.1:3425`, `127.0.0.1:3430` |
+| Gateway and administration page | `127.0.0.1:3425` (UID 0/1000 only, `taku_ai` chain), `127.0.0.1:3430` (UID 0/1000 and TakuAgent only, `taku_ai_web` chain) |
 | Private configuration and API credentials | `/data/local/agentos/magpie/config/magpie/` |
-| Administration-entry credential | `/data/local/agentos/magpie/web.key` |
+| Administration-entry credential | `/data/local/agentos/magpie/web.key`, regenerated at every `magpie serve` start; shown only in TakuAgent's non-exported console activity |
 | Current connection selection | `/data/local/agentos/magpie/connection.json`, containing only mode / model |
 | HOME, cache, temporary files | `/data/local/agentos/magpie/{home,cache,data,state,tmp}` |
 | Upstream MIT license | `/system_ext/etc/magpie-LICENSE` |

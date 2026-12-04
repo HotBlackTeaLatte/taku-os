@@ -1,0 +1,62 @@
+{
+  "services": {
+    "taku_broker": "running",
+    "taku_magpie": "running",
+    "taku_godmode": "running",
+    "taku_resolver": "running"
+  },
+  "home": {
+    "ok": true,
+    "code": null
+  },
+  "permissions": {
+    "ok": true,
+    "code": null,
+    "mode": "deny",
+    "allowRootInYolo": false
+  },
+  "audio": {
+    "ok": true,
+    "code": null,
+    "configPreserved": true
+  },
+  "clock": {
+    "ok": true,
+    "code": null
+  },
+  "weather": {
+    "ok": true,
+    "code": null
+  },
+  "plugins": {
+    "ok": true,
+    "count": 0
+  },
+  "reaStatus": {
+    "pack": false,
+    "provider": false,
+    "root": "/data/local/agentos/rea-pack"
+  },
+  "fridaRunning": false,
+  "taku_ai": {
+    "present": true,
+    "rootAllowed": true,
+    "systemAllowed": true,
+    "hasReject": true
+  },
+  "taku_ai_web": {
+    "present": true,
+    "rootAllowed": true,
+    "systemAllowed": true,
+    "hasReject": true
+  },
+  "taku_dns": {
+    "present": true,
+    "rootAllowed": true,
+    "systemAllowed": true,
+    "hasReject": true
+  },
+  "selinux": "Enforcing",
+  "homePackage": "org.agentos.agent",
+  "ime": "org.agentos.inputmethod/org.fcitx.fcitx5.android.input.FcitxInputMethodService"
+}

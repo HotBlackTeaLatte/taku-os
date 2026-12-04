@@ -1,0 +1,5 @@
+-N taku_ai_web
+-A taku_ai_web -m owner --uid-owner 0 -j RETURN
+-A taku_ai_web -m owner --uid-owner 1000 -j RETURN
+-A taku_ai_web -m owner --uid-owner 10170 -j RETURN
+-A taku_ai_web -p tcp -j REJECT --reject-with tcp-reset

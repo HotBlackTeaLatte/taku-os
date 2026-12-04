@@ -1,0 +1,4 @@
+-N taku_dns
+-A taku_dns -m owner --uid-owner 0 -j RETURN
+-A taku_dns -m owner --uid-owner 1000 -j RETURN
+-A taku_dns -j REJECT --reject-with icmp-port-unreachable

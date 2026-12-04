@@ -150,7 +150,7 @@ final class ArrivalRuntime {
             nextWake = Math.min(nextWake, Math.min(watch.expiresAtMs(), now + RECHECK_INTERVAL_MS));
         }
         for (Event event : events) {
-            if (event.watch().receiverClass().isEmpty()
+            if (!deliverable(event.watch())
                     || verdicts.get(event.watch().owner()) != ArrivalAccess.Verdict.ALLOWED) continue;
             long retry = event.nextAttemptAtMs() <= now ? now + RETRY_INTERVAL_MS : event.nextAttemptAtMs();
             nextWake = Math.min(nextWake, retry);
@@ -160,11 +160,44 @@ final class ArrivalRuntime {
         for (Event event : events) {
             Watch watch = event.watch();
             if (event.nextAttemptAtMs() > now || watch.expiresAtMs() <= System.currentTimeMillis()
-                    || watch.receiverClass().isEmpty()
+                    || !deliverable(watch)
                     || verdicts.get(watch.owner()) != ArrivalAccess.Verdict.ALLOWED) continue;
             store.defer(event, now + RETRY_INTERVAL_MS);
+            if (watch.receiverClass().isEmpty()) {
+                publishEvent(new Event(event.eventId(), watch, event.arrivedAtMs(), now + RETRY_INTERVAL_MS));
+                continue;
+            }
             context.sendBroadcast(new Intent(ArrivalAccess.AVAILABLE).setComponent(
                     new ComponentName(watch.owner().packageName(), watch.receiverClass())));
+        }
+    }
+
+    /**
+     * Apps receive the AVAILABLE broadcast. The on-device Agent's own watches (root, system, shell: no
+     * package, no receiver) have no broadcast target; their arrival becomes a `location_arrival`
+     * proactive event instead. Other apps' visits never reach the event bus.
+     */
+    private static boolean deliverable(Watch watch) {
+        return !watch.receiverClass().isEmpty() || watch.owner().packageName().isEmpty();
+    }
+
+    /**
+     * Publish one Agent-owned arrival. Retried every 30 s like a broadcast until the task service accepts
+     * it; the event ID is the dedupe key, so a retry after a lost answer is not a second event. Once
+     * accepted the event is not sent again; it stays readable through `pending` until acknowledged.
+     */
+    private void publishEvent(Event event) {
+        Watch watch = event.watch();
+        try {
+            JSONObject fields = new JSONObject().put("eventId", event.eventId()).put("watchId", watch.id())
+                    .put("placeId", watch.placeId()).put("arrivedAtMs", event.arrivedAtMs())
+                    .put("latitude", watch.latitude()).put("longitude", watch.longitude()).put("radiusMeters", watch.radiusMeters());
+            EventSourceClient.publish(context, "location_arrival", fields, answer -> {
+                if (!answer.optBoolean("ok")) return;
+                synchronized (ArrivalRuntime.this) { store.defer(event, watch.expiresAtMs()); }
+            });
+        } catch (JSONException invalid) {
+            Log.w("TakuArrival", "Arrival event not published", invalid);
         }
     }
 

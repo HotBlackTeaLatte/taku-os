@@ -19,7 +19,7 @@ Responses over 256 KiB return `{ok:true,resultUri:"content://org.agentos.assista
 | `composer/write` | `{threadId,revision,text}` | Draft snapshot after a revision-checked text replacement |
 | `composer/import` | `{threadId,text}` | Current draft snapshot after importing legacy text, with retries deduplicated by conversation and exact text |
 | `composer/move` | `{threadId:"",revision,targetThreadId}` | Target draft snapshot after moving the new-conversation draft |
-| `composer/attach` | `{threadId,expectedRevision,name,mime,uri?}` plus optional `extras.attachment` read-only FD | Draft snapshot with one imported attachment. Send either the FD or a granted `content:` URI. |
+| `composer/attach` | `{threadId,expectedRevision,name,mime,uri?,menuContext?}` plus optional `extras.attachment` read-only FD | Draft snapshot with one imported attachment. Send either the FD or a granted `content:` URI. Menu Scan images may include the scan object described below. |
 | `composer/removeAttachment` | `{threadId,expectedRevision,attachmentId}` | Draft snapshot after removing that attachment |
 | `composer/plugin/add` | `{threadId,expectedRevision,pluginId}` | Draft snapshot with that installed, enabled God Mode plugin attached to the next message (`@` in the GUI composer) |
 | `composer/plugin/remove` | `{threadId,expectedRevision,pluginId}` | Draft snapshot after removing that plugin from the draft |
@@ -149,6 +149,10 @@ Home and session `getWorkspaces` reads publish independent, immutable verified c
 Validation: `bash system/assistant/test-agent-gateway-host.sh` checks capability/parameter rejection, request/session scoping, secret-field omission, and duplicate publication across a store restart. Building or passing host checks does not establish installed IPC, emulator UI, Pixel, or ROM acceptance.
 
 ## Composer drafts
+
+On an image attachment, optional `menuContext` is an object containing a string `menuText` and an array `dishes`. Menu Scan supplies each dish's name, printed price and normalized photo bounds `[left,top,right,bottom]`. Invalid types, a non-image MIME type or a scan exceeding 16,000 serialized characters return `INVALID_ARGUMENT`.
+
+The photo owns the scan through edits, moves and failed-task recovery. Removing the photo also removes its scan. Submitting its attachment ID sends the original image as a native `localImage`. Both `turn/start` and `turn/steer` carry the scan in native `additionalContext` as an untrusted JSON string keyed by `taku-menu-photo-N` (one-based attachment position). A separate application entry supplies the Menu Scan workflow. The user message contains the user's own text. Draft snapshots expose the public photo metadata. A matched session request reports `prompt` and `hasAttachments` for recovery.
 
 Composer commands require unlocked Android user 0. Other users receive `USER_UNAVAILABLE`. A locked user receives `USER_LOCKED` when the provider is reachable. Ordinary callers use `content://org.agentos.assistant.open-access` for the same commands, including `composer/createThread`. The signed gateway's `composer/import` handles private app upgrade data.
 

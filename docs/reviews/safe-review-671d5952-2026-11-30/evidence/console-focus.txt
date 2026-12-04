@@ -1,0 +1,1 @@
+topResumedActivity=ActivityRecord{127869335 u0 org.agentos.agent/.bridge.MagpieConsoleActivity t465}

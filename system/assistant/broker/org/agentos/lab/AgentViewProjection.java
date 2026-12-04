@@ -3,6 +3,7 @@ package org.agentos.lab;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -244,6 +245,8 @@ final class AgentViewProjection {
     private static JSONObject projectItem(JSONObject source, Budget budget) throws JSONException {
         JSONObject item = new JSONObject();
         budget.nodes--;
+        boolean notebookTool = "dynamicToolCall".equals(source.optString("type"))
+                && source.optBoolean("success") && isNotebookReferenceTool(source);
         String[] fields = {
             "id", "type", "status", "success", "exitCode", "phase", "text", "command",
             "server", "tool", "namespace", "arguments", "aggregatedOutput", "contentItems",
@@ -252,7 +255,15 @@ final class AgentViewProjection {
         for (String key : fields) {
             if (!source.has(key) || budget.nodes <= 0) continue;
             Object value = source.opt(key);
-            Object bounded = boundedValue(value, key, budget, 0);
+            if (notebookTool && value instanceof String text && isNotebookRoutingField(key, text)) {
+                // Keep native identifiers usable for history merging even when display text is exhausted.
+                budget.nodes--;
+                budget.text = Math.max(0, budget.text - text.length());
+                item.put(key, text);
+                continue;
+            }
+            Object bounded = boundedValue(value, key, budget, 0,
+                    notebookTool && "contentItems".equals(key) && value instanceof JSONArray);
             if (bounded != null) item.put(key, bounded);
         }
         if ("reasoning".equals(source.optString("type"))) {
@@ -301,6 +312,24 @@ final class AgentViewProjection {
         return summary;
     }
 
+    private static boolean isNotebookReferenceTool(JSONObject item) {
+        String tool = item.optString("tool");
+        if (tool.startsWith("taku_phone/") || tool.startsWith("taku_phone.")) {
+            tool = tool.substring("taku_phone/".length());
+        } else if (!"taku_phone".equals(item.optString("namespace"))) {
+            return false;
+        }
+        return "notebook_recall".equals(tool) || "notebook_read_video".equals(tool);
+    }
+
+    private static boolean isNotebookRoutingField(String key, String text) {
+        return switch (key) {
+            case "id" -> text.length() <= 128;
+            case "type", "status", "namespace", "tool" -> text.length() <= 64;
+            default -> false;
+        };
+    }
+
     private static Object boundedScalar(Object value, String key, Budget budget, int depth)
             throws JSONException {
         return boundedValue(value, key, budget, depth);
@@ -308,6 +337,11 @@ final class AgentViewProjection {
 
     private static Object boundedValue(Object value, String key, Budget budget, int depth)
             throws JSONException {
+        return boundedValue(value, key, budget, depth, false);
+    }
+
+    private static Object boundedValue(Object value, String key, Budget budget, int depth,
+            boolean notebookContent) throws JSONException {
         if (budget.nodes <= 0) return null;
         budget.nodes--;
         if (value == null || value == JSONObject.NULL) return JSONObject.NULL;
@@ -318,6 +352,10 @@ final class AgentViewProjection {
         if (value instanceof JSONObject) {
             JSONObject source = (JSONObject) value;
             String type = source.optString("type", "");
+            if (notebookContent && "inputText".equals(type) && source.opt("text") instanceof String text
+                    && text.stripLeading().startsWith("{")) {
+                return boundedNotebookReceipt(text, budget);
+            }
             if (type.equals("image") || type.equals("inputImage")) {
                 String text = source.optString("text", "");
                 if (!(text.startsWith("[Image data omitted") || text.startsWith("[图片数据已省略"))) budget.omittedPayloads++;
@@ -365,12 +403,34 @@ final class AgentViewProjection {
             int start = Math.max(0, source.length() - MAX_ARRAY_ITEMS);
             if (start > 0) budget.omittedItems += start;
             for (int i = start; i < source.length() && budget.nodes > 0; i++) {
-                Object bounded = boundedValue(source.opt(i), key, budget, depth + 1);
+                Object bounded = boundedValue(source.opt(i), key, budget, depth + 1, notebookContent && depth == 0);
                 if (bounded != null) copy.put(bounded);
             }
             return copy;
         }
         return null;
+    }
+
+    private static JSONObject boundedNotebookReceipt(String text, Budget budget) throws JSONException {
+        int units = "type".length() + "inputText".length() + "text".length() + text.length();
+        if (text.length() > MAX_FIELD_UNITS || units > budget.text || budget.nodes < 2 || !isCompleteReceipt(text)) {
+            budget.omittedText++;
+            return null;
+        }
+        // Count the two fields in the same budget used for ordinary content blocks.
+        budget.nodes -= 2;
+        budget.text -= units;
+        return new JSONObject().put("type", "inputText").put("text", text);
+    }
+
+    private static boolean isCompleteReceipt(String text) {
+        if (text.contains(TRUNCATED)) return false;
+        try {
+            JSONTokener parser = new JSONTokener(text);
+            return parser.nextValue() instanceof JSONObject && parser.nextClean() == '\0';
+        } catch (JSONException invalid) {
+            return false;
+        }
     }
 
     private static Object boundedText(String value, String key, Budget budget) {
