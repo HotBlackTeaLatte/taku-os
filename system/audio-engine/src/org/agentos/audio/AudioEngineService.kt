@@ -41,8 +41,18 @@ class AudioEngineService : Service(), LiveVideoHost {
     private lateinit var cli: AudioSocket
     private lateinit var configuration: EngineConfig
     private val endpoint = Messenger(Handler(Looper.getMainLooper()) { message -> receive(message); true })
+    private val transitions by lazy { LiveTransitionLog.shared(this) }
+    /** Live Talk phase changes for the durable transition log; quality-only updates are dropped there. */
+    private fun recordLive(event: AudioEvent) {
+        when(val live=event.live) {
+            is LiveAudioEvent.Connection -> transitions.record("live",live.phase,"",event.sessionId,"connection")
+            is LiveAudioEvent.Standby -> transitions.record("live",live.state,live.reason,event.sessionId,"standby")
+            else -> if(event.type=="Closed")transitions.record("live","ended",event.reason.ifEmpty{event.completion},event.sessionId)
+        }
+    }
     override fun onCreate() {
         super.onCreate()
+        transitions.record("engine","started")
         registerReceiver(hostClosed,android.content.IntentFilter("org.agentos.audio.HOST_CLOSED").apply{addAction("org.agentos.audio.STOP_PLAYBACK")},RECEIVER_NOT_EXPORTED)
         configuration = EngineConfig({ next -> main.post { updateConfiguration(next) } }, { main.post {
             config = null
@@ -121,6 +131,7 @@ class AudioEngineService : Service(), LiveVideoHost {
     private fun wakeState(state:String) {
         if(AlwaysOnWake.state==state)return
         AlwaysOnWake.state=state
+        transitions.record("wake",state)
         if(wakeArmed && speechSession==null)showWakeNotification()
     }
     private fun discardWakeHandoff() {
@@ -128,7 +139,7 @@ class AudioEngineService : Service(), LiveVideoHost {
     }
     private fun disarmWake() {
         wakeArmed=false;AlwaysOnWake.armed=false;wakePaused=false;discardWakeHandoff()
-        main.removeCallbacks(wakeTick);stopWakeListener();AlwaysOnWake.state="off"
+        main.removeCallbacks(wakeTick);stopWakeListener();AlwaysOnWake.state="off";transitions.record("wake","off")
         if(speechSession==null && !destroying)endForeground()
     }
     private fun showWakeNotification() {
@@ -370,12 +381,14 @@ class AudioEngineService : Service(), LiveVideoHost {
                     openingWakeCapture=if(isWake)handoff!!.capture else null
                     if(isWake)wakeHandoff=null
                     val id=try {runtime.open(owner,request,{ event -> main.post {
+                        if(purpose=="LIVE_TALK")recordLive(event)
                         if(event.type=="Closed") RecordingCapture.setBusy(this, runtime.microphoneBusy())
                         send(reply,event.json())
                         if(event.type=="Closed" && speechSession==event.sessionId){speechSession=null;endForeground()}
                         else if(speechSession==event.sessionId)event.live?.let(::liveNotification)
                     } },params.optString("requestKey"),resolved?.metadata)}catch(e: Exception){openingWakeCapture?.stop();RecordingCapture.setBusy(this, runtime.microphoneBusy());if(speechSession==null)endForeground();throw e}finally{openingWakeCapture=null}
                     RecordingCapture.setBusy(this, runtime.microphoneBusy())
+                    if(purpose=="LIVE_TALK")transitions.record("live","opened",if(isWake)"wake" else "request",id)
                     if((purpose=="SPEAK" || media || purpose=="LIVE_TALK") && runtime.status(owner,id).phase!=AudioPhase.Closed)speechSession=id
                     sessionInfo(owner,id).put("generation",id).put("phase",runtime.status(owner,id).phase.name)
                 }
@@ -707,5 +720,5 @@ class AudioEngineService : Service(), LiveVideoHost {
         pendingReads.remove(binder)?.forEach{it.operation.close()}
         clients.remove(binder)?.let { (owner,death) -> runtime.disconnect(owner); binder.unlinkToDeath(death,0) }
     }
-    override fun onDestroy() { destroying=true;disarmWake();endForeground();unregisterReceiver(hostClosed);cli.close();configuration.close(); runtime.revoke("SERVICE_STOPPED"); RecordingCapture.setBusy(this, runtime.microphoneBusy()); clients.keys.toList().forEach(::disconnect); super.onDestroy() }
+    override fun onDestroy() { transitions.record("engine","stopped",if(wakeArmed)"wake_armed" else "idle");destroying=true;disarmWake();endForeground();unregisterReceiver(hostClosed);cli.close();configuration.close(); runtime.revoke("SERVICE_STOPPED"); RecordingCapture.setBusy(this, runtime.microphoneBusy()); clients.keys.toList().forEach(::disconnect); super.onDestroy() }
 }

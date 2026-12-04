@@ -34,6 +34,10 @@ PY
 "$JDK/bin/java" -cp system/audio-engine/out/tests/moss.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.MossWireProtocolTestKt
 "$JDK/bin/java" -cp system/audio-engine/out/tests/moss.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.AudioParametersLiveTestKt
 "$JDK/bin/java" -cp system/audio-engine/out/tests/moss.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.StandbyVadBufferTestKt
+# Live/wake transition log: ring, dedupe, restart readback (Context is linked, never called).
+"$KOTLINC" system/audio-engine/src/org/agentos/audio/LiveTransitionLog.kt system/audio-engine/tests/LiveTransitionLogTest.kt \
+  -classpath system/audio-engine/out/tests/json-20240303.jar:"$ANDROID_JAR" -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/transition-log.jar
+"$JDK/bin/java" -cp system/audio-engine/out/tests/transition-log.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.LiveTransitionLogTestKt
 # MossLiveDriver control flow against Android/socket/media fakes (CON-373 R1 regressions).
 "$KOTLINC" system/audio-engine/tests/live-driver/fakes/*.kt system/audio-engine/tests/live-driver/MossLiveDriverTest.kt \
   system/audio-engine/contract/org/agentos/audio/*.kt system/audio-engine/src/org/agentos/audio/MossWireProtocol.kt \

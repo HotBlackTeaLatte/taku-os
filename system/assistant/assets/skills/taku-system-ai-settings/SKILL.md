@@ -192,6 +192,26 @@ content call --uri content://org.agentos.audio.open-access --method settings --a
 
 Each `arg` is a JSON object with exactly the fields for its action.
 
+Live Talk and always-on wake keep a durable transition log in the Audio Engine.
+It survives the engine process stopping or being killed:
+
+```sh
+content call --uri content://org.agentos.audio.open-access --method live --arg transitions
+```
+
+The result is `{transitions:[...],lastEndReason,wake:{armed,state}}`. Each
+transition is `{at,subject,state,aspect?,reason?,session?}` with `at` in epoch
+milliseconds; the newest 200 are kept. `subject` is `engine` (`started`,
+`stopped` with reason `idle` or `wake_armed`), `wake` (the always-on wake
+states, such as `listening`, `paused`, `off`) or `live` (`opened` with reason
+`wake` or `request`, connection phases under `aspect:"connection"`, standby
+states under `aspect:"standby"`, and `ended` with the session's end reason such
+as `NETWORK_FAILED`). `lastEndReason` is the newest `live` `ended` entry, or
+null. Only state names and reasons are recorded, never transcripts, audio or
+keys. `wake` reports the running engine's current state; after the engine was
+stopped it reads `armed:false`, `state:"off"`. The same caller rule as
+`settings` applies: trusted system callers, or apps granted `taku.control`.
+
 | Action | Required fields besides `action` |
 | --- | --- |
 | `read` | None. |

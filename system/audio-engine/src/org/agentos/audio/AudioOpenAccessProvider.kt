@@ -55,6 +55,15 @@ class AudioOpenAccessProvider : ContentProvider() {
                 val result = RecordingAccess.execute(appContext, method, RecordingAccess.decode(arg), trusted)
                 return envelope(JSONObject().put("ok", true).put("result", result))
             }
+            if (method == "live") {
+                // State names and reasons only; no transcript, audio or credential is ever logged.
+                if (arg != "transitions" || extras != null && !extras.isEmpty) throw AudioSettings.failure("INVALID_ARGUMENT")
+                if (!isTrustedCaller(appContext, callerUid) && !isControlGranted(appContext, callerUid))
+                    return envelope(JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Voice access denied by App Permission Center"))
+                val result = LiveTransitionLog.shared(appContext).read()
+                    .put("wake", JSONObject().put("armed", AlwaysOnWake.armed).put("state", AlwaysOnWake.state))
+                return envelope(JSONObject().put("ok", true).put("result", result))
+            }
             if (method != "settings") throw AudioSettings.failure("UNSUPPORTED_OPERATION")
             if (extras != null && !extras.isEmpty) throw AudioSettings.failure("INVALID_ARGUMENT")
             val command = AudioSettings.decode(arg)
