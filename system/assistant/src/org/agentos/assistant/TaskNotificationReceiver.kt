@@ -22,7 +22,8 @@ class TaskNotificationReceiver : BroadcastReceiver() {
             val pending = goAsync()
             QUESTIONS.execute {
                 try {
-                    TaskQuestionNotifications.refresh(context)
+                    // The broker waits on this result and retries until a reconcile succeeds.
+                    if (TaskQuestionNotifications.refresh(context)) pending.resultCode = android.app.Activity.RESULT_OK
                 } catch (failure: Exception) {
                     Log.e("AgentOSNotify", "Cannot update question notifications", failure)
                 } finally {
@@ -88,7 +89,9 @@ class TaskNotificationReceiver : BroadcastReceiver() {
     companion object {
         const val EXTRA_TASK_ID = "task_id"
         const val QUESTIONS_CHANGED = "org.agentos.assistant.QUESTIONS_CHANGED"
-        const val TASK_CHANNEL = "codex_tasks"
+        const val TASK_CHANNEL = "task_results"
+        /** Created at low importance by older builds; Android never raises a channel's importance. */
+        private const val LEGACY_TASK_CHANNEL = "codex_tasks"
         private val PANEL_COMPLETIONS = Executors.newSingleThreadExecutor()
         private val QUESTIONS = Executors.newSingleThreadExecutor()
 
@@ -96,12 +99,14 @@ class TaskNotificationReceiver : BroadcastReceiver() {
 
         /**
          * Task results alert at default importance. Android keeps the importance a channel was
-         * first created with, so quiet dining cards use their own channel instead of creating
-         * [TASK_CHANNEL] at low importance before the first task result does.
+         * first created with, so quiet dining cards use their own channel, and the old shared
+         * channel, which a dining card may have created at low importance, is replaced by a new
+         * one. Removing it also clears notices still posted on it, once.
          */
         @JvmStatic
         fun taskNotifications(context: Context): NotificationManager {
             val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
+            if (manager.getNotificationChannel(LEGACY_TASK_CHANNEL) != null) manager.deleteNotificationChannel(LEGACY_TASK_CHANNEL)
             manager.createNotificationChannel(NotificationChannel(
                 TASK_CHANNEL, "Taku phone task", NotificationManager.IMPORTANCE_DEFAULT))
             return manager

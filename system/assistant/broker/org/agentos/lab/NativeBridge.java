@@ -318,25 +318,35 @@ final class NativeBridge {
       .put("turnId", params.getString("turnId"))
       .put("arguments", new JSONObject(params.getJSONObject("arguments").toString()));
     JSONObject entry = new JSONObject().put("key", request.getString("key")).put("method", method).put("params", question);
-    long asked = request.optLong("askedAt", 0);
-    if (asked > 0) entry.put("askedAt", asked).put("answerBy", asked + java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(TaskBudget.QUESTION_LIMIT_NANOS));
+    if (request.has("answerBy")) entry.put("askedAt", request.getLong("askedAt")).put("answerBy", request.getLong("answerBy"));
     pending.put(entry);
    }
    return new JSONObject().put("requests", pending);
   }
  }
- /** Whether this exact turn is stopped on an ask_user or confirm_action card the user has not answered. */
- static boolean awaitingAnswer(String thread, String turn) {
-  if (thread.isEmpty() || turn.isEmpty()) return false;
+ /** Unanswered ask_user / confirm_action cards of active turns: {key,threadId,turnId,deadline}, oldest first. */
+ static List<JSONObject> pendingQuestions() {
+  List<JSONObject> out = new ArrayList<>();
   try (CleanupWork.Held held = lock()) {
    for (JSONObject request : requests.values()) {
     String method = request.optString("method");
-    if (!method.equals("phone/askUser") && !method.equals("phone/confirmAction")) continue;
     JSONObject params = request.optJSONObject("params");
-    if (params != null && thread.equals(params.optString("threadId")) && turn.equals(params.optString("turnId"))) return true;
+    if (!method.equals("phone/askUser") && !method.equals("phone/confirmAction") || params == null || !phoneTurnActive(params)) continue;
+    out.add(new JSONObject().put("key", request.optString("key")).put("threadId", params.optString("threadId"))
+      .put("turnId", params.optString("turnId")).put("deadline", request.optLong("deadline", Long.MAX_VALUE)));
    }
-   return false;
   }
+  return out;
+ }
+ /**
+  * Withdraws every card past its deadline, except those a running task ends itself ([taskOwned]):
+  * Codex gets the rejection, so the turn that asked does not wait forever on a card nobody sees.
+  */
+ static void expireQuestions(java.util.function.Predicate<JSONObject> taskOwned) throws Exception {
+  if (CodexAppServer.shared == null) return;
+  long now = QuestionClock.now.getAsLong();
+  for (JSONObject question : pendingQuestions())
+   if (now > question.getLong("deadline") && !taskOwned.test(question)) reject(question.getString("key"));
  }
  static void threadAvailability(String thread,String state){AgentViews.threadAvailability(thread,state);}
  static void cancellation(String thread,JSONObject result)throws Exception { try (CleanupWork.Held held10 = lock()) {
@@ -469,7 +479,8 @@ final class NativeBridge {
     catch(Exception invalid) { server.nativeReply(event.get("id"),PhoneNativeTools.failure(confirmation?"A confirmation card requires a clear title, summary, 1 to 8 facts, and a confirmation button":"A question must be within 160 characters and contain 1 to 3 clear options"));return; }
     JSONObject shown=params.getJSONObject("arguments");
     DedicatedScreensOnDevice.shared().asked(params.optString("threadId"),shown.optString(confirmation?"title":"question"),shown.optString("returnTo"));
-    String key=UUID.randomUUID().toString();requests.put(key,new JSONObject().put("key",key).put("id",event.get("id")).put("method",confirmation?"phone/confirmAction":"phone/askUser").put("params",snapshot).put("askedAt",System.currentTimeMillis()));return;
+    long asked=System.currentTimeMillis();
+    String key=UUID.randomUUID().toString();requests.put(key,new JSONObject().put("key",key).put("id",event.get("id")).put("method",confirmation?"phone/confirmAction":"phone/askUser").put("params",snapshot).put("askedAt",asked).put("answerBy",asked+QuestionClock.limitMs).put("deadline",QuestionClock.now.getAsLong()+QuestionClock.limitMs));return;
    }
    boolean observation=tool.endsWith("device_info")||matchesTool(tool,"screen_status")||matchesTool(tool,"inspect_uber_upcoming")||tool.endsWith("observe_background")||tool.endsWith("memory_search")||tool.endsWith("memory_get")||matchesTool(tool,"notebook_recall")||matchesTool(tool,"notebook_lists")||matchesTool(tool,"notebook_query")||matchesTool(tool,"apps")||(matchesTool(tool,"matter")&&params.optJSONObject("arguments")!=null&&params.getJSONObject("arguments").optString("action").equals("read"))||(matchesTool(tool,"audio")&&params.optJSONObject("arguments")!=null&&(params.getJSONObject("arguments").optString("action").equals("capabilities")||params.getJSONObject("arguments").optString("operation").equals("status")));
    if(surf!=null)observation=!surf.request().action().write;
@@ -565,6 +576,8 @@ final class NativeBridge {
   if(Set.of("phone/action/requestApproval","phone/confirmAction","phone/askUser").contains(method)&&!phoneTurnActive(params)){
    requests.remove(key);throw new IOException("The turn associated with this confirmation has stopped");
   }
+  // The broker withdraws an expired card on its next pass; until then it is not answerable.
+  if(r.has("deadline")&&QuestionClock.now.getAsLong()>r.getLong("deadline"))throw new IOException("This question has expired. Check the latest task status");
   if(payload==null)throw new IOException("Invalid response format");
   CodexAppServer server=CodexAppServer.shared;if(server==null)throw new IOException("The runtime is temporarily unavailable. Check the latest task status");
   JSONObject reply;boolean executePhoneApproved=false;

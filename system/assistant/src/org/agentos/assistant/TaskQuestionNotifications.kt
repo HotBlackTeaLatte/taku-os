@@ -9,7 +9,6 @@ import android.content.Intent
 import android.net.Uri
 import org.agentos.assistant.TaskQuestionPlan.Question
 import org.agentos.assistant.TaskQuestionPlan.TAG_PREFIX
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -21,16 +20,21 @@ object TaskQuestionNotifications {
     const val CHANNEL = "task_questions"
     private const val ID = 7
 
-    /** Reads the broker and reconciles. Call off the main thread. */
+    /**
+     * Reads the broker and reconciles; true only if both succeeded. Call off the main thread. A
+     * failed read proves nothing about the cards, so it leaves every notification as it is; the
+     * broker sends again until a reconcile succeeds.
+     */
     @JvmStatic
-    fun refresh(context: Context) {
-        val pending = try {
-            NativeClient.exchange(JSONObject().put("op", "pendingPhoneQuestions"), 5_000).optJSONArray("requests")
+    fun refresh(context: Context): Boolean {
+        val reply = try {
+            NativeClient.exchange(JSONObject().put("op", "pendingPhoneQuestions"), 5_000)
         } catch (_: Exception) {
-            // The broker restarted or is gone: its cards are gone with it.
-            JSONArray()
+            return false
         }
+        val pending = reply.optJSONArray("requests") ?: return false
         reconcile(context, TaskQuestionPlan.parse(pending))
+        return true
     }
 
     @JvmStatic

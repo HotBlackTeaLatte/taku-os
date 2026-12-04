@@ -15,6 +15,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/CleanupWork.java \
  system/assistant/broker/org/agentos/lab/NativeBridge.java \
  system/assistant/broker/org/agentos/lab/TaskBudget.java \
+ system/assistant/broker/org/agentos/lab/QuestionClock.java \
  system/assistant/broker/org/agentos/lab/ImeReplyError.java \
  system/assistant/broker/org/agentos/lab/AgyGemini.java \
  system/assistant/broker/org/agentos/lab/AgyAcpPolicy.java \
@@ -41,6 +42,7 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/CodexAppServer.java \
  system/assistant/broker/org/agentos/lab/TaskBudget.java \
  system/assistant/broker/org/agentos/lab/PhoneQuestionNotices.java \
+ system/assistant/broker/org/agentos/lab/QuestionClock.java \
  system/assistant/broker/org/agentos/lab/ComposerInput.java \
  system/assistant/broker/org/agentos/lab/LiveTaskProgress.java \
  system/assistant/broker/org/agentos/lab/PhoneSubAgents.java \

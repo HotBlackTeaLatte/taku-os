@@ -18,6 +18,20 @@ public final class CodexTaskOwnershipTest {
     private static final String OTHER="20000000-0000-4000-8000-000000000002";
     private static int checks;
     private static final int ASK_ID=9001;
+    /** A sub-agent THREAD spawned, and a main session of its own. */
+    private static final String CHILD="40000000-0000-4000-8000-000000000004", UNRELATED="50000000-0000-4000-8000-000000000005";
+    private static JSONObject threadMetadata(String id) {
+        JSONObject thread = new JSONObject().put("id", id).put("turns", new JSONArray());
+        if (id.equals(CHILD)) thread.put("source", new JSONObject().put("subAgent", new JSONObject()
+                .put("thread_spawn", new JSONObject().put("parent_thread_id", THREAD).put("agent_path", "/root/child"))));
+        return thread;
+    }
+    private static JSONObject ask(int id, String thread, String turn, String text) {
+        return new JSONObject().put("id", id).put("method", "item/tool/call").put("params", new JSONObject()
+                .put("threadId", thread).put("turnId", turn).put("callId", "call-" + id).put("namespace", "taku_phone")
+                .put("tool", "ask_user").put("arguments", new JSONObject().put("question", text)
+                        .put("options", new JSONArray().put("Shoulder").put("Wrist"))));
+    }
     private static void check(boolean value,String message) {checks++;if(!value)throw new AssertionError(message);}
     private static JSONObject result(JSONObject request,JSONObject value) {return new JSONObject().put("id",request.getInt("id")).put("result",value);}
     private static JSONObject turn(String id,String status) {return new JSONObject().put("id",id).put("status",status);}
@@ -30,6 +44,7 @@ public final class CodexTaskOwnershipTest {
     }
     private static JSONObject message(String id) {return new JSONObject().put("id",id).put("type","agentMessage").put("text",id);}
     private static void runtime() throws Exception {
+        String askMode = "";
         JSONObject owner=null;List<JSONObject> nativeStarts=new ArrayList<>();
         JSONObject goal = new JSONObject().put("goal", JSONObject.NULL);
         JSONObject starting = null;
@@ -40,8 +55,15 @@ public final class CodexTaskOwnershipTest {
             while((line=input.readLine())!=null) {
                 JSONObject request=new JSONObject(line);String method=request.optString("method");
                 if(!request.has("id"))continue;
-                if(method.isEmpty() && request.optInt("id")==ASK_ID) {
+                if(method.isEmpty() && request.has("error")) continue; // a withdrawn card: the turn waits on
+                if(method.isEmpty() && request.optInt("id")==ASK_ID && askMode.equals("sequential")) {
+                    // Answered: the model asks its next question at once, in the same pump.
+                    emit(ask(ASK_ID + 1, THREAD, "ask-turn", "Second question?"));
+                    continue;
+                }
+                if(method.isEmpty() && (request.optInt("id")==ASK_ID || request.optInt("id")==ASK_ID + 1)) {
                     // The user's answer reached the turn: it finishes normally.
+                    if(askMode.equals("child")) event("turn/completed", CHILD, "child-turn", null);
                     event("item/completed", THREAD, "ask-turn", message("asked-reply"));
                     event("turn/completed", THREAD, "ask-turn", null);
                     continue;
@@ -55,13 +77,16 @@ public final class CodexTaskOwnershipTest {
                         continue;
                     }
                     if (text.equals("owned:starting")) { starting = request; continue; }
-                    if (text.equals("owned:ask")) {
+                    if (text.startsWith("owned:ask")) {
+                        // owned:ask, owned:ask-sequential, owned:ask-child, owned:ask-unrelated
+                        askMode = text.equals("owned:ask") ? "single" : text.substring("owned:ask-".length());
                         emit(result(request, new JSONObject().put("turn", turn("ask-turn", "inProgress"))));
                         event("turn/started", THREAD, "ask-turn", null);
-                        emit(new JSONObject().put("id", ASK_ID).put("method", "item/tool/call").put("params", new JSONObject()
-                                .put("threadId", THREAD).put("turnId", "ask-turn").put("callId", "ask-call").put("namespace", "taku_phone")
-                                .put("tool", "ask_user").put("arguments", new JSONObject().put("question", "Which joint?")
-                                        .put("options", new JSONArray().put("Shoulder").put("Wrist")))));
+                        String asker = THREAD, askTurn = "ask-turn";
+                        if (askMode.equals("child")) { asker = CHILD; askTurn = "child-turn"; }
+                        if (askMode.equals("unrelated")) { asker = UNRELATED; askTurn = "other-turn"; }
+                        if (!asker.equals(THREAD)) event("turn/started", asker, askTurn, null);
+                        emit(ask(ASK_ID, asker, askTurn, "Which joint?"));
                         continue;
                     }
                     if (text.equals("owned:completed")) {
@@ -91,7 +116,7 @@ public final class CodexTaskOwnershipTest {
                     event("turn/completed",THREAD,"owned-turn",null);
                 } else if(method.equals("account/read"))emit(result(request,new JSONObject().put("account",new JSONObject().put("type","host"))));
                 else if(method.equals("model/list"))emit(result(request,new JSONObject().put("data",new JSONArray().put(new JSONObject().put("model","host-model").put("isDefault",true)))));
-                else if(method.equals("thread/resume")||method.equals("thread/read"))emit(result(request,new JSONObject().put("model","host-model").put("thread",new JSONObject().put("id",params.getString("threadId")).put("turns",new JSONArray()))));
+                else if(method.equals("thread/resume")||method.equals("thread/read"))emit(result(request,new JSONObject().put("model","host-model").put("thread",threadMetadata(params.getString("threadId")))));
                 else if (method.equals("thread/goal/get")) {
                     emit(result(request, goal));
                     if (starting != null) {
@@ -202,66 +227,165 @@ public final class CodexTaskOwnershipTest {
         return directory;
     }
     private static long millis(long value) { return java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(value); }
-    private static String waitForQuestion() throws Exception {
+    /** The key of the pending card the runtime asked with [id]. */
+    private static String waitForQuestion(int id) throws Exception {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
-        while (!NativeBridge.awaitingAnswer(THREAD, "ask-turn")) {
-            if (System.nanoTime() > deadline) throw new AssertionError("ask_user never became pending");
-            Thread.sleep(10);
+        while (System.nanoTime() < deadline) {
+            try (CleanupWork.Held held = NativeBridge.lock()) {
+                for (JSONObject request : NativeBridge.requests.values()) if (request.optInt("id") == id) return request.getString("key");
+            }
+            Thread.sleep(5);
         }
-        try (CleanupWork.Held held = NativeBridge.lock()) { return NativeBridge.requests.keySet().iterator().next(); }
+        throw new AssertionError("Card " + id + " never became pending");
     }
-    /** Waiting for an answer does not spend the execution budget; an unanswered question ends as needs_user. */
+    private static String state(File task) throws Exception { return new JSONObject(TaskBroker.read(new File(task, "state.json"))).getString("state"); }
+    private interface User { void act() throws Exception; }
+    /** Runs one task while [user] answers (or not) from another thread, as the GUI or Agent would. */
+    private static String runAsking(String id, String prompt, User user) throws Exception {
+        File task = publish(id, prompt, "full");
+        String[] failure = {null};
+        Thread answering = new Thread(() -> { try { user.act(); } catch (Throwable e) { failure[0] = String.valueOf(e); } });
+        answering.start();
+        CodexAppServer.run(task, new JSONObject(TaskBroker.read(new File(task, "request.json"))));
+        answering.join(15_000);
+        check(failure[0] == null, "User side failed: " + failure[0]);
+        return state(task);
+    }
+    private static void resetQuestions() {
+        NativeBridge.state.clear(); NativeBridge.requests.clear(); NativeBridge.phonePermissions.clear();
+    }
+    /**
+     * Waiting for an answer does not spend the execution budget, for the task's own cards and its
+     * sub-agents' cards alike; every card has its own deadline on a clock that counts sleep, and an
+     * unanswered card ends the task as needs_user.
+     */
     private static void questionBudget() throws Exception {
         TaskBroker.ROOT = Files.createTempDirectory("question-budget-").toFile();
-        NativeBridge.state.clear(); NativeBridge.requests.clear(); NativeBridge.phonePermissions.clear();
-        long execution = CodexAppServer.executionLimitNanos, question = CodexAppServer.questionLimitNanos;
+        resetQuestions();
+        long execution = CodexAppServer.executionLimitNanos, limit = QuestionClock.limitMs;
+        java.util.function.LongSupplier realClock = QuestionClock.now;
         List<Integer> notices = new ArrayList<>();
         PhoneQuestionNotices.reset();
         PhoneQuestionNotices.executor = Runnable::run;
-        PhoneQuestionNotices.send = () -> { try { notices.add(PhoneQuestionNotices.keys(NativeBridge.pendingPhoneQuestions()).size()); } catch (Exception e) { throw new AssertionError(e); } };
+        PhoneQuestionNotices.send = () -> { try { notices.add(PhoneQuestionNotices.keys(NativeBridge.pendingPhoneQuestions()).size()); return true; } catch (Exception e) { throw new AssertionError(e); } };
         try {
             CodexAppServer.shared();
             PhoneQuestionNotices.check();
-            // The answer comes well after the execution budget would have run out.
-            CodexAppServer.executionLimitNanos = millis(800); CodexAppServer.questionLimitNanos = millis(20_000);
-            File answered = publish("301", "owned:ask", "full");
-            String[] failure = {null};
-            Thread user = new Thread(() -> {
-                try {
-                    String key = waitForQuestion();
-                    JSONObject pending = NativeBridge.pendingPhoneQuestions().getJSONArray("requests").getJSONObject(0);
-                    if (pending.getLong("answerBy") - pending.getLong("askedAt") != java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(TaskBudget.QUESTION_LIMIT_NANOS))
-                        failure[0] = "answerBy is not askedAt plus the question limit: " + pending;
-                    Thread.sleep(2_000);
-                    NativeBridge.respond(key, new JSONObject().put("optionIndex", 1));
-                } catch (Exception e) { failure[0] = String.valueOf(e); }
+
+            // Own card, answered well after the execution budget would have run out.
+            CodexAppServer.executionLimitNanos = millis(800); QuestionClock.limitMs = 20_000;
+            String done = runAsking("301", "owned:ask", () -> {
+                String key = waitForQuestion(ASK_ID);
+                JSONObject pending = NativeBridge.pendingPhoneQuestions().getJSONArray("requests").getJSONObject(0);
+                check(pending.getLong("answerBy") - pending.getLong("askedAt") == 20_000, "answerBy is askedAt plus the card limit: " + pending);
+                Thread.sleep(2_000);
+                NativeBridge.respond(key, new JSONObject().put("optionIndex", 1));
             });
-            user.start();
-            CodexAppServer.run(answered, new JSONObject(TaskBroker.read(new File(answered, "request.json"))));
-            user.join();
-            check(failure[0] == null, String.valueOf(failure[0]));
-            String state = new JSONObject(TaskBroker.read(new File(answered, "state.json"))).getString("state");
-            check(state.equals("completed"), "Time spent waiting for the answer counted against execution: " + state);
+            check(done.equals("completed"), "Time spent waiting for the answer counted against execution: " + done);
             CodexAppServer.tick();
             check(notices.equals(List.of(0, 1, 0)), "Question notices were not posted and withdrawn: " + notices);
 
-            // Nobody answers: the question's own limit ends the turn as needs_user, not a timeout failure.
-            notices.clear();
-            CodexAppServer.executionLimitNanos = millis(60_000); CodexAppServer.questionLimitNanos = millis(600);
-            File unanswered = publish("302", "owned:ask", "full");
-            long started = System.nanoTime();
-            CodexAppServer.run(unanswered, new JSONObject(TaskBroker.read(new File(unanswered, "request.json"))));
-            state = new JSONObject(TaskBroker.read(new File(unanswered, "state.json"))).getString("state");
-            check(state.equals("needs_user"), "An unanswered question did not end as needs_user: " + state);
-            check(System.nanoTime() - started < java.util.concurrent.TimeUnit.SECONDS.toNanos(10), "The question limit did not stop the turn promptly");
-            check(!NativeBridge.awaitingAnswer(THREAD, "ask-turn") && NativeBridge.requests.isEmpty(), "The expired question is still pending");
+            // R1-M1: two cards back to back, each answered inside its own limit, together past it.
+            resetQuestions();
+            CodexAppServer.executionLimitNanos = millis(60_000); QuestionClock.limitMs = 1_400;
+            done = runAsking("302", "owned:ask-sequential", () -> {
+                String first = waitForQuestion(ASK_ID);
+                Thread.sleep(900);
+                NativeBridge.respond(first, new JSONObject().put("optionIndex", 0));
+                String second = waitForQuestion(ASK_ID + 1);
+                Thread.sleep(900);
+                NativeBridge.respond(second, new JSONObject().put("optionIndex", 0));
+            });
+            check(done.equals("completed"), "The second card inherited the first card's deadline: " + done);
+
+            // R1-M2: the task waits on its sub-agent's card; the budget pauses for it too.
+            resetQuestions();
+            CodexAppServer.executionLimitNanos = millis(800); QuestionClock.limitMs = 20_000;
+            done = runAsking("303", "owned:ask-child", () -> {
+                String key = waitForQuestion(ASK_ID);
+                Thread.sleep(2_000);
+                NativeBridge.respond(key, new JSONObject().put("optionIndex", 0));
+            });
+            check(done.equals("completed"), "A sub-agent's card did not pause the task: " + done);
+
+            // R1-M2: an unanswered sub-agent card ends the task as needs_user and is withdrawn.
+            resetQuestions();
+            CodexAppServer.executionLimitNanos = millis(60_000); QuestionClock.limitMs = 600;
+            done = runAsking("304", "owned:ask-child", () -> waitForQuestion(ASK_ID));
+            check(done.equals("needs_user"), "An expired sub-agent card did not end the task as needs_user: " + done);
+            check(NativeBridge.pendingQuestions().isEmpty(), "The expired sub-agent card is still pending");
+
+            // R1-M2: a card from an unrelated session never pauses this task.
+            resetQuestions();
+            CodexAppServer.executionLimitNanos = millis(800); QuestionClock.limitMs = 60_000;
+            done = runAsking("305", "owned:ask-unrelated", () -> waitForQuestion(ASK_ID));
+            check(done.equals("failed"), "Another session's card paused this task's budget: " + done);
+            check(NativeBridge.pendingQuestions().size() == 1, "The unrelated card was taken away from its own session");
+
+            // An own card nobody answers: needs_user, not a timeout, and its notice is withdrawn.
+            resetQuestions();
             CodexAppServer.tick();
-            check(notices.equals(List.of(1, 0)), "An expired question's notice was not withdrawn: " + notices);
+            notices.clear();
+            CodexAppServer.executionLimitNanos = millis(60_000); QuestionClock.limitMs = 600;
+            long started = System.nanoTime();
+            done = runAsking("306", "owned:ask", () -> waitForQuestion(ASK_ID));
+            check(done.equals("needs_user"), "An unanswered card did not end as needs_user: " + done);
+            check(System.nanoTime() - started < java.util.concurrent.TimeUnit.SECONDS.toNanos(10), "The card limit did not stop the turn promptly");
+            check(NativeBridge.requests.isEmpty(), "The expired card is still pending");
+            CodexAppServer.tick();
+            check(notices.equals(List.of(1, 0)), "An expired card's notice was not withdrawn: " + notices);
+
+            // R1-M4: the device slept. Awake time barely moves, elapsed time passes the limit: the card
+            // expires on waking, and a late answer is refused.
+            resetQuestions();
+            java.util.concurrent.atomic.AtomicLong elapsed = new java.util.concurrent.atomic.AtomicLong(1_000_000);
+            QuestionClock.now = elapsed::get;
+            CodexAppServer.executionLimitNanos = millis(60_000); QuestionClock.limitMs = java.util.concurrent.TimeUnit.MINUTES.toMillis(30);
+            started = System.nanoTime();
+            done = runAsking("307", "owned:ask", () -> {
+                String key = waitForQuestion(ASK_ID);
+                elapsed.addAndGet(java.util.concurrent.TimeUnit.MINUTES.toMillis(31));
+                try { NativeBridge.respond(key, new JSONObject().put("optionIndex", 0)); throw new AssertionError("An answer after the deadline was accepted"); }
+                catch (IOException refused) { /* expired, or already withdrawn */ }
+            });
+            check(done.equals("needs_user"), "A card past its deadline across sleep did not expire: " + done);
+            check(System.nanoTime() - started < java.util.concurrent.TimeUnit.SECONDS.toNanos(10), "Sleep time was not counted toward the card");
+            QuestionClock.now = realClock;
+
+            // R1-M3: a failed notice is sent again, with backoff, though the card set does not change.
+            resetQuestions();
+            PhoneQuestionNotices.reset();
+            java.util.concurrent.atomic.AtomicLong noticeClock = new java.util.concurrent.atomic.AtomicLong(0);
+            PhoneQuestionNotices.clock = noticeClock::get;
+            List<Boolean> attempts = new ArrayList<>();
+            PhoneQuestionNotices.send = () -> { boolean ok = attempts.size() >= 2; attempts.add(ok); return ok; };
+            NativeBridge.state.put(THREAD, new JSONObject().put("activeTurnId", "ask-turn"));
+            String key = "60000000-0000-4000-8000-000000000006";
+            NativeBridge.requests.put(key, new JSONObject().put("key", key).put("id", 1).put("method", "phone/askUser").put("deadline", Long.MAX_VALUE)
+                    .put("params", new JSONObject().put("threadId", THREAD).put("turnId", "ask-turn")
+                            .put("arguments", new JSONObject().put("question", "Which joint?").put("options", new JSONArray().put("A")))));
+            PhoneQuestionNotices.check();
+            for (int i = 0; i < 50; i++) PhoneQuestionNotices.check();
+            check(attempts.equals(List.of(false)), "A failed notice was retried without waiting: " + attempts);
+            noticeClock.set(PhoneQuestionNotices.FIRST_RETRY_MS);
+            PhoneQuestionNotices.check();
+            check(attempts.equals(List.of(false, false)), "A failed notice was not retried after 1 s: " + attempts);
+            noticeClock.set(PhoneQuestionNotices.FIRST_RETRY_MS + 1_000);
+            PhoneQuestionNotices.check();
+            check(attempts.size() == 2, "The second retry did not back off to 2 s: " + attempts);
+            noticeClock.set(PhoneQuestionNotices.FIRST_RETRY_MS + 2_000);
+            PhoneQuestionNotices.check();
+            for (int i = 0; i < 50; i++) PhoneQuestionNotices.check();
+            check(attempts.equals(List.of(false, false, true)), "Delivery did not recover, or repeated after success: " + attempts);
+            NativeBridge.requests.clear();
+            PhoneQuestionNotices.check();
+            check(attempts.size() == 4, "Withdrawing the card did not notify again: " + attempts);
         } finally {
-            CodexAppServer.executionLimitNanos = execution; CodexAppServer.questionLimitNanos = question;
-            PhoneQuestionNotices.reset(); PhoneQuestionNotices.send = () -> {};
+            CodexAppServer.executionLimitNanos = execution; QuestionClock.limitMs = limit; QuestionClock.now = realClock;
+            PhoneQuestionNotices.reset(); PhoneQuestionNotices.send = () -> true;
+            PhoneQuestionNotices.clock = () -> java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
             if (CodexAppServer.shared != null) CodexAppServer.shared.close(); CodexAppServer.shared = null;
-            NativeBridge.inbox.clear(); NativeBridge.requests.clear(); NativeBridge.state.clear(); NativeBridge.phonePermissions.clear();
+            NativeBridge.inbox.clear(); resetQuestions();
         }
     }
     private static void liveTaskControl(String action) throws Exception {
@@ -443,7 +567,7 @@ public final class CodexTaskOwnershipTest {
     }
     public static void main(String[] args) throws Exception {
         if(args.length>0&&args[0].equals("runtime")){runtime();return;}
-        PhoneQuestionNotices.send=()->{};
+        PhoneQuestionNotices.send=()->true;
         ownership("success");ownership("conflict");ownership("reject");
         liveTaskControl("replace");
         liveTaskControl("cancel");

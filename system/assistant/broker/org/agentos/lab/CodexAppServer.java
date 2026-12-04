@@ -38,8 +38,11 @@ public final class CodexAppServer implements AutoCloseable {
     private final Map<String, String> threadModels = new HashMap<>();
     private static final String EOF = "\u0000";
     private TaskStart taskStart;
-    /** Host tests shorten these; the device always runs with the TaskBudget defaults. */
-    static long executionLimitNanos = TaskBudget.EXECUTION_LIMIT_NANOS, questionLimitNanos = TaskBudget.QUESTION_LIMIT_NANOS;
+    /** Host tests shorten this; the device always runs with the TaskBudget default. */
+    static long executionLimitNanos = TaskBudget.EXECUTION_LIMIT_NANOS;
+    /** Top of each asking thread's spawn chain; a sub-agent's chain never changes. */
+    private static final Map<String, String> questionRoots = new HashMap<>();
+    private static final Map<String, Long> questionRootRetry = new HashMap<>();
 
     private static final class TaskStart {
         final int requestId;
@@ -151,6 +154,28 @@ public final class CodexAppServer implements AutoCloseable {
     private static boolean goalActive(JSONObject state) {
         JSONObject goal = state.optJSONObject("goal");
         return goal != null && goal.optString("status").equals("active");
+    }
+
+    /**
+     * Whether a pending card belongs to the running task: asked by its own turn, or by a sub-agent
+     * it spawned (at any depth). Codex is asked once per asking thread; an unreadable spawn chain
+     * counts as someone else's card and is asked again a few seconds later.
+     */
+    boolean ownedByTask(JSONObject question) {
+        String thread = question.optString("threadId");
+        if (currentRequest == null || activeThread.isEmpty() || activeTurn.isEmpty()) return false;
+        if (thread.equals(activeThread)) return activeTurn.equals(question.optString("turnId"));
+        String root = questionRoots.get(thread);
+        if (root == null && System.nanoTime() >= questionRootRetry.getOrDefault(thread, 0L)) {
+            try {
+                List<String> chain = PhoneSubAgents.ancestors(this::call, thread);
+                root = chain.get(chain.size() - 1);
+                questionRoots.put(thread, root);
+            } catch (Exception unreadable) {
+                questionRootRetry.put(thread, System.nanoTime() + TimeUnit.SECONDS.toNanos(5));
+            }
+        }
+        return activeThread.equals(root);
     }
 
     static JSONObject liveTask(JSONObject input) throws Exception {
@@ -790,6 +815,7 @@ public final class CodexAppServer implements AutoCloseable {
 
     static void tick() throws Exception {
         NativeBridge.tick();
+        NativeBridge.expireQuestions(question -> false);
         PhoneQuestionNotices.check();
         if (shared != null) {
             shared.pump(1);
@@ -891,16 +917,24 @@ public final class CodexAppServer implements AutoCloseable {
             // One execution budget for the turn, including its final result. Streaming messages,
             // tool calls and user replies never renew it; only time spent waiting for the user to
             // answer an ask_user/confirm_action card is left out, and each such wait has its own limit.
-            TaskBudget budget = new TaskBudget(System.nanoTime(), executionLimitNanos, questionLimitNanos);
+            TaskBudget budget = new TaskBudget(System.nanoTime(), executionLimitNanos);
             long stopDeadline = 0;
             boolean stopped = false, timedOut = false, questionExpired = false;
             while (completion.isEmpty()) {
-                TaskBudget.Outcome spent = stopped ? TaskBudget.Outcome.RUNNING
-                        : budget.observe(System.nanoTime(), NativeBridge.awaitingAnswer(activeThread, activeTurn));
-                if (!stopped && (new File(directory, "cancel").exists() || spent != TaskBudget.Outcome.RUNNING)) {
+                boolean waiting = false;
+                String expired = null;
+                if (!stopped) for (JSONObject question : NativeBridge.pendingQuestions()) {
+                    if (!server.ownedByTask(question)) continue;
+                    waiting = true;
+                    if (QuestionClock.now.getAsLong() > question.getLong("deadline")) expired = question.getString("key");
+                }
+                TaskBudget.Outcome spent = stopped ? TaskBudget.Outcome.RUNNING : budget.observe(System.nanoTime(), waiting);
+                if (!stopped && (new File(directory, "cancel").exists() || spent != TaskBudget.Outcome.RUNNING || expired != null)) {
                     boolean cancelled = new File(directory, "cancel").exists();
-                    timedOut = !cancelled && spent == TaskBudget.Outcome.EXECUTION_EXPIRED;
-                    questionExpired = !cancelled && spent == TaskBudget.Outcome.QUESTION_EXPIRED;
+                    questionExpired = !cancelled && expired != null;
+                    timedOut = !cancelled && !questionExpired && spent == TaskBudget.Outcome.EXECUTION_EXPIRED;
+                    // A sub-agent's card is not cleared by interrupting the task's own turn.
+                    if (questionExpired) NativeBridge.reject(expired);
                     server.interrupt(activeThread, activeTurn);
                     stopped = true;
                     stopDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
@@ -912,6 +946,7 @@ public final class CodexAppServer implements AutoCloseable {
                     throw new IOException("Stopping has not been confirmed. Check the results on your phone");
                 }
                 server.pump(100);
+                NativeBridge.expireQuestions(server::ownedByTask);
                 PhoneQuestionNotices.check();
                 TaskBroker.controls();
             }
