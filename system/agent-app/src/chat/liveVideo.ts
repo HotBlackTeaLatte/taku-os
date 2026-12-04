@@ -90,8 +90,11 @@ export function liveConnectionBanner(state: LiveTalkState | null | undefined): L
   }
   if (state.lifecycle === 'active' && !state.muted) {
     const conn = state.connection;
-    // MOSS-Live reconnects inside the Audio Engine; the session stays active meanwhile.
-    if (conn?.phase === 'reconnecting') return {key: 'liveReconnectingEngine', tone: 'warn', action: null};
+    // MOSS-Live reconnects inside the Audio Engine; the session stays active meanwhile, through the
+    // new connection's handshake, and the last RTT is stale until it is connected again.
+    if (conn?.phase === 'reconnecting' || conn?.phase === 'connecting' || conn?.phase === 'handshaking') {
+      return {key: 'liveReconnectingEngine', tone: 'warn', action: null};
+    }
     if (conn?.quality === 'poor') {
       return conn.rttMs != null
         ? {key: 'liveSignalWeak', params: {rtt: conn.rttMs}, tone: 'warn', action: null}

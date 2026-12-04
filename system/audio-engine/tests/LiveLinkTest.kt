@@ -61,6 +61,10 @@ fun main() {
     step(rotating, Input.Lost("PROVIDER_REJECTED", 3_000, true), State.Ended("PROVIDER_REJECTED"), Effect.End("PROVIDER_REJECTED"))
     step(rotating, Input.HotCheck(999_999, false, 1), rotating)
     step(State.Reconnecting(0, 62_000), Input.Ready(2_500), State.Connected())
+    // R1-M2: hot standby survives the rotation.
+    step(State.Rotating(6_000, 300), Input.Tick(2_000, quiet = true), State.Reconnecting(0, 2_000 + budget, 300), Effect.Reconnect(0))
+    step(State.Rotating(6_000, 300), Input.Lost("NETWORK_FAILED", 3_000, true), State.Reconnecting(0, 3_000 + budget, 300), Effect.Reconnect(0))
+    step(State.Reconnecting(0, 62_000, 300), Input.Ready(2_500), State.Connected(300))
     println("PASS LiveLink rotation: closing waits for quiet or its deadline, a drop meanwhile switches at once")
 
     // Drops: back off inside the budget, then cold standby or end.
@@ -77,6 +81,15 @@ fun main() {
     // Out of budget: the next backoff would end past budgetEnd.
     step(State.Reconnecting(5, 70_000), Input.Lost("NETWORK_FAILED", 50_000, true), State.Cold, Effect.GoCold(LiveLink.NETWORK_LOST))
     step(State.Reconnecting(5, 70_000), Input.Lost("NETWORK_FAILED", 50_000, false), State.Ended("NETWORK_FAILED"), Effect.End("NETWORK_FAILED"))
+    // R1-M2: hot standby is carried through every retry step, and a wake during the outage clears it.
+    step(State.Connected(500), Input.Lost("NETWORK_FAILED", 10_000, true), State.Retrying(1, 11_000, 10_000 + budget, 500), Effect.Reconnecting(1))
+    step(State.Retrying(1, 11_000, 70_000, 500), Input.Tick(11_000, true), State.Reconnecting(1, 70_000, 500), Effect.Reconnect(1))
+    step(State.Reconnecting(1, 70_000, 500), Input.Lost("NETWORK_FAILED", 31_000, true), State.Retrying(2, 33_000, 70_000, 500), Effect.Reconnecting(2))
+    step(State.Reconnecting(1, 70_000, 500), Input.Ready(12_000), State.Connected(500))
+    step(State.Retrying(1, 11_000, 70_000, 500), Input.Active, State.Retrying(1, 11_000, 70_000, null))
+    step(State.Reconnecting(1, 70_000), Input.Hot(12_000), State.Reconnecting(1, 70_000, 12_000))
+    step(State.Reconnecting(1, 70_000, 500), Input.Hot(12_000), State.Reconnecting(1, 70_000, 500))
+    step(State.Retrying(1, 11_000, 70_000, 500), Input.HotCheck(999_999, false, 1), State.Retrying(1, 11_000, 70_000, 500))
     println("PASS LiveLink retry: 1/2/4/8/16 s backoff inside 60 s, then cold standby when possible, else end")
 
     // A whole outage from the first drop: attempts stay within the 60 s budget.

@@ -377,18 +377,21 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
      * connection resumes the conversation. Video pauses and resumes once connected again.
      */
     private fun dropConnection() {
-        // Calls first: ending speech below delivers held calls, and none may go to a retiring connection.
-        calls.clear(); seenCalls.clear(); input = null; lastFinalInput = null; pendingColdCall = null
-        proactiveToolFence = false; proactiveTurn = false; fenceDeadline = 0L; pushedProactive = null
         val wasConnected = connected
         connected = false; connectDeadline = 0
+        // Not connected, so this sends nothing; Live Talk still learns the video paused.
         if(videoSending) { stopVideo("RECONNECTING", masked = true); videoStandby = true }
+        // Retire the connection before anything that could reach it: from here send()/sendBinary()
+        // return false instead of throwing, so playback ACKs below can never cut this cleanup short,
+        // and the old socket's own failure callback is ignored.
+        generation.incrementAndGet()
+        // Calls next: ending speech below delivers held calls, and none may go to a retiring connection.
+        calls.clear(); seenCalls.clear(); input = null; lastFinalInput = null; pendingColdCall = null
+        proactiveToolFence = false; proactiveTurn = false; fenceDeadline = 0L; pushedProactive = null
         if(wasConnected) io?.let { audio -> audio.stopPlayback("interrupted", output); audio.setSpeech(false) }
         output = null; audioContext = null; turns.clear()
         handshake = Handshake.Attaching
         backpressure.resetVideo()
-        // A new generation first, so the old socket's own failure callback is ignored.
-        generation.incrementAndGet()
         socket?.cancel(); socket = null
     }
 
@@ -713,14 +716,17 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
                 }
             }
         }
-        // Video paused by standby resumes once the conversation is connected again.
-        if(videoStandby) {
+        // Video paused by standby or a reconnect resumes once the conversation is active again; a
+        // reconnect during hot standby stays hot (video paused) until the user speaks.
+        if(videoStandby && standbyState == LiveStandbyPolicy.ACTIVE) {
             videoStandby = false
             if(!deviceLocked() && videoWanted != "none") videoCodec?.let { startVideo(videoWanted, it) }
         }
         audio.resumeClock()
         if(!announced) { announced = true; sink.ready() }
         sink.live(LiveAudioEvent.Mic(false))
+        // Mic(false) reads as active to Live Talk; a reconnect during hot standby restates the real state.
+        if(standbyState == LiveStandbyPolicy.HOT) sink.live(LiveAudioEvent.Standby(LiveStandbyPolicy.HOT, "reconnected"))
         pushProactiveConfig()
         if(tracker != null) {
             timing = null

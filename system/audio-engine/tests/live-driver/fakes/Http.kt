@@ -10,8 +10,10 @@ import java.util.concurrent.TimeUnit
 open class WebSocket {
   val messages = mutableListOf<String>()
   val binary = mutableListOf<ByteArray>()
-  fun send(value: String): Boolean { messages.add(value); return true }
-  fun send(value: ByteString): Boolean { binary.add(value.toByteArray());return true }
+  /** A dead socket refuses sends (OkHttp returns false), as in production. */
+  var acceptSends = true
+  fun send(value: String): Boolean { if(!acceptSends) return false; messages.add(value); return true }
+  fun send(value: ByteString): Boolean { if(!acceptSends) return false; binary.add(value.toByteArray()); return true }
   fun queueSize() = 0L
   fun close(code: Int, message: String?) = true
   fun cancel() {}

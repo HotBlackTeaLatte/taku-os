@@ -124,6 +124,14 @@ internal class LiveTalk(
 
   private data class Command(val callId: String, val action: String, val inputs: List<LiveInput>, val version: Long, val permit: Permit,
     val target: Task? = null, val args: JSONObject = JSONObject())
+  /** What a progress note changed on [task], so a refused note can be undone and sent again. */
+  private data class ProgressNote(val task: Task, val state: String?, val progress: String?, val at: Long,
+    val sentState: String? = null, val sentProgress: String? = null) {
+    fun restore() { task.notedState = state; task.notedProgress = progress; task.lastProgressNotedAt = at }
+    /** Only while nothing newer was noted since. */
+    fun rollback() { if (task.notedState == sentState && task.notedProgress == sentProgress) restore() }
+  }
+
   private class Task(val request: LiveRequest) {
     var receipt: LiveReceipt? = null
     var turnId: String? = null
@@ -211,6 +219,8 @@ internal class LiveTalk(
     val statusReplies = HashMap<String, StatusOffer>()
     val statusCalls = HashMap<String, StatusOffer>()
     var reconnectJob: Job? = null
+    /** Progress notes awaiting the engine's reply; a refused one is rolled back so it is sent again. */
+    val progressNotes = HashMap<String, ProgressNote>()
     var lastNotedVideo: String? = null
     var permit = Permit()
     var version = 0L
@@ -618,6 +628,8 @@ internal class LiveTalk(
         }
         s.announcement?.ipcId -> if (!ok) { s.announcement = null; ensureWork(s) }
         in s.snapshots.keys -> if (!ok) s.snapshots.remove(id)?.complete(null)
+        // A refused note (LIVE_CONNECTING while the engine reconnects) was never seen by the model.
+        in s.progressNotes.keys -> s.progressNotes.remove(id)?.let { if (!ok) it.rollback() }
         in s.textReplies.keys -> s.textReplies.remove(id)?.complete(if (ok) null else code)
         // The engine only queued an accepted reply; the provider's ToolDelivered confirms it reached the model.
         in s.statusReplies.keys -> s.statusReplies.remove(id)?.let { offer -> if (!ok) releaseStatusOffer(s, offer) }
@@ -1405,7 +1417,11 @@ internal class LiveTalk(
     if (!s.connected || s.view.muted || s.view.provider !in VIDEO_PROVIDERS) return
     // Cold standby is disconnected on purpose; progress is shared again after it wakes.
     if (s.view.standby == "cold_standby") return
+    // The engine is reconnecting by itself: nothing reaches the model now. The next poll after it is
+    // connected again sends what changed meanwhile.
+    if (s.view.connection.phase in ENGINE_RECONNECT_PHASES) return
     val locked = s.view.lockScreenMode
+    val before = ProgressNote(task, task.notedState, task.notedProgress, task.lastProgressNotedAt)
     val stateChanged = task.notedState != task.state
     val progress = task.progress?.takeIf { !task.terminal && !locked }
     val now = android.os.SystemClock.elapsedRealtime()
@@ -1432,7 +1448,8 @@ internal class LiveTalk(
       }
       "The delegated Taku Agent task$idLabel $label."
     }
-    send(s, "audio.live.context", JSONObject().put("sessionId", engine).put("text", note))
+    val id = send(s, "audio.live.context", JSONObject().put("sessionId", engine).put("text", note)) ?: return before.restore()
+    s.progressNotes[id] = before.copy(sentState = task.notedState, sentProgress = task.notedProgress)
   }
 
   private fun showTask(s: Session, task: Task?, state: String, error: String? = null) {
@@ -1737,6 +1754,8 @@ internal class LiveTalk(
     val VIDEO_SOURCES = setOf("none", "screen", "camera")
     /** Providers whose engine driver accepts video and silent context. */
     private val VIDEO_PROVIDERS = setOf("moss-live")
+    /** Connection phases during which an engine-side reconnect is still in progress. */
+    private val ENGINE_RECONNECT_PHASES = setOf("connecting", "handshaking", "reconnecting")
     /** Providers whose Audio Engine driver reconnects by itself; Live Talk only shows its state. */
     private val ENGINE_RECONNECT_PROVIDERS = setOf("moss-live")
     const val DISCLOSURE = "Live Talk sends microphone audio, conversation context, and task details for spoken replies to the provider selected in Taku Audio (MOSS-Live, Grok Voice via fal, or Google Gemini Live)."

@@ -23,10 +23,13 @@ internal object LiveLink {
         data class Connected(val hotSince: Long? = null) : State
         /** The provider is retiring this connection; replace it when quiet or at [deadline]. */
         data class Rotating(val deadline: Long, val hotSince: Long? = null) : State
-        /** Waiting [retryAt] before reconnect attempt [attempt]; the whole outage must recover by [budgetEnd]. */
-        data class Retrying(val attempt: Int, val retryAt: Long, val budgetEnd: Long) : State
+        /**
+         * Waiting [retryAt] before reconnect attempt [attempt]; the whole outage must recover by [budgetEnd].
+         * [hotSince] carries hot standby across the outage so its limit still counts from when it began.
+         */
+        data class Retrying(val attempt: Int, val retryAt: Long, val budgetEnd: Long, val hotSince: Long? = null) : State
         /** Replacement connection [attempt] in flight (0 is a provider rotation). */
-        data class Reconnecting(val attempt: Int, val budgetEnd: Long) : State
+        data class Reconnecting(val attempt: Int, val budgetEnd: Long, val hotSince: Long? = null) : State
         /** Cold standby: no connection, the phone listens locally. */
         data object Cold : State
         data class Ended(val code: String) : State
@@ -78,19 +81,12 @@ internal object LiveLink {
         if(state is State.Ended) return state to emptyList()
         return when(input) {
             is Input.Ready -> when(state) {
-                is State.Connecting, is State.Reconnecting -> State.Connected() to emptyList()
+                is State.Connecting -> State.Connected() to emptyList()
+                is State.Reconnecting -> State.Connected(state.hotSince) to emptyList()
                 else -> same(state)
             }
-            is Input.Hot -> when(state) {
-                is State.Connected -> state.copy(hotSince = state.hotSince ?: input.now) to emptyList()
-                is State.Rotating -> state.copy(hotSince = state.hotSince ?: input.now) to emptyList()
-                else -> same(state)
-            }
-            Input.Active -> when(state) {
-                is State.Connected -> state.copy(hotSince = null) to emptyList()
-                is State.Rotating -> state.copy(hotSince = null) to emptyList()
-                else -> same(state)
-            }
+            is Input.Hot -> withHot(state, input.now)
+            Input.Active -> withHot(state, null)
             Input.Cold -> State.Cold to emptyList()
             Input.Wake -> if(state is State.Cold) State.Connecting(true) to emptyList() else same(state)
             Input.Mute -> State.Paused to emptyList()
@@ -100,9 +96,9 @@ internal object LiveLink {
                 else -> same(state)
             }
             is Input.Tick -> when(state) {
-                is State.Rotating -> if(input.quiet || input.now >= state.deadline) rotate(input.now) else same(state)
+                is State.Rotating -> if(input.quiet || input.now >= state.deadline) rotate(input.now, state.hotSince) else same(state)
                 is State.Retrying -> if(input.now >= state.retryAt)
-                    State.Reconnecting(state.attempt, state.budgetEnd) to listOf(Effect.Reconnect(state.attempt)) else same(state)
+                    State.Reconnecting(state.attempt, state.budgetEnd, state.hotSince) to listOf(Effect.Reconnect(state.attempt)) else same(state)
                 else -> same(state)
             }
             is Input.HotCheck -> {
@@ -116,23 +112,32 @@ internal object LiveLink {
     private fun lost(state: State, input: Input.Lost): Pair<State, List<Effect>> {
         val transient = input.code in TRANSIENT
         return when(state) {
-            is State.Connecting -> if(state.established && transient) retry(1, input.now + RETRY_BUDGET_MS, input) else end(input.code)
-            is State.Connected -> if(transient) retry(1, input.now + RETRY_BUDGET_MS, input) else end(input.code)
+            is State.Connecting -> if(state.established && transient) retry(1, input.now + RETRY_BUDGET_MS, null, input) else end(input.code)
+            is State.Connected -> if(transient) retry(1, input.now + RETRY_BUDGET_MS, state.hotSince, input) else end(input.code)
             // The provider announced this close: replace it now, no backoff.
-            is State.Rotating -> if(transient) rotate(input.now) else end(input.code)
-            is State.Reconnecting -> if(transient) retry(state.attempt + 1, state.budgetEnd, input) else end(input.code)
+            is State.Rotating -> if(transient) rotate(input.now, state.hotSince) else end(input.code)
+            is State.Reconnecting -> if(transient) retry(state.attempt + 1, state.budgetEnd, state.hotSince, input) else end(input.code)
             // Nothing is connected; a late report from a socket already dropped changes nothing.
             is State.Retrying, State.Cold, State.Paused, is State.Ended -> same(state)
         }
     }
 
-    private fun retry(attempt: Int, budgetEnd: Long, input: Input.Lost): Pair<State, List<Effect>> {
+    /** Hot standby begins ([since] = now, kept if already hot) or ends ([since] = null) in any state that carries it. */
+    private fun withHot(state: State, since: Long?): Pair<State, List<Effect>> = when(state) {
+        is State.Connected -> state.copy(hotSince = since?.let { state.hotSince ?: it }) to emptyList()
+        is State.Rotating -> state.copy(hotSince = since?.let { state.hotSince ?: it }) to emptyList()
+        is State.Retrying -> state.copy(hotSince = since?.let { state.hotSince ?: it }) to emptyList()
+        is State.Reconnecting -> state.copy(hotSince = since?.let { state.hotSince ?: it }) to emptyList()
+        else -> same(state)
+    }
+
+    private fun retry(attempt: Int, budgetEnd: Long, hotSince: Long?, input: Input.Lost): Pair<State, List<Effect>> {
         val at = input.now + backoffMs(attempt)
-        if(at < budgetEnd) return State.Retrying(attempt, at, budgetEnd) to listOf(Effect.Reconnecting(attempt))
+        if(at < budgetEnd) return State.Retrying(attempt, at, budgetEnd, hotSince) to listOf(Effect.Reconnecting(attempt))
         return if(input.coldAvailable) State.Cold to listOf(Effect.GoCold(NETWORK_LOST)) else end(input.code)
     }
 
-    private fun rotate(now: Long) = State.Reconnecting(0, now + RETRY_BUDGET_MS) to listOf<Effect>(Effect.Reconnect(0))
+    private fun rotate(now: Long, hotSince: Long?) = State.Reconnecting(0, now + RETRY_BUDGET_MS, hotSince) to listOf<Effect>(Effect.Reconnect(0))
     private fun end(code: String) = State.Ended(code) to listOf<Effect>(Effect.End(code))
     private fun same(state: State) = state to emptyList<Effect>()
 }

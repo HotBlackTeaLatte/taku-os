@@ -26,10 +26,16 @@ internal class LiveAudioIo(context: Context, failure: AtomicReference<String?>, 
   fun startCapture() { if(!prepared) prepare(); capturing = true }
   fun reconfigureOutputRate(rate: Int) { if(rate != outputRate) { check(!capturing) { "rate change after capture" }; outputRate = rate; reconfigures++ } }
   fun start() { if(!prepared) prepare(); startCapture() }
-  fun resumeClock() {}; fun stopNow() {}; fun capture() {}; fun play() {}
+  /** With [captureUpload] capture hands a frame to the driver's upload, as the real recorder loop does. */
+  fun resumeClock() {}; fun stopNow() {}; fun capture() { if(captureUpload) listener.upload(byteArrayOf(1, 2), 2) }; fun play() {}
   fun release(): Boolean { active = false; prepared = false; capturing = false; released++; return true }; fun clear() { outputs.clear() }
   fun setSpeech(value: Boolean) { speaking = value; listener.speechChanged(value) }
-  fun stopPlayback(reason: String, turn: LiveOutputTurn?): Long { outputs.clear(); return 0L }
+  /** Like the real one, a fully played chunk is acknowledged (chunkPlayed) before local playback is cleared. */
+  fun stopPlayback(reason: String, turn: LiveOutputTurn?): Long {
+    if(ackOnStop) listener.chunkPlayed(PlaybackChunkAck("run", "turn", "chunk"))
+    outputs.clear(); return 0L
+  }
+  companion object { var captureUpload = false; var ackOnStop = false }
   fun enqueue(turn: LiveOutputTurn, data: ByteArray, ack: PlaybackChunkAck?) { turn.pendingBytes += data.size }
 }
 internal class LiveVideoIo(context: Context, private val listener: Listener) {

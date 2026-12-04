@@ -73,11 +73,25 @@ fun main() {
   val staleOwner = (live.field("connectionGeneration") as Long) - 1
   live.call("socketEnded", staleOwner, "NETWORK_FAILED"); live.call("iterate")
   check(live.field("link") == LiveLink.State.Connected())
-  // A send refused mid-conversation is a drop too.
-  live.call("connectionLost", "NETWORK_FAILED")
-  check(live.field("link") is LiveLink.State.Retrying && live.field("connected") == false)
-  tick(1_000); live.call("iterate"); live.connect()
-  println("PASS stale socket reports are ignored; a refused send retries")
+  println("PASS stale socket reports are ignored")
+
+  // R1-M1: the socket dies while a played chunk still awaits its ACK. Cleanup acknowledges it like the
+  // real stopPlayback; that ACK must not throw a second NETWORK_FAILED out of the retry.
+  LiveAudioIo.ackOnStop = true
+  for(entry in listOf("capture", "onFailure")) {
+    val dead = live.field("socket") as WebSocket
+    dead.acceptSends = false
+    if(entry == "capture") LiveAudioIo.captureUpload = true else live.drop()
+    live.call("iterate") // capture: upload -> sendBinary=false -> NETWORK_FAILED; onFailure: the queued loss
+    LiveAudioIo.captureUpload = false
+    check(live.field("link") is LiveLink.State.Retrying && live.field("connected") == false) { "$entry: ${live.field("link")}" }
+    check(live.field("socket") == null && io.outputs.isEmpty() && io.released == 0 && live.field("io") === io && sink.failures.isEmpty()) { entry }
+    check(dead.messages.none { org.json.JSONObject(it).optString("action").startsWith("playback") }) { "$entry: nothing is sent to the retired socket" }
+    tick(1_000); live.call("iterate"); live.connect()
+    check(live.field("link") == LiveLink.State.Connected() && live.attachSent().optString("session_id") == "provider-1") { entry }
+    println("PASS R1-M1 ($entry): pending playback ACK during cleanup is dropped, retry continues and reattaches")
+  }
+  LiveAudioIo.ackOnStop = false
 
   // session.closing{reconnect=true}: waits for a quiet moment, then switches without an outage.
   val before = http.requests.size
@@ -141,6 +155,24 @@ fun main() {
   rejected.drop("PROVIDER_REJECTED")
   check((rejected.field("failure") as java.util.concurrent.atomic.AtomicReference<*>).get() == "PROVIDER_REJECTED")
   println("PASS rejection (1008) is never retried")
+
+  // R1-M2: hot standby keeps its limit across a drop and across a provider rotation.
+  ModelResources.ready = false
+  for(path in listOf("drop", "rotation")) {
+    val (hr, hrSink) = driver()
+    hr.call("enterHot", "quiet")
+    val since = SystemClock.now
+    tick(10_000)
+    if(path == "drop") { hr.drop(); hr.call("iterate"); tick(1_000); hr.call("iterate") }
+    else { hr.call("handleEvent", MossWireProtocol.Event.Closing("session_rotation", true)); hr.call("iterate") }
+    hr.connect()
+    check(hr.field("link") == LiveLink.State.Connected(since) && hr.field("standbyState") == LiveStandbyPolicy.HOT) { "$path: ${hr.field("link")}" }
+    check(hrSink.events.filterIsInstance<LiveAudioEvent.Standby>().last() == LiveAudioEvent.Standby(LiveStandbyPolicy.HOT, "reconnected")) { "$path: Live Talk told it is still hot" }
+    tick(since + LiveStandbyPolicy.current.coldTimeoutSec * 1000L - 1 - SystemClock.now); hr.call("checkStandby", SystemClock.now)
+    try { tick(1); hr.call("checkStandby", SystemClock.now); error("$path: hot standby must stay capped") }
+    catch(error: AudioFailure) { check(error.code == LiveLink.STANDBY_LIMIT) }
+    println("PASS R1-M2 ($path): hot standby limit counts from its start across the reconnect; Live Talk is told it is still hot")
+  }
 
   // Hot standby that can never turn cold ends after the cold timeout instead of uploading forever.
   val (hot, _) = driver()

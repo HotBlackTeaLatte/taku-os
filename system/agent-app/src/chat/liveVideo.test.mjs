@@ -61,6 +61,13 @@ test('connection banner maps connecting, reconnecting, signal quality and distin
   // CON-477: MOSS-Live reconnects in the engine while the session stays active; stale RTT is not shown.
   assert.deepEqual(liveConnectionBanner({...base, lifecycle: 'active', connection: {phase: 'reconnecting', attempt: 0, maxAttempts: 0, rttMs: 32, quality: 'good', uploadQueueBytes: 0}}),
     {key: 'liveReconnectingEngine', tone: 'warn', action: null});
+  // R1-m1: the whole reconnecting -> handshaking sequence keeps saying so; only connected shows the RTT.
+  for (const phase of ['reconnecting', 'connecting', 'handshaking']) {
+    assert.deepEqual(liveConnectionBanner({...base, lifecycle: 'active', connection: {phase, attempt: 0, maxAttempts: 0, rttMs: 32, quality: 'good', uploadQueueBytes: 0}}),
+      {key: 'liveReconnectingEngine', tone: 'warn', action: null}, phase);
+  }
+  assert.deepEqual(liveConnectionBanner({...base, lifecycle: 'active', connection: {phase: 'connected', attempt: 0, maxAttempts: 0, rttMs: 32, quality: 'good', uploadQueueBytes: 0}}),
+    {key: 'liveSignalGood', params: {rtt: 32}, tone: 'normal', action: null});
   assert.deepEqual(liveConnectionBanner({...base, lifecycle: 'failed', error: 'STANDBY_LIMIT'}),
     {key: 'liveErrStandbyLimit', tone: 'warn', action: 'reconnect'});
   assert.equal(formatLiveTemplate('Reconnecting ({attempt}/{max})…', {attempt: 1, max: 3}), 'Reconnecting (1/3)…');
