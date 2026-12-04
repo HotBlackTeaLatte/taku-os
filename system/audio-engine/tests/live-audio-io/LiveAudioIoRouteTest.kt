@@ -18,8 +18,8 @@ private val usb = AudioDeviceInfo(12, AudioDeviceInfo.TYPE_USB_HEADSET)
 private fun check(name: String, condition: Boolean) { if(!condition) throw AssertionError(name) }
 
 /** The real LiveAudioIo over a scriptable AudioManager; callbacks are invoked by hand, in any order. */
-private class Fixture(start: AudioDeviceInfo = speaker, present: List<AudioDeviceInfo> = listOf(earpiece, speaker)) {
-    val manager = AudioManager().apply { communicationDevice = start; availableCommunicationDevices = present }
+private class Fixture(start: AudioDeviceInfo = speaker, present: List<AudioDeviceInfo> = listOf(earpiece, speaker), applyAtOnce: Boolean = true) {
+    val manager = AudioManager().apply { communicationDevice = start; availableCommunicationDevices = present; autoApply = applyAtOnce }
     val failure = AtomicReference<String?>()
     val events = mutableListOf<LiveAudioEvent>()
     val io = LiveAudioIo(Context(manager), failure, AtomicBoolean(false), { true }, object : LiveAudioIo.Listener {
@@ -158,6 +158,30 @@ fun main() {
         check("a selection the platform drops to the earpiece falls back to the speaker",
             g.failure.get() == null && g.manager.selections == listOf(2, 10, 2) && g.manager.selection == speaker)
         g.io.release()
-        println("PASS late apply: Route only after the platform reports the new device; failed apply falls back")
+
+        // R3-M1: an accepted selection whose source is the earpiece is pending, not failed.
+        val o = Fixture(earpiece, applyAtOnce = false)
+        o.manager.callback!!.onAudioDevicesAdded(arrayOf(earpiece, speaker))
+        o.report(earpiece)
+        check("opening speaker pending on the earpiece survives the registration replay", o.failure.get() == null && o.manager.selections == listOf(2))
+        o.platformSelects(speaker)
+        check("and takes effect later", o.failure.get() == null && o.manager.communicationDevice == speaker)
+        o.io.release()
+
+        val u = Fixture(sco, listOf(earpiece, speaker, sco))
+        u.manager.autoApply = false
+        u.manager.communicationDevice = earpiece
+        u.disconnect(sco); u.report(earpiece)
+        check("unplug fallback pending while the platform sits on the earpiece", u.failure.get() == null && u.manager.selections == listOf(10, 2))
+        u.platformSelects(speaker); u.io.capture()
+        check("fallback takes effect and is reported once", u.failure.get() == null && u.routes == listOf("speaker/device_removed"))
+        u.io.release()
+
+        val r = Fixture(sco, listOf(earpiece, speaker, sco))
+        r.manager.autoApply = false
+        r.disconnect(sco); r.report(sco)
+        check("fallback pending while the removed headset is still reported as actual", r.failure.get() == null && r.manager.selections == listOf(10, 2))
+        r.io.release()
+        println("PASS late apply: Route only after the platform reports the new device; pending is not failure; failed apply falls back")
     }
 }

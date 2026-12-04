@@ -267,8 +267,8 @@ internal class LiveAudioIo(
             // Registration replays every present device; they are all known, so nothing switches.
             val arrival = if(arrivals) LiveAudioRoute.arrived(knownDevices, available) else null
             if(arrivals) knownDevices = knownDevices + available.map { it.id }
-            val actual = runCatching { manager.communicationDevice }.getOrElse { return }
-                ?.let { device -> available.firstOrNull { it.id == device.id } }
+            val reported = runCatching { manager.communicationDevice }.getOrElse { return }
+            val actual = reported?.let { device -> available.firstOrNull { it.id == device.id } }
             val usable = actual != null && LiveAudioRoute.usable(actual.type)
             if(arrival != null && arrival.id != routeDevice) return reroute(devices, arrival, reason)
             val pending = applying
@@ -278,8 +278,9 @@ internal class LiveAudioIo(
                     if(pending.announce) announce(pending.device, pending.reason)
                     return
                 }
-                // Not applied yet, and the device it replaces still works: keep waiting.
-                if(usable && actual?.id == pending.from && available.any { it.id == pending.device.id }) return
+                // Not applied yet: the actual device is still the one it replaces (even the earpiece, or a
+                // device that just left), and the target is still there. Accepted is not failed; keep waiting.
+                if(reported?.id == pending.from && available.any { it.id == pending.device.id }) return
                 applying = null
                 // The user or platform picked another usable device meanwhile: keep it.
                 if(usable && actual!!.id != pending.from) return adopt(actual, reason)
