@@ -267,7 +267,7 @@ public final class CodexTaskOwnershipTest {
         List<Integer> notices = new ArrayList<>();
         PhoneQuestionNotices.reset();
         PhoneQuestionNotices.executor = Runnable::run;
-        PhoneQuestionNotices.send = () -> { try { notices.add(PhoneQuestionNotices.keys(NativeBridge.pendingPhoneQuestions()).size()); return true; } catch (Exception e) { throw new AssertionError(e); } };
+        PhoneQuestionNotices.send = () -> { try { java.util.Set<String> shown = PhoneQuestionNotices.keys(NativeBridge.pendingPhoneQuestions()); notices.add(shown.size()); return shown; } catch (Exception e) { throw new AssertionError(e); } };
         try {
             CodexAppServer.shared();
             PhoneQuestionNotices.check();
@@ -358,7 +358,10 @@ public final class CodexTaskOwnershipTest {
             java.util.concurrent.atomic.AtomicLong noticeClock = new java.util.concurrent.atomic.AtomicLong(0);
             PhoneQuestionNotices.clock = noticeClock::get;
             List<Boolean> attempts = new ArrayList<>();
-            PhoneQuestionNotices.send = () -> { boolean ok = attempts.size() >= 2; attempts.add(ok); return ok; };
+            PhoneQuestionNotices.send = () -> {
+                boolean ok = attempts.size() >= 2; attempts.add(ok);
+                try { return ok ? PhoneQuestionNotices.keys(NativeBridge.pendingPhoneQuestions()) : null; } catch (Exception e) { throw new AssertionError(e); }
+            };
             NativeBridge.state.put(THREAD, new JSONObject().put("activeTurnId", "ask-turn"));
             String key = "60000000-0000-4000-8000-000000000006";
             NativeBridge.requests.put(key, new JSONObject().put("key", key).put("id", 1).put("method", "phone/askUser").put("deadline", Long.MAX_VALUE)
@@ -380,9 +383,43 @@ public final class CodexTaskOwnershipTest {
             NativeBridge.requests.clear();
             PhoneQuestionNotices.check();
             check(attempts.size() == 4, "Withdrawing the card did not notify again: " + attempts);
+
+            // R2-M1: the receipt is what the app read, not the broker's snapshot. The broker sent an
+            // empty set, the app read a newer card and showed it, then the card was answered: the
+            // set is empty again but the app still shows the card, so it is sent again.
+            PhoneQuestionNotices.reset(); noticeClock.set(0);
+            List<java.util.Set<String>> receipts = new ArrayList<>(List.of(java.util.Set.of(key), java.util.Set.of()));
+            List<String> sent = new ArrayList<>();
+            PhoneQuestionNotices.send = () -> { sent.add("sent"); return receipts.remove(0); };
+            PhoneQuestionNotices.check();
+            for (int i = 0; i < 100; i++) PhoneQuestionNotices.check();
+            check(sent.size() == 2, "The app was left showing an answered card: " + sent.size() + " sends");
+            for (int i = 0; i < 100; i++) PhoneQuestionNotices.check();
+            check(sent.size() == 2, "Notices repeated after the app confirmed the current set");
+
+            // R2-M1: the app showed a card but its receipt was lost; the card is then answered, back to
+            // the last confirmed set. The app's state is unknown, so it is sent again after the backoff.
+            PhoneQuestionNotices.reset(); noticeClock.set(0); sent.clear();
+            receipts.clear(); receipts.add(java.util.Set.of()); receipts.add(null); receipts.add(java.util.Set.of());
+            PhoneQuestionNotices.check();
+            NativeBridge.requests.put(key, new JSONObject().put("key", key).put("id", 1).put("method", "phone/askUser").put("deadline", Long.MAX_VALUE)
+                    .put("params", new JSONObject().put("threadId", THREAD).put("turnId", "ask-turn")
+                            .put("arguments", new JSONObject().put("question", "Which joint?").put("options", new JSONArray().put("A")))));
+            PhoneQuestionNotices.check();
+            NativeBridge.requests.clear();
+            for (int i = 0; i < 100; i++) PhoneQuestionNotices.check();
+            check(sent.size() == 2, "A failed receipt was retried before the backoff: " + sent.size());
+            noticeClock.set(PhoneQuestionNotices.FIRST_RETRY_MS);
+            for (int i = 0; i < 100; i++) PhoneQuestionNotices.check();
+            check(sent.size() == 3 && receipts.isEmpty(), "An unconfirmed notice was not repaired once the card set went back: " + sent.size());
+
+            String receipt = "Broadcasting: Intent { act=org.agentos.assistant.QUESTIONS_CHANGED }\nBroadcast completed: result=-1, data=\"keys:" + key + "\"\n";
+            check(java.util.Set.of(key).equals(PhoneQuestionNotices.receipt(receipt)), "Receipt keys were not read: " + receipt);
+            check(PhoneQuestionNotices.receipt("Broadcast completed: result=-1, data=\"keys:\"").isEmpty(), "An empty receipt is not an empty set");
+            check(PhoneQuestionNotices.receipt("Broadcast completed: result=0") == null, "A broadcast nobody reconciled counted as delivered");
         } finally {
             CodexAppServer.executionLimitNanos = execution; QuestionClock.limitMs = limit; QuestionClock.now = realClock;
-            PhoneQuestionNotices.reset(); PhoneQuestionNotices.send = () -> true;
+            PhoneQuestionNotices.reset(); PhoneQuestionNotices.send = () -> new java.util.TreeSet<>();
             PhoneQuestionNotices.clock = () -> java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
             if (CodexAppServer.shared != null) CodexAppServer.shared.close(); CodexAppServer.shared = null;
             NativeBridge.inbox.clear(); resetQuestions();
@@ -567,7 +604,7 @@ public final class CodexTaskOwnershipTest {
     }
     public static void main(String[] args) throws Exception {
         if(args.length>0&&args[0].equals("runtime")){runtime();return;}
-        PhoneQuestionNotices.send=()->true;
+        PhoneQuestionNotices.send=()->new java.util.TreeSet<>();
         ownership("success");ownership("conflict");ownership("reject");
         liveTaskControl("replace");
         liveTaskControl("cancel");

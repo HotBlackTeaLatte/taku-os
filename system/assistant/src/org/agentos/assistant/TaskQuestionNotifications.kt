@@ -24,20 +24,21 @@ object TaskQuestionNotifications {
     private const val SUMMARY_TAG = "task-questions-summary"
 
     /**
-     * Reads the broker and reconciles; true only if both succeeded. Call off the main thread. A
-     * failed read proves nothing about the cards, so it leaves every notification as it is; the
-     * broker sends again until a reconcile succeeds.
+     * Reads the broker and reconciles; returns the keys now shown, or null if either step failed.
+     * Call off the main thread. A failed read proves nothing about the cards, so it leaves every
+     * notification as it is; the broker sends again until a reconcile succeeds.
      */
     @JvmStatic
-    fun refresh(context: Context): Boolean {
+    fun refresh(context: Context): List<String>? {
         val reply = try {
             NativeClient.exchange(JSONObject().put("op", "pendingPhoneQuestions"), 5_000)
         } catch (_: Exception) {
-            return false
+            return null
         }
-        val pending = reply.optJSONArray("requests") ?: return false
-        reconcile(context, TaskQuestionPlan.parse(pending))
-        return true
+        val pending = reply.optJSONArray("requests") ?: return null
+        val questions = TaskQuestionPlan.parse(pending)
+        reconcile(context, questions)
+        return questions.map { it.key }
     }
 
     @JvmStatic

@@ -22,8 +22,11 @@ class TaskNotificationReceiver : BroadcastReceiver() {
             val pending = goAsync()
             QUESTIONS.execute {
                 try {
-                    // The broker waits on this result and retries until a reconcile succeeds.
-                    if (TaskQuestionNotifications.refresh(context)) pending.resultCode = android.app.Activity.RESULT_OK
+                    // The broker waits on this receipt: the keys actually shown, so it can tell
+                    // whether the cards changed again meanwhile. No receipt means send again.
+                    TaskQuestionNotifications.refresh(context)?.let { shown ->
+                        pending.setResult(android.app.Activity.RESULT_OK, "keys:" + shown.sorted().joinToString(","), null)
+                    }
                 } catch (failure: Exception) {
                     Log.e("AgentOSNotify", "Cannot update question notifications", failure)
                 } finally {
