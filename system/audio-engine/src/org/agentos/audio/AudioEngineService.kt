@@ -20,7 +20,7 @@ class AudioEngineService : Service(), LiveVideoHost {
     private var openingWakeCapture: StandbyVadEngine? = null
     /** One HTTP client for every Live connection: DNS cache, pool and TLS resumption survive between sessions. */
     @Volatile private var liveHttpCreated = false
-    private val liveHttp by lazy { liveHttpCreated = true; ConnectTimingTracker.sharedClient() }
+    private val liveHttp by lazy { liveHttpCreated = true; LiveConnectHttp.sharedClient() }
     private val runtime = AudioRuntime(clock={SystemClock.elapsedRealtime()}) { request ->
         when (request.purpose) {
             "LIVE_TALK" -> when (request.profileId) {

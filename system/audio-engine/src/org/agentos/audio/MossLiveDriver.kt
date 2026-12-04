@@ -28,8 +28,8 @@ import java.util.concurrent.atomic.AtomicReference
  * that actually played is acknowledged so the provider's context matches what the user heard.
  */
 internal class MossLiveDriver(private val context: Context, request: AudioRequest, initialWakeCapture: StandbyVadEngine? = null,
-    /** The engine-wide client (see [ConnectTimingTracker.sharedClient]); this driver never shuts it down. */
-    private val client: OkHttpClient = ConnectTimingTracker.sharedClient()) : AudioDriver {
+    /** The engine-wide client (see [LiveConnectHttp.sharedClient]); this driver never shuts it down. */
+    private val client: OkHttpClient = LiveConnectHttp.sharedClient()) : AudioDriver {
     private sealed interface Work {
         data class Open(val generation: Long, val socket: WebSocket) : Work
         data class Message(val generation: Long, val json: String) : Work
@@ -1171,7 +1171,8 @@ internal class MossLiveDriver(private val context: Context, request: AudioReques
         videoSending = false
         awaitingKey = true
         emit(LiveAudioEvent.Video(source, false, masked = false, reason = "", phase = "switching"))
-        connectedTiming?.takeIf { !it.has("videoStart") }?.mark("videoStart")
+        // The default share starts inside ready(), before the connect is published: mark the same tracker.
+        (connectedTiming ?: timing)?.takeIf { !it.has("videoStart") }?.mark("videoStart")
         video.start(source, codec)
         Log.i("AudioLive", "provider=moss-live video source=$source codec=$codec")
     }

@@ -69,3 +69,4 @@ class OkHttpClient(val eventListenerFactory: EventListener.Factory? = null) {
 class Dispatcher { val executorService = Executor() }
 class Executor { var shutdown = false; fun shutdown() { shutdown = true } }
 class Pool { var evicted = false; fun evictAll() { evicted = true } }
+

@@ -38,6 +38,12 @@ PY
 "$KOTLINC" system/audio-engine/src/org/agentos/audio/LiveTransitionLog.kt system/audio-engine/tests/LiveTransitionLogTest.kt \
   -classpath system/audio-engine/out/tests/json-20240303.jar:"$ANDROID_JAR" -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/transition-log.jar
 "$JDK/bin/java" -cp system/audio-engine/out/tests/transition-log.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.LiveTransitionLogTestKt
+# Live connect timing hooks against the real OkHttp 4.12 jar (WebSocket calls ignore EventListener).
+python3 system/audio-engine/network/prepare.py
+LIVE_HTTP_CP="system/audio-engine/out/network/okhttp-4.12.0.jar:system/audio-engine/out/network/okio-jvm-3.6.0.jar"
+"$KOTLINC" system/audio-engine/tests/live-http/*.kt system/audio-engine/src/org/agentos/audio/LiveConnectTiming.kt \
+  system/audio-engine/src/org/agentos/audio/LiveConnectHttp.kt -classpath "$LIVE_HTTP_CP" -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/live-http.jar
+"$JDK/bin/java" -cp "system/audio-engine/out/tests/live-http.jar:$LIVE_HTTP_CP" org.agentos.audio.LiveConnectHttpTestKt
 # MossLiveDriver control flow against Android/socket/media fakes (CON-373 R1 regressions).
 "$KOTLINC" system/audio-engine/tests/live-driver/fakes/*.kt system/audio-engine/tests/live-driver/MossLiveDriverTest.kt system/audio-engine/tests/live-driver/MossLiveConnectTest.kt \
   system/audio-engine/contract/org/agentos/audio/*.kt system/audio-engine/src/org/agentos/audio/MossWireProtocol.kt \

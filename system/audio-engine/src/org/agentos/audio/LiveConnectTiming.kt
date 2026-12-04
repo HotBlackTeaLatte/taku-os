@@ -2,44 +2,17 @@
 package org.agentos.audio
 
 import android.os.SystemClock
-import okhttp3.Call
-import okhttp3.EventListener
-import okhttp3.Handshake
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Proxy
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /**
  * One Live connect attempt, from `openConnection()` to ready or failure. Marks are monotonic
- * milliseconds written by the driver worker and by OkHttp's dispatcher thread; a stage that never
+ * milliseconds written by the driver worker and by OkHttp's call thread ([LiveConnectHttp]); a stage that never
  * happened (or a pooled connection that skipped DNS/TCP/TLS) stays null, never 0. Holds no URL,
  * credential, header or speech.
  */
 internal class ConnectTimingTracker(private val clock: () -> Long = { SystemClock.elapsedRealtime() }) {
     private val marks = ConcurrentHashMap<String, Long>()
     private val values = ConcurrentHashMap<String, Any>()
-
-    /** Network events of the one HTTP call carrying this tracker as its request tag. */
-    val listener: EventListener = object : EventListener() {
-        override fun dnsStart(call: Call, domainName: String) = mark("dnsStart")
-        override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) = mark("dnsEnd")
-        override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) = mark("connectStart")
-        override fun secureConnectStart(call: Call) = mark("secureConnectStart")
-        override fun secureConnectEnd(call: Call, handshake: Handshake?) = mark("secureConnectEnd")
-        override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) = mark("connectEnd")
-        override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) {
-            mark("connectFailed")
-        }
-        override fun requestHeadersStart(call: Call) = mark("requestHeadersStart")
-        override fun responseHeadersEnd(call: Call, response: Response) = mark("responseHeadersEnd")
-        override fun callFailed(call: Call, ioe: IOException) = mark("callFailed")
-    }
 
     /**
      * A fresh tracker for the replacement connection after a rejected resume: network stages restart
@@ -56,6 +29,7 @@ internal class ConnectTimingTracker(private val clock: () -> Long = { SystemCloc
     fun mark(name: String, at: Long = clock()) { marks.putIfAbsent(name, at) }
     fun remark(name: String, at: Long = clock()) { marks[name] = at }
     fun has(name: String) = marks.containsKey(name)
+    fun at(name: String): Long? = marks[name]
     fun put(name: String, value: Any) { values[name] = value }
     fun value(name: String): Any? = values[name]
 
@@ -98,15 +72,5 @@ internal class ConnectTimingTracker(private val clock: () -> Long = { SystemCloc
 
     companion object {
         private val AUDIO_KEYS = listOf("audioIoStartMs", "routeMs", "recordAecMs", "trackMs", "audioParallel", "audioPrepareMs")
-        /**
-         * One HTTP client per Audio Engine process: DNS cache, connection pool and TLS sessions survive
-         * between Live connections. Each call's events go only to the tracker in its own request tag.
-         */
-        fun sharedClient(): OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS).retryOnConnectionFailure(false)
-            .eventListenerFactory(object : EventListener.Factory {
-                override fun create(call: Call): EventListener =
-                    call.request().tag(ConnectTimingTracker::class.java)?.listener ?: EventListener.NONE
-            }).build()
     }
 }

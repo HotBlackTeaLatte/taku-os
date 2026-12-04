@@ -55,3 +55,5 @@ internal class StandbyVadEngine(context: Context, model: String, onWake: (ByteAr
   fun yieldReason(): String? = blocked
   fun start() {}; fun stop() {}; fun takeWakeAudio(): ByteArray { check(!taken);taken=true;if(expired)throw AudioFailure("WAKE_CAPTURE_EXPIRED","expired");return byteArrayOf(1,2,3,4) }
 }
+/** The real hooks need the OkHttp jar; LiveConnectHttpTest exercises them. */
+internal object LiveConnectHttp { fun sharedClient() = okhttp3.OkHttpClient.Builder().build() }

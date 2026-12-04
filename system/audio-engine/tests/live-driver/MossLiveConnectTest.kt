@@ -2,15 +2,9 @@
 package org.agentos.audio
 import android.content.Context
 import android.os.SystemClock
-import okhttp3.Call
-import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import okhttp3.WebSocket
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Proxy
 
 private fun MossLiveDriver.field(name: String): Any? = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
 private fun MossLiveDriver.assign(name: String, value: Any?) { javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value) }
@@ -31,12 +25,12 @@ private fun driver(http: OkHttpClient, capture: StandbyVadEngine? = null): Pair<
   return d to sink
 }
 private fun tick(ms: Long) { SystemClock.now += ms }
-private fun MossLiveDriver.handshake(rate: Int = 48000) {
+private fun MossLiveDriver.handshake(rate: Int = 48000, codec: String? = null) {
   // Work.Open is what the dispatcher thread hands the worker; send the attach the same way.
   val open = javaClass.declaredClasses.first { it.simpleName == "Work" }.declaredClasses.first { it.simpleName == "Open" }
   call("handle", open.declaredConstructors.single().newInstance(field("connectionGeneration"), field("socket")))
   tick(40); call("handleEvent", MossWireProtocol.Event.SessionAttached("provider-1"))
-  tick(30); call("handleEvent", MossWireProtocol.Event.MediaConfigured(rate, null, null))
+  tick(30); call("handleEvent", MossWireProtocol.Event.MediaConfigured(rate, codec, null))
   tick(20); call("handleEvent", MossWireProtocol.Event.SessionUpdated(null))
 }
 
@@ -45,7 +39,7 @@ private fun MossLiveDriver.handshake(rate: Int = 48000) {
  */
 fun main() {
   EngineConfig.credential = "fixture-key"
-  val http = ConnectTimingTracker.sharedClient()
+  val http = LiveConnectHttp.sharedClient()
 
   // B2: the worker prepares route/AEC/track right after newWebSocket, without recording.
   val (live, sink) = driver(http)
@@ -53,14 +47,11 @@ fun main() {
   val io = live.field("io") as LiveAudioIo
   check(io.prepared && !io.capturing && io.prepares == 1) { "audio prepared during the network connect, microphone not started" }
   val tracker = http.requests.last().tag(ConnectTimingTracker::class.java)!!
-  // Only the tagged call's events reach its tracker; untagged calls get NONE.
-  check(http.eventListenerFactory!!.create(Call(http.requests.last())) === tracker.listener)
-  check(http.eventListenerFactory!!.create(Call(Request.Builder().build())) === EventListener.NONE)
-  val call = Call(http.requests.last()); val address = InetSocketAddress.createUnresolved("provider", 443)
-  tracker.listener.dnsStart(call, "provider"); tick(15); tracker.listener.dnsEnd(call, "provider", emptyList())
-  tracker.listener.connectStart(call, address, Proxy.NO_PROXY); tick(25); tracker.listener.secureConnectStart(call)
-  tick(35); tracker.listener.secureConnectEnd(call, null); tracker.listener.requestHeadersStart(call)
-  tick(45); tracker.listener.responseHeadersEnd(call, Response(101))
+  // The OkHttp hooks (LiveConnectHttpTest covers them against the real 4.12 jar) mark these on the call thread.
+  tracker.mark("dnsStart"); tick(15); tracker.mark("dnsEnd")
+  tracker.mark("connectStart"); tick(25); tracker.mark("connectEnd"); tracker.mark("secureConnectStart")
+  tick(35); tracker.mark("secureConnectEnd"); tracker.mark("requestHeadersStart")
+  tick(45); tracker.mark("responseHeadersEnd")
   live.handshake(rate = 24000)
   check(io.capturing && io.outputRate == 24000 && io.reconfigures == 1 && io.prepares == 1) { "capture starts at ready; only the track is rebuilt for 24 kHz" }
   check(live.field("connected") == true && sink.readies == 1)
@@ -71,10 +62,25 @@ fun main() {
   check(ok["credentialMs"] == 0L && ok["connectionReused"] == false && ok["videoStartMs"] == null && ok["failure"] == null)
   check((ok["audioWaitMs"] as Long) <= (ok["totalEngineMs"] as Long))
   println("PASS B2: route/AEC/track prepared on the worker during connect; capture only at ready; 24 kHz rebuilds the track only")
-  println("PASS M3: per-call listener isolation via request tag; DNS/TCP/TLS/upgrade and handshake RTTs recorded")
+  println("PASS M3: tracker bound through the request tag; DNS/TCP/TLS/upgrade and handshake RTTs recorded")
+
+  // R1-m2: the default screen share starts inside ready(); its first key frame still completes videoStartMs.
+  val (shared, sharedSink) = MossLiveDriver(Context(), AudioRequest(purpose = "LIVE_TALK", profileId = "moss-live"), null, http).let { d ->
+    val r = Recorder(); d.assign("sink", r); d to r }
+  shared.call("openConnection", false)
+  shared.handshake(codec = "h264")
+  @Suppress("UNCHECKED_CAST") val queue = shared.field("work") as java.util.concurrent.ArrayBlockingQueue<Any>
+  while(true) shared.call("handle", queue.poll() ?: break) // VideoStarted from the fake capture
+  check(shared.field("videoSending") == true)
+  tick(120)
+  val video = shared.javaClass.declaredClasses.first { it.simpleName == "Work" }.declaredClasses.first { it.simpleName == "Video" }
+  shared.call("handle", video.declaredConstructors.single().newInstance(shared.field("connectionGeneration"), "screen", 1L, true, ByteArray(10)))
+  val withVideo = sharedSink.events.filterIsInstance<LiveAudioEvent.Connection>().last { it.timings?.get("update") == "video" }.timings!!
+  check(withVideo["videoStartMs"] == 120L) { "first key frame completes the same tracker: $withVideo" }
+  println("PASS R1-m2: default share started in ready() reports videoStartMs on its first key frame")
 
   // A pooled connection skips DNS/TCP/TLS: those stages are null, not 0.
-  val reused = ConnectTimingTracker().apply { mark("start"); listener.requestHeadersStart(call); tick(8); listener.responseHeadersEnd(call, Response(101)) }.snapshot()
+  val reused = ConnectTimingTracker().apply { mark("start"); mark("requestHeadersStart"); tick(8); mark("responseHeadersEnd") }.snapshot()
   check(reused["connectionReused"] == true && reused["dnsMs"] == null && reused["tcpMs"] == null && reused["tlsMs"] == null && reused["wsUpgradeMs"] == 8L)
   println("PASS Minor 2: unreached and reused stages stay null rather than 0")
 
@@ -112,8 +118,8 @@ fun main() {
   val (failing, failingSink) = driver(http)
   failing.call("openConnection", false)
   val failTracker = http.requests.last().tag(ConnectTimingTracker::class.java)!!
-  failTracker.listener.dnsStart(Call(http.requests.last()), "provider"); tick(120)
-  failTracker.listener.callFailed(Call(http.requests.last()), IOException("offline"))
+  failTracker.mark("dnsStart"); tick(120)
+  failTracker.mark("callFailed")
   failing.call("connectFailed", "NETWORK_FAILED")
   val failed = failingSink.timings("failed")
   check(failed["ok"] == false && failed["failure"] == "NETWORK_FAILED" && failed["dnsMs"] == 120L && failed["tcpMs"] == null) { "failed: $failed" }
