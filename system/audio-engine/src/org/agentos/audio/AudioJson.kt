@@ -42,6 +42,7 @@ private fun LiveAudioEvent.json(): JSONObject = JSONObject().apply {
         is LiveAudioEvent.ScreenMotion -> put("kind","ScreenMotion").put("seq",event.seq)
         is LiveAudioEvent.ProactiveConfig -> put("kind","ProactiveConfig").put("style",event.style).put("cooldownSec",event.cooldownSec)
             .put("dwellMs",event.dwellMs).put("maxPer10Min",event.maxPer10Min).put("available",event.available).put("reason",event.reason)
+        is LiveAudioEvent.Route -> put("kind","Route").put("device",event.device).put("reason",event.reason)
         is LiveAudioEvent.ProactiveResult -> put("kind","ProactiveResult").put("offerId",event.offerId).put("spoken",event.spoken).put("reason",event.reason)
     }
 }

@@ -50,6 +50,7 @@ class AudioEngineService : Service(), LiveVideoHost {
         when(val live=event.live) {
             is LiveAudioEvent.Connection -> transitions.record("live",live.phase,"",event.sessionId,"connection")
             is LiveAudioEvent.Standby -> transitions.record("live",live.state,live.reason,event.sessionId,"standby")
+            is LiveAudioEvent.Route -> transitions.record("live",live.device,live.reason,event.sessionId,"route")
             else -> if(event.type=="Closed")transitions.record("live","ended",event.reason.ifEmpty{event.completion},event.sessionId)
         }
     }

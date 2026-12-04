@@ -786,6 +786,8 @@ internal class LiveTalk(
 
   private fun liveEvent(s: Session, value: JSONObject) {
     val kind = value.getString("kind")
+    // The engine follows headsets itself; a route switch is not conversation activity.
+    if (kind == "Route") return
     if (kind == "TaskResult") {
       val offer = s.announcement?.takeIf { it.offerId == value.getString("offerId") } ?: return
       s.announcement = null

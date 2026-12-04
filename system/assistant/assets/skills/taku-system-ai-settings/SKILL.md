@@ -205,8 +205,12 @@ milliseconds; the newest 200 are kept. `subject` is `engine` (`started`,
 `stopped` with reason `idle` or `wake_armed`), `wake` (the always-on wake
 states, such as `listening`, `paused`, `off`) or `live` (`opened` with reason
 `wake` or `request`, connection phases under `aspect:"connection"`, standby
-states under `aspect:"standby"`, and `ended` with the session's end reason such
-as `NETWORK_FAILED`). `lastEndReason` is the newest `live` `ended` entry, or
+states under `aspect:"standby"`, audio device switches under `aspect:"route"`
+with the device kind as `state`, such as `speaker`, `bluetooth_sco` or
+`usb_headset`, and reason `device_added`, `device_removed` or
+`platform_changed`, and `ended` with the session's end reason such as
+`NETWORK_FAILED`, or `AUDIO_ROUTE_UNAVAILABLE` when no usable audio device was
+left). `lastEndReason` is the newest `live` `ended` entry, or
 null. Only state names and reasons are recorded, never transcripts, audio or
 keys. `wake` reports the running engine's current state; after the engine was
 stopped it reads `armed:false`, `state:"off"`. The same caller rule as

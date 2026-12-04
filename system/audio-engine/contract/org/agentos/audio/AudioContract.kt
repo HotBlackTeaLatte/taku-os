@@ -73,6 +73,12 @@ sealed interface LiveAudioEvent {
      */
     data class ProactiveConfig(val style: String, val cooldownSec: Int, val dwellMs: Int, val maxPer10Min: Int,
         val available: Boolean = true, val reason: String = "") : LiveAudioEvent
+    /**
+     * Live audio moved to another communication device mid-session. [device] is the device kind
+     * (`speaker`, `bluetooth_sco`, `ble_headset`, `usb_headset`, `wired_headset`, ...; never an address
+     * or product name); [reason] is `device_added`, `device_removed` or `platform_changed`.
+     */
+    data class Route(val device: String, val reason: String) : LiveAudioEvent
     /** Outcome of an [LiveAudioCommand.ProactiveSpeak]: [spoken] false carries why (`SPEAKING`, `MEDIA_PLAYING`, ...). */
     data class ProactiveResult(val offerId: String, val spoken: Boolean, val reason: String = "") : LiveAudioEvent
 }

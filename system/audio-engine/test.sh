@@ -38,6 +38,10 @@ PY
 "$KOTLINC" system/audio-engine/src/org/agentos/audio/LiveTransitionLog.kt system/audio-engine/tests/LiveTransitionLogTest.kt \
   -classpath system/audio-engine/out/tests/json-20240303.jar:"$ANDROID_JAR" -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/transition-log.jar
 "$JDK/bin/java" -cp system/audio-engine/out/tests/transition-log.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.LiveTransitionLogTestKt
+# Live communication-route rules: headset arrival, removal fallback, platform switches (device types only).
+"$KOTLINC" system/audio-engine/src/org/agentos/audio/LiveAudioRoute.kt system/audio-engine/tests/LiveAudioRouteTest.kt \
+  -classpath "$ANDROID_JAR" -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/live-route.jar
+"$JDK/bin/java" -cp system/audio-engine/out/tests/live-route.jar org.agentos.audio.LiveAudioRouteTestKt
 # Live connect timing hooks against the real OkHttp 4.12 jar (WebSocket calls ignore EventListener).
 python3 system/audio-engine/network/prepare.py
 LIVE_HTTP_CP="system/audio-engine/out/network/okhttp-4.12.0.jar:system/audio-engine/out/network/okio-jvm-3.6.0.jar"
