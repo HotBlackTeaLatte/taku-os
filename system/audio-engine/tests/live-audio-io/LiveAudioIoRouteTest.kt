@@ -38,7 +38,10 @@ private class Fixture(start: AudioDeviceInfo = speaker, present: List<AudioDevic
         manager.availableCommunicationDevices = manager.availableCommunicationDevices - device
         manager.callback!!.onAudioDevicesRemoved(arrayOf(device))
     }
+    /** Delivers a (possibly stale) platform notification; it does not change the actual device. */
     fun report(device: AudioDeviceInfo?) { manager.listener!!.onCommunicationDeviceChanged(device) }
+    /** The platform or the user moves the actual route, then notifies. */
+    fun platformSelects(device: AudioDeviceInfo?) { manager.communicationDevice = device; report(device) }
 }
 
 fun main() {
@@ -67,7 +70,7 @@ fun main() {
 
         val g = Fixture(sco, listOf(earpiece, speaker, sco))
         g.manager.beforeSelect = { d -> if(d == sco) g.manager.availableCommunicationDevices = listOf(earpiece, speaker) }
-        g.report(earpiece)
+        g.platformSelects(earpiece)
         check("a refused current device falls back to the next candidate", g.failure.get() == null && g.manager.communicationDevice == speaker)
         g.io.release()
 
@@ -104,12 +107,35 @@ fun main() {
         g.report(speaker)
         check("added first, then the stale report: the headset stays", g.manager.communicationDevice == sco && g.manager.selections == listOf(2, 10))
         g.report(sco)
-        g.manager.communicationDevice = speaker; g.report(speaker)
-        check("after our switch is confirmed, a user switch to the speaker is kept", g.manager.selection == speaker && g.manager.selections == listOf(2, 10, 2))
-        g.report(speaker)
-        check("its echo changes nothing", g.manager.selections == listOf(2, 10, 2) && g.failure.get() == null)
+        g.platformSelects(speaker); g.io.capture()
+        check("a user switch to the speaker is kept without selecting again", g.manager.communicationDevice == speaker && g.manager.selections == listOf(2, 10))
+        check("the user switch is reported", g.routes.last() == "speaker/platform_changed")
         g.io.release()
-        println("PASS callback order: stale reports never swallow a new headset or undo a switch; user choice kept")
+
+        // R2-M1: an earpiece notification queued before our headset selection arrives after it took effect.
+        val h = Fixture()
+        h.manager.communicationDevice = earpiece
+        h.connect(sco)
+        h.report(earpiece); h.report(sco)
+        check("a stale earpiece report does not undo an applied headset", h.manager.communicationDevice == sco && h.manager.selections == listOf(2, 10) && h.failure.get() == null)
+        h.io.release()
+
+        // R2-M2: two user switches; Android sends no extra echo, and an unrelated removal must not steal the route.
+        val u = Fixture(sco, listOf(earpiece, speaker, sco, usb))
+        u.platformSelects(speaker)
+        u.platformSelects(sco)
+        u.disconnect(usb)
+        check("consecutive user switches are followed", u.manager.communicationDevice == sco && u.manager.selections == listOf(10) && u.failure.get() == null)
+        u.io.release()
+
+        // R2-M2: the opening selection completes before the listener exists; no echo is owed for it.
+        val o = Fixture(earpiece, listOf(earpiece, speaker, sco, usb))
+        check("opening skips the earpiece for the headset", o.manager.communicationDevice == sco)
+        o.platformSelects(speaker)
+        o.disconnect(usb)
+        check("a user switch after opening survives an unrelated removal", o.manager.communicationDevice == speaker && o.manager.selections == listOf(10) && o.failure.get() == null)
+        o.io.release()
+        println("PASS callback order: stale reports never swallow a new headset or undo a switch; user switches followed")
     }
     run {
         // R1-m1: the platform accepts the selection but applies it later.
@@ -117,7 +143,9 @@ fun main() {
         f.manager.autoApply = false
         f.connect(sco); f.io.capture()
         check("no Route before the switch is in effect", f.routes.isEmpty())
-        f.manager.communicationDevice = sco; f.report(sco); f.io.capture()
+        f.report(speaker); f.io.capture()
+        check("an old report while the selection is pending keeps waiting", f.routes.isEmpty() && f.manager.selections == listOf(2, 10))
+        f.platformSelects(sco); f.io.capture()
         check("Route once the platform reports it", f.routes == listOf("bluetooth_sco/device_added"))
         f.report(sco); f.io.capture()
         check("Route reported once", f.routes.size == 1)
@@ -126,7 +154,7 @@ fun main() {
         val g = Fixture()
         g.manager.autoApply = false
         g.connect(sco)
-        g.manager.communicationDevice = earpiece; g.report(earpiece); g.io.capture()
+        g.platformSelects(earpiece); g.io.capture()
         check("a selection the platform drops to the earpiece falls back to the speaker",
             g.failure.get() == null && g.manager.selections == listOf(2, 10, 2) && g.manager.selection == speaker)
         g.io.release()
