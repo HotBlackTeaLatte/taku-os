@@ -118,4 +118,24 @@
  <string name="audio_wake_state_title">Taku · wake word</string>
  <string name="audio_wake_state_channel">Wake word listening</string>
  <string name="audio_wake_state_stop">Stop</string>
+ <string name="audio_wake_state_rearm_channel">Wake word reminders</string>
+ <string name="audio_wake_state_rearm_title">Hey Taku is off after restart</string>
+ <string name="audio_wake_state_rearm_text">Tap to turn wake word listening back on</string>
+ <string name="audio_home_proactive">Proactive remarks</string>
+ <string name="audio_home_proactive_value">Proactive remarks: %1$s</string>
+ <string name="audio_home_proactive_off">Off</string>
+ <string name="audio_home_proactive_helpful">Helpful assistant</string>
+ <string name="audio_home_proactive_companion">Companion chat</string>
+ <string name="audio_home_proactive_summary">Taku may say one short remark about what you are looking at, without being asked. It works only while an unlocked Live Talk is sharing your screen, and the System AI vision model evaluates the screen you stay on.</string>
+ <string name="audio_home_proactive_pending">Proactive remarks status appears after settings load.</string>
+ <string name="audio_home_proactive_unavailable_system">Unavailable: System AI is turned off</string>
+ <string name="audio_home_proactive_unavailable_image">Unavailable: no image model in System AI</string>
+ <string name="audio_home_proactive_ready">Ready while Live Talk shares your screen</string>
+ <string name="audio_home_proactive_off_state">Off: Taku speaks only when you talk to it</string>
+ <string name="audio_home_proactive_cooldown">Minimum gap between remarks</string>
+ <string name="audio_home_proactive_cooldown_value">Minimum gap between remarks: %1$d s</string>
+ <string name="audio_home_proactive_max">Remarks per 10 minutes</string>
+ <string name="audio_home_proactive_max_value">At most %1$d remarks per 10 minutes</string>
+ <string name="audio_home_proactive_dwell">Advanced: screen settle time</string>
+ <string name="audio_home_proactive_dwell_value">Advanced: look after the screen stays still for %1$s s</string>
 </resources>

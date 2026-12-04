@@ -118,4 +118,24 @@
  <string name="audio_wake_state_title">Taku · 喚醒詞</string>
  <string name="audio_wake_state_channel">關鍵詞監聽</string>
  <string name="audio_wake_state_stop">停止</string>
+ <string name="audio_wake_state_rearm_channel">喚醒詞提醒</string>
+ <string name="audio_wake_state_rearm_title">重新開機後 Hey Taku 已關閉</string>
+ <string name="audio_wake_state_rearm_text">點一下重新開啟喚醒詞監聽</string>
+ <string name="audio_home_proactive">主動開口</string>
+ <string name="audio_home_proactive_value">主動開口：%1$s</string>
+ <string name="audio_home_proactive_off">關閉</string>
+ <string name="audio_home_proactive_helpful">實用助理</string>
+ <string name="audio_home_proactive_companion">陪逛聊天</string>
+ <string name="audio_home_proactive_summary">Taku 可能會就你正在看的內容，主動說一句簡短的話。僅在已解鎖、正在分享螢幕的實時語音中生效；System AI 的視覺模型會評估你停留的畫面。</string>
+ <string name="audio_home_proactive_pending">載入設定後顯示主動開口狀態。</string>
+ <string name="audio_home_proactive_unavailable_system">無法使用：System AI 已關閉</string>
+ <string name="audio_home_proactive_unavailable_image">無法使用：System AI 未設定圖像模型</string>
+ <string name="audio_home_proactive_ready">可在分享螢幕的實時語音中使用</string>
+ <string name="audio_home_proactive_off_state">已關閉：Taku 只在你開口時回應</string>
+ <string name="audio_home_proactive_cooldown">兩次開口最短間隔</string>
+ <string name="audio_home_proactive_cooldown_value">兩次開口最短間隔：%1$d 秒</string>
+ <string name="audio_home_proactive_max">每 10 分鐘次數上限</string>
+ <string name="audio_home_proactive_max_value">每 10 分鐘最多 %1$d 次</string>
+ <string name="audio_home_proactive_dwell">進階：畫面停留時間</string>
+ <string name="audio_home_proactive_dwell_value">進階：畫面停留 %1$s 秒後才查看</string>
 </resources>

@@ -20,7 +20,7 @@ android_app_import {
     privileged: true,
     system_ext_specific: true,
     dex_preopt: { enabled: false },
-    required: ["TakuAudioEnginePermissions", "TakuAudioEngineDefaultPermissions", "TakuAssistantAudioPermissions", "taku-audio-bridge", "taku-audio-v-voices"],
+    required: ["TakuAudioEnginePermissions", "TakuAudioEngineDefaultPermissions", "TakuAssistantAudioPermissions", "TakuAudioPowerSave", "taku-audio-bridge", "taku-audio-v-voices"],
 }
 
 prebuilt_etc {
@@ -28,6 +28,15 @@ prebuilt_etc {
     src: "permissions/default-permissions-org.agentos.audio.xml",
     filename: "default-permissions-org.agentos.audio.xml",
     sub_dir: "default-permissions",
+    system_ext_specific: true,
+}
+
+// Doze exemption for the wake → Live path (engine and Taku Agent); see the XML for why.
+prebuilt_etc {
+    name: "TakuAudioPowerSave",
+    src: "permissions/taku-audio-power-save.xml",
+    filename: "taku-audio-power-save.xml",
+    sub_dir: "sysconfig",
     system_ext_specific: true,
 }
 

@@ -29,6 +29,7 @@ internal data class LiveReceipt(val state: String, val taskId: String? = null, v
 }
 
 internal class LiveTalkDelivery(context: Context, private val gateway: AgentGateway, private val worker: CoroutineDispatcher) {
+  private val appContext = context.applicationContext
   /**
    * Only requests whose delivery is still unknown are kept: they block a duplicate resend and are
    * reconciled when Live Talk reopens. Resolved requests are removed immediately.
@@ -68,6 +69,28 @@ internal class LiveTalkDelivery(context: Context, private val gateway: AgentGate
     val reconciled = if (receipt.pending) lookup(request) else receipt
     persist(request, reconciled)
     reconciled
+  }
+
+  /**
+   * Asks the System AI vision judge whether one short unprompted remark about [screenshot] (a read-only
+   * PNG of the shared screen, closed here) is worth saying. Result: speak, confidence, topicKey, hook,
+   * context and reason; refusals arrive as [GatewayException] codes (BUSY, PROACTIVE_TIMEOUT, ...).
+   */
+  suspend fun proactiveEvaluate(sessionId: String, style: String, seq: Long, recentTopics: List<String>,
+    screenshot: android.os.ParcelFileDescriptor): JSONObject = withContext(worker) {
+    screenshot.use {
+      gateway.call("live/proactiveEvaluate", JSONObject().put("sessionId", sessionId).put("style", style).put("seq", seq)
+        .put("recentTopics", JSONArray(recentTopics)), android.os.Bundle().apply { putParcelable("screenshot", it) })
+    }
+  }
+
+  /** Persists only `liveProactive.style` through Taku Audio's authoritative settings; throws its error code. */
+  fun configureProactiveStyle(style: String) {
+    val bundle = appContext.contentResolver.call(android.net.Uri.parse("content://org.agentos.audio.open-access"), "settings",
+      JSONObject().put("action", "configureLiveProactive").put("style", style).toString(), null)
+    val envelope = JSONObject(bundle?.getString("result") ?: "{}")
+    if (!envelope.optBoolean("ok")) throw GatewayException(envelope.optString("code").ifBlank {
+      envelope.optJSONObject("error")?.optString("code").orEmpty().ifBlank { "CONFIG_UNAVAILABLE" } }, "Taku Audio refused the change")
   }
 
   suspend fun reconcile(request: LiveRequest): LiveReceipt = withContext(worker) {

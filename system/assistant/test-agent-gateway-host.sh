@@ -13,6 +13,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/src/org/agentos/assistant/LegacyMenuFrame.kt \
  system/assistant/src/org/agentos/assistant/ComposerDelivery.kt \
  system/assistant/src/org/agentos/assistant/PanelNativeServices.kt \
+ system/assistant/src/org/agentos/assistant/LiveProactiveJudge.kt \
  system/assistant/src/org/agentos/assistant/ComposerState.kt \
  system/assistant/src/org/agentos/assistant/InvocationGrant.kt \
  system/assistant/src/org/agentos/assistant/ComposerPreferences.kt \
@@ -34,6 +35,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/tests/agent-gateway/org/agentos/assistant/*.java \
  system/assistant/tests/frontend-route/org/agentos/assistant/*.java
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.AgentGatewayProtocolTest
+"$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.LiveProactiveJudgeTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerStateTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.InvocationGrantTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.AgentGatewaySubmissionTest

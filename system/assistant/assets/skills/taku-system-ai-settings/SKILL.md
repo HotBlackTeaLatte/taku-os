@@ -192,6 +192,50 @@ content call --uri content://org.agentos.audio.open-access --method settings --a
 
 Each `arg` is a JSON object with exactly the fields for its action.
 
+Live Talk and always-on wake keep a durable transition log in the Audio Engine.
+It survives the engine process stopping or being killed:
+
+```sh
+content call --uri content://org.agentos.audio.open-access --method live --arg transitions
+```
+
+The result is `{transitions:[...],lastEndReason,wake:{armed,state}}`. Each
+transition is `{at,subject,state,aspect?,reason?,session?}` with `at` in epoch
+milliseconds; the newest 200 are kept. `subject` is `engine` (`started`,
+`stopped` with reason `idle` or `wake_armed`), `wake` (the always-on wake
+states, such as `listening`, `paused`, `off`) or `live` (`opened` with reason
+`wake` or `request`, connection phases under `aspect:"connection"`, standby
+states under `aspect:"standby"`, audio device switches under `aspect:"route"`
+with the device kind as `state`, such as `speaker`, `bluetooth_sco` or
+`usb_headset`, and reason `device_added`, `device_removed` or
+`platform_changed`, and `ended` with the session's end reason such as
+`NETWORK_FAILED`, or `AUDIO_ROUTE_UNAVAILABLE` when no usable audio device was
+left). `lastEndReason` is the newest `live` `ended` entry, or
+null. Only state names and reasons are recorded, never transcripts, audio or
+keys. `wake` reports the running engine's current state; after the engine was
+stopped it reads `armed:false`, `state:"off"`. `wake` transitions also include
+`restored` (an armed listener came back after the engine process died) and
+`rearm_required` with reason `reboot`. `subject:"ear"` entries follow one wake
+word into Live Talk, keyed by `session`: `hit`, `attached` (Taku Agent took the
+session), `upgraded` with the time from wake word to connected as reason (such
+as `850ms`), `upgrade_failed` with the end code, and `attach_failed`. The same
+caller rule as `settings` applies: trusted system callers, or apps granted
+`taku.control`.
+
+```sh
+content call --uri content://org.agentos.audio.open-access --method live --arg ear
+```
+
+The result is `{wake:{armed,state},ear:{...}}` with the wake front-end counters
+of the running engine process (reset when it restarts): `source`
+(`always_on` or `cold_standby`), `capture` (`starts`, `failures`,
+`droppedWindows` when inference fell behind, `queueHighWater`,
+`recordOverruns` when the record buffer overflowed), `vad` (`windows`,
+`speechWindows`), `keyword` (`windows` decoded, `hits`, `misses`,
+`slowDecodes`), `wake` (`hits`, `upgrades`, `upgradeFailures`,
+`attachFailures`, `lastUpgradeMs`, `lastHitAt`), `lastFailure` and
+`failureCodes`. Counts and timings only, never audio or which words were said.
+
 | Action | Required fields besides `action` |
 | --- | --- |
 | `read` | None. |

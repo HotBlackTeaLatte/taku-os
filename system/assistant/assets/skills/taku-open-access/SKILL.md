@@ -342,6 +342,7 @@ taku_call "$D" requests/list '{"threadId":"THREAD_UUID"}'
 taku_call "$D" requests/read '{"threadId":"THREAD_UUID","key":"REQUEST_UUID"}'
 taku_call "$D" requests/submit '{"threadId":"THREAD_UUID","key":"REQUEST_UUID","values":{"FIELD_ID":"VALUE"}}'
 taku_call "$D" requests/cancel '{"threadId":"THREAD_UUID","key":"REQUEST_UUID"}'
+taku_call "$D" attention/list
 ```
 
 Taku AI account UI is `/system-ai?section=account`. `accounts/login` also accepts `type:"chatgpt"` for browser sign-in. Read/refresh/login/cancel return `{connected,phase,kind,plan,code,url}`; phase is disconnected, starting, pending, verifying, connected or failed. While pending, root/system/shell can read the official `url` (only auth.openai.com or chatgpt.com) and one-time device `code`; third-party callers never receive either. Open the URL, enter the code where requested, then poll `accounts/read` until authorization settles. Avoid logging the challenge. Failure codes: `ACCOUNT_LOGIN_FAILED`, `ACCOUNT_CANCEL_FAILED`.
@@ -372,6 +373,8 @@ An `acp` provider object in `taku_system_ai_config` is projected to Magpie only 
 Pending requests use `/assistant-management?section=requests`. List returns `{threadId,key,method,secure,inline}`; `threadId:""` lists runtime-wide requests. Pass the exact listed thread and key. Inline questions are handled in chat. Read adds `kind,url,details,fields`. Kinds: attestation, accountAuthorization, mcp, questions, toolResult, permissionApproval, commandApproval, fileChangeApproval, action. Each field is `{id,label,secret,required,type,multiline,options}`; type is string, boolean, integer or number. `url` is an HTTPS MCP link or empty.
 
 `requests/submit.values` maps IDs to strings (including booleans and numbers in text form); approvals without fields use `{}`. Secret fields can instead be `{fieldId:value}` JSON in a file descriptor under `extras["credential"]`. Duplicate sources return `KEY_SOURCE_AMBIGUOUS`; missing/unknown/wrongly typed values return `INVALID_ARGUMENT`. Cancel declines. `requests/respond` takes `{threadId,key,response}` for native payloads: normal question answer, `{text}` for tool result, or `{decision:"accept"}` for native approvals. Third-party apps cannot read or answer secret requests (`SECURE_INPUT_REQUIRED`). Attestation needs an upstream token; Taku cannot issue one. Wrong thread, stale key or replay returns `REQUEST_EXPIRED`; unconfirmed delivery returns `REQUEST_RESPONSE_FAILED`.
+
+`attention/list` (`taku.control`, no arguments) returns every conversation's unanswered `ask_user` and `confirm_action` cards, oldest first: `{requests:[{key,method,params:{threadId,turnId,arguments},askedAt,answerBy}]}`. `method` is `phone/askUser` or `phone/confirmAction`; `arguments` is the card as the model asked it (`question`/`options`, or `title`/`summary`/`fields`/`confirmLabel`); `askedAt` and `answerBy` are epoch milliseconds. Answer with `requests/respond` using the listed `threadId` and `key`, the same path as the card: `{"optionIndex":N}` for a question, `{"decision":"confirm"|"modify"|"cancel"}` for a confirmation. While a card waits, the phone shows an audible notification on channel `task_questions` that only says Taku has a question, on the lock screen and in the shade alike (the question itself is read in the conversation, which tapping opens); it is withdrawn when the card is answered, rejected, expires or its turn ends. A task turn has 15 minutes of execution time; time spent waiting on a card asked by the task's own turn or by any sub-agent it spawned does not count. Each card can wait up to 30 minutes from when it was asked (`answerBy`), counting time the phone slept. After that the card is withdrawn: a task waiting on it stops and ends `needs_user` with its completed steps kept, not as a timeout failure; any other turn receives the card as rejected. Answering a card past its deadline fails with "This question has expired".
 
 `readTaskDetail` takes a decimal string `taskId`, returns `{taskId,state,prompt,message}` or `TASK_NOT_FOUND/TASK_UNAVAILABLE`. `thread/usage` returns `{threadId,usage}`; null means upstream has not published it.
 
@@ -467,6 +470,8 @@ taku_call "$V" settings '{"action":"selectLiveProvider","profileId":"moss-live"}
 taku_call "$V" settings '{"action":"saveMossKey","key":"MOSS_API_KEY"}'
 taku_call "$V" settings '{"action":"removeMossKey"}'
 taku_call "$V" settings '{"action":"configureLiveStandby","enabled":true,"hotTimeoutSec":15,"coldTimeoutSec":60,"lockScreenWakeEnabled":true}'
+taku_call "$V" settings '{"action":"configureLiveProactive","style":"off"}'
+taku_call "$V" settings '{"action":"configureLiveProactive","cooldownSec":90,"maxPer10Min":2}'
 taku_call "$V" settings '{"action":"removeFalKey"}'
 ```
 
@@ -481,12 +486,15 @@ platform-signed): an app gets `PERMISSION_DENIED` for them whatever it is grante
 | `saveFalKey`, `saveLiveKey`, `saveMossKey` | `key` (trimmed 1–4096 characters, no internal whitespace, control characters or commas) |
 | `selectLiveProvider` | `profileId` (`moss-live`, `fal-grok` or `gemini-live`), effective on next open |
 | `configureLiveStandby` | booleans `enabled` and `lockScreenWakeEnabled`, integers `hotTimeoutSec` (5–120) and `coldTimeoutSec` (15–600) |
+| `configureLiveProactive` | any non-empty subset of `style` (`off`, `helpful` or `companion`), integers `cooldownSec` (15–300), `dwellMs` (1500–8000) and `maxPer10Min` (1–12); omitted fields keep their saved value |
 | `selectFalModel` | `model` from `fal.models`; needs a readable key |
 | `setAudioEnabled` | boolean `enabled`; disabling revokes managed sessions |
 | `configureReading`, `resetReading` | `language` (`zh-CN` or `en-US`); configure also needs `voiceId` (shipped choices, `LANG-local-N`) and `speed` (0.5–2.0) |
 | `configureDictation`, `resetDictation` | `scope:"assistant-entry"`; configure also requires `primaryProfileId`, `fallbackProfileId`, `language` |
 
 Dictation defaults to `zipformer`, null fallback, and `system` language. The other profile is `fal-whisper`. A fallback must differ from the primary, and any cloud route needs a readable key. `language` accepts `system/zh-CN/en-US`; unsupported system language returns `UNSUPPORTED_LANGUAGE`. Existing sessions retain their settings. Full chat dictation uses the same saved settings as the home entry (primary, fallback and language), so choosing `fal-whisper` applies there too.
+
+Proactive remarks (`configureLiveProactive`, Taku Audio page "Proactive remarks / 主動開口"): during an unlocked Live Talk that is sharing the screen, Taku may say one very short unprompted remark about the screen the user stays on, evaluated by the System AI vision model. It never runs while locked or without screen sharing. `style` is `off`, `helpful` (practical assistant, default) or `companion` (casual chat); `cooldownSec` is the minimum gap between remarks (default 45), `dwellMs` how long the screen must stay still before it is looked at (default 3000), `maxPer10Min` the spoken remarks allowed in any ten minutes (default 4). Each call updates only the fields it supplies and returns the full settings; an empty change, unknown field (including `enabled`), wrong type, non-integer number or out-of-range value returns `INVALID_ARGUMENT` and saves nothing. The same call from a host: `adb shell content call --uri content://org.agentos.audio.open-access --method settings --arg '{"action":"configureLiveProactive","style":"off"}'`. Ordinary third-party apps need a `taku.control` grant in `$Q` (`PERMISSION_DENIED` otherwise). Inside Live Talk the voice tool can switch only `style`; frequency is changed here or on the Taku Audio page.
 
 Read returns `enabled,audioEnabled,systemRevision,audioRevision,reading,dictation,fal,live`. `enabled` (global AI) is read-only here. Dictation backend rows expose availability reasons, processing location, languages and capture/drain limits. `fal` returns `configured,masked,model,models,realtimeAvailable:false,error`; configured means readable, not remotely validated. `KEY_UNREADABLE/MODEL_UNREADABLE` indicate saved-state problems. Replacing/removing keys retains model preference. This API starts no inference/capture and cannot return plaintext keys. Keep real keys out of conversations, task files, logs, Intents and shell history. Use the password field in `am start -n org.agentos.audio/.AudioHomeActivity` for real credentials. Errors include `INVALID_ARGUMENT`, `UNSUPPORTED_OPERATION`, `PROVIDER_NOT_CONFIGURED`, `SETTINGS_UNREADABLE`, `SETTINGS_NOT_SAVED`, `CONFIG_UNAVAILABLE`.
 
@@ -1167,15 +1175,42 @@ after Taku Audio accepted it; otherwise it fails with the engine's code (`INVALI
 `SESSION_CHANGED`, `TIMEOUT`, or `LIVE_CONNECTING` in cold standby or while reconnecting: the engine
 starts waking, and you send the text again once `standbyState` is `active`). Call it off the main thread.
 `live-get` returns the same snapshot without changing anything, including `result.liveTalk.connection`
-(`phase`, `attempt`, `maxAttempts`, `rttMs`, `quality`, `uploadQueueBytes`), `error`, and `lastError`
-(retained across `closed`). Distinct failure codes include `PROVIDER_BILLING` (HTTP 402 / insufficient
+(`phase`, `attempt`, `maxAttempts`, `rttMs`, `quality`, `uploadQueueBytes`, and `timings`), `error`, and `lastError`
+(retained across `closed`). `connection.timings` is the breakdown of the latest connect attempt, kept after a
+failure and after close: `entry` (`chat`, `keep_talking`, `power_key`, `always_on_wake`, `wake`, `reconnect`,
+`unmute`), `ok`, `failure`, app stages `settingsReadMs`, `createThreadMs`, `releaseForLiveMs`, `preConnectMs`,
+`bindAndCapsMs`, `spareClient`, `configRefreshMs`, `configCacheHit`, engine stages `credentialMs`, `dnsMs`, `tcpMs`,
+`tlsMs`, `wsUpgradeMs`, `connectionReused`, `attachRttMs`, `configureRttMs`, `updateRttMs`, `resumeRejected`,
+`attempts`, `audioIoStartMs`, `routeMs`, `recordAecMs`, `trackMs`, `audioParallel`, `audioWaitMs`, `videoStartMs`,
+`totalEngineMs`, and `totalConnectMs` (milliseconds; a stage not reached, or skipped by a pooled connection, is null).
+Taku Audio's `audio.session.status` carries the engine part as `connectTiming`, also after a failed connect.
+`result.liveTalk.proactive` describes proactive screen remarks: `style` (the saved style pushed by Taku Audio),
+`available` (false when the system build cannot watch the screen, e.g. no `CAPTURE_VIDEO_OUTPUT`, or Live is not
+connected), `lastOutcome` (`none`, `skipped`, `evaluating`, `silent`, `dropped`, `offered`, `spoken`, `refused`,
+`error`, `off`) and `lastReason` (a code such as `COOLDOWN`, `EVALUATION_INTERVAL`, `EVALUATION_BUDGET`,
+`SPOKEN_BUDGET`, `MEDIA_PLAYING`, `DEVICE_LOCKED`, `SCREEN_CHANGED`, `STALE`, `DUPLICATE_TOPIC`,
+`IMAGE_MODEL_UNCONFIGURED`, `APP_AI_DISABLED`, `SYSTEM_AI_DISABLED`, `PROACTIVE_TIMEOUT`, or empty),
+`spokenInWindow` and `evalsInWindow` (remarks spoken and screens evaluated in the last ten minutes; at most one
+evaluation every 15 s and 16 per ten minutes), `consecutiveIgnores` (remarks in a row the user did not answer within
+15 s; each doubles the cooldown up to 300 s) and `cooldownUntilMs` (elapsed-realtime ms before which no remark is
+spoken, or null). These are counters
+and codes only: never screenshots, screen text or what was said. Distinct failure codes include `PROVIDER_BILLING` (HTTP 402 / insufficient
 credits), `PROVIDER_AUTH_FAILED` (401/403), `PROVIDER_RATE_LIMITED` (429), `PROVIDER_NOT_CONFIGURED`,
 `PROVIDER_PROTOCOL_ERROR`, `CONNECT_TIMEOUT`, `NETWORK_FAILED`, `PERMISSION_DENIED`, `AEC_UNAVAILABLE`,
-`DEVICE_LOCKED`, and `BATTERY_LOW`. Transient post-connect network drops auto-reconnect up to 3 times per conversation
-(`connection.phase:"reconnecting"`, `attempt`/`maxAttempts`); a reconnect that drops again soon after
-uses the next attempt, after the third the session ends `disconnected`, and only `live-start` or a
-connection that stays up for 60 s restores the attempts. Reconnecting keeps the video source last chosen
-(`none` stays off). Billing/auth/config/protocol failures never auto-retry. `standbyState` is `active`,
+`DEVICE_LOCKED`, `BATTERY_LOW` and `STANDBY_LIMIT`. With `provider:"moss-live"` the Audio Engine keeps the
+conversation through network drops itself: it retries with 1/2/4/8/16 s backoff for up to 60 s while
+microphone, speaker route and the listening notification stay up, and reports
+`connection.phase:"reconnecting"` (`attempt` stays 0) with `lifecycle` still `active`. When the provider
+retires a connection (about every 60 minutes) it switches to a new one at the next quiet moment. If the
+network is still down after 60 s the session goes to `cold_standby` when the phone can listen locally
+(speaking or a task result reconnects), and otherwise ends `disconnected` with `NETWORK_FAILED`; Live
+Talk does not retry it again. Hot standby that cannot turn cold (no wake model) ends with
+`STANDBY_LIMIT` after `coldTimeoutSec`. For other providers, transient post-connect network drops
+auto-reconnect up to 3 times per conversation (`connection.phase:"reconnecting"`,
+`attempt`/`maxAttempts`); a reconnect that drops again soon after uses the next attempt, after the
+third the session ends `disconnected`, and only `live-start` or a connection that stays up for 60 s
+restores the attempts. Reconnecting keeps the video source last chosen (`none` stays off).
+Billing/auth/config/protocol failures never auto-retry. `standbyState` is `active`,
 `hot_standby` (connected, video paused) or `cold_standby` (disconnected, listening on the phone;
 speaking reconnects and keeps the words that woke it); `live-standby` with `sessionId` and `mode`
 (`hot`, `cold` or `wake`) changes it. `lockScreenMode:true` means the phone is locked: every
@@ -1258,7 +1293,7 @@ can be automatically replaced. If replacement is blocked, use the original chat.
 `voice-continue` requires an active hold. A handoff that cannot open the
 thread reports `THREAD_UNAVAILABLE`.
 
-Grok Voice uses the shared fal key. Gemini Live uses the separate key managed by `saveLiveKey` and `removeLiveKey`; MOSS-Live uses the separate key managed by `saveMossKey` and `removeMossKey`. Third-party apps cannot save or remove any voice key, even with a `taku.control` grant (`PERMISSION_DENIED`). Removing a key ends sessions that depend on it. Provider selection takes effect on the next open, including reconnect, with no automatic fallback. Until a provider is selected, a new device (or one with a MOSS key) uses `moss-live`, a device that already has a fal key keeps `fal-grok`, and one with only a Gemini key keeps `gemini-live`; the first key save stores that default. Settings `live.profileId` reports the selection and `live.configured` reports whether its key is readable. `live.gemini` and `live.moss` expose `configured`, `masked`, and `error` whichever provider is selected. `live.standby` reports `enabled`, `hotTimeoutSec`, `coldTimeoutSec` and `lockScreenWakeEnabled` (defaults true, 15, 60, true; an unreadable saved value reads as the defaults); the Taku Audio page shows the same switches and timing. Each error is null or `KEY_UNREADABLE`. Any provider can be selected before saving its key. Translation model selection is independent.
+Grok Voice uses the shared fal key. Gemini Live uses the separate key managed by `saveLiveKey` and `removeLiveKey`; MOSS-Live uses the separate key managed by `saveMossKey` and `removeMossKey`. Third-party apps cannot save or remove any voice key, even with a `taku.control` grant (`PERMISSION_DENIED`). Removing a key ends sessions that depend on it. Provider selection takes effect on the next open, including reconnect, with no automatic fallback. Until a provider is selected, a new device (or one with a MOSS key) uses `moss-live`, a device that already has a fal key keeps `fal-grok`, and one with only a Gemini key keeps `gemini-live`; the first key save stores that default. Settings `live.profileId` reports the selection and `live.configured` reports whether its key is readable. `live.gemini` and `live.moss` expose `configured`, `masked`, and `error` whichever provider is selected. `live.standby` reports `enabled`, `hotTimeoutSec`, `coldTimeoutSec` and `lockScreenWakeEnabled` (defaults true, 15, 60, true; an unreadable saved value reads as the defaults); the Taku Audio page shows the same switches and timing. `live.proactive` reports `style`, `cooldownSec`, `dwellMs` and `maxPer10Min` (defaults `helpful`, 45, 3000, 4; a malformed saved value reads as the defaults as a whole). `live.imageModelConfigured` is true when System AI binds an image model for the assistant (the `screen` scene); proactive remarks are unavailable when it is false or when top-level `enabled` (System AI) is false, and the Taku Audio page says so. Each error is null or `KEY_UNREADABLE`. Any provider can be selected before saving its key. Translation model selection is independent.
 
 ### Full chat dictation and reply playback
 
@@ -1620,10 +1655,19 @@ Recording status includes `lastStopReason` for unexpected stops. Temporary confi
 taku_call "$V" settings '{"action":"configureWake","alwaysOnWake":true,"wakeMode":"keyword","keywords":["Hey Taku","嘿 Taku"]}'
 ```
 Use `alwaysOnWake:false` to stop; `{"action":"wakeControl","mode":"pause"}` or `"resume"` controls an armed listener; `wakeMode` is `keyword` or `speech` (cold standby only).
-Keywords are a unique nonempty subset of the two shown presets. Read `result.live.standby`
+Keywords are a unique nonempty subset of the two shown presets (each preset accepts several
+common pronunciations). Read `result.live.standby`
 and `alwaysOnState` for preference and actual state. Enable only unlocked with microphone FGS
-access; no reboot auto-start. Fresh arming requires visible Taku Audio settings; otherwise `FOREGROUND_REQUIRED`. If `alwaysOnState` is `rearm_required`, open Taku Audio and enable again. A missing model, provider, permission or hardware AEC prevents
+access. Fresh arming requires visible Taku Audio settings; otherwise `FOREGROUND_REQUIRED`. An armed
+listener comes back by itself if the audio engine process is killed or restarted; after a reboot it
+stays off (`rearm_required`) and the phone shows one reminder notification whose tap opens Taku Audio
+and turns it back on. Otherwise, if `alwaysOnState` is `rearm_required`, open Taku Audio and enable again. A missing model, provider, permission or hardware AEC prevents
 listening. Calls/media, low battery/saver, active audio leases and an active local recording
 (`alwaysOnState:"recording"`) pause passive capture; pausing or stopping the recording resumes it.
-`assistant/live-wake` is an internal signed Audio Engine handoff, not a public Agent command;
-use the normal Live controls for manual conversations. Lock-screen D3 restrictions still apply. A bounded local handoff buffer preserves speech during connection; `WAKE_CAPTURE_EXPIRED` means it was interrupted or exceeded its bound, so say the wake word again.
+On a wake word the Audio Engine plays a short tone (a vibration in vibrate mode, nothing in silent
+mode or Do Not Disturb) and starts Live Talk itself; Taku Agent then attaches through
+`assistant/live-attach`, an internal signed Audio Engine call, not a public Agent command. Use the
+normal Live controls for manual conversations. If Taku Agent cannot attach, the conversation still
+runs and task requests are answered as unavailable. Lock-screen D3 restrictions still apply. A bounded local buffer preserves speech during connection; `WAKE_CAPTURE_EXPIRED` means it was interrupted or exceeded its bound, so say the wake word again.
+Wake front-end counters (no audio or words) are readable with
+`content call --uri content://org.agentos.audio.open-access --method live --arg ear`.

@@ -118,12 +118,27 @@ internal object LiveStandbyPolicy {
     }
 }
 
-/** Supported pronunciation presets, not arbitrary text interpreted as model tokens. */
+/**
+ * Supported pronunciation presets, not arbitrary text interpreted as model tokens. Each preset lists
+ * the readings people actually use: American "TAH-koo", the flatter "TACK-oo", a reduced first
+ * vowel, a final "-ko", and Mandarin readings of the name (塔酷 / 他酷). Every token exists in the
+ * bilingual zipformer2 KWS vocabulary (`kws/tokens.txt`).
+ */
 internal object WakeKeywords {
     val defaults = listOf("Hey Taku", "嘿 Taku")
     private val tokens = mapOf(
-        "Hey Taku" to listOf("HH EY1 T AA1 K UW0","HH EY1 T AA1 K UW1"),
-        "嘿 Taku" to listOf("h ēi T AA1 K UW0","h ēi T AA1 K UW1","h ēi T AE1 K UW1"))
+        "Hey Taku" to listOf("HH EY1 T AA1 K UW0","HH EY1 T AA1 K UW1","HH EY1 T AE1 K UW0","HH EY1 T AE1 K UW1",
+            "HH EY1 T AH0 K UW1","HH EY1 T AA1 K OW0"),
+        "嘿 Taku" to listOf("h ēi T AA1 K UW0","h ēi T AA1 K UW1","h ēi T AE1 K UW1","h ēi T AE1 K UW0",
+            "h ēi t ǎ k ù","h ēi t ā k ù"))
+    /**
+     * Sherpa's own defaults, set explicitly so they are one reviewed place to calibrate on a device
+     * (recall against false wakes, locked and unlocked). A higher threshold wakes less often.
+     */
+    const val SCORE = 1.5f
+    const val THRESHOLD = 0.25f
+    /** Every token a preset uses, for vocabulary checks against the shipped model. */
+    fun allTokens(): Set<String> = tokens.values.flatten().flatMap { it.split(' ') }.toSet()
     fun parse(value: org.json.JSONArray?): List<String>? {
         if(value == null || value.length() !in 1..defaults.size) return null
         val words = List(value.length()) { value.opt(it) as? String ?: return null }
@@ -149,7 +164,7 @@ internal class KeywordWindow(private val tailWindows: Int = 32) {
     fun reset() { remaining = 0 }
 }
 
-/** Admission decisions shared by the service's polling and final wake-token claim. */
+/** Admission decisions for the service's always-on wake polling. */
 internal object AlwaysOnWakePolicy {
     fun displayState(preference: Boolean, armed: Boolean, state: String): String =
         if(armed) state else if(preference) "rearm_required" else "off"
@@ -179,13 +194,9 @@ internal object AlwaysOnWakePolicy {
     // Environmental yields are not user pauses; reconcile against current conditions.
     fun retryState(reason: String): String? = when(reason) {
         "CALL", "MEDIA", "BATTERY_LOW", "DEVICE_LOCKED", "WAKE_REVOKED", "RECORDING" -> null
-        "VAD_UNAVAILABLE" -> "model_unavailable"
+        "VAD_UNAVAILABLE", "KWS_UNAVAILABLE" -> "model_unavailable"
         else -> "capture_failed"
     }
-
-    fun claim(token: String, expected: String?, expires: Long, now: Long, armed: Boolean,
-        blocked: Boolean, agent: Boolean, freshLive: Boolean): Boolean =
-        armed && !blocked && agent && freshLive && expected!=null && token==expected && now<expires
 }
 
 /** Short, process-local wake handoff. Never discard the start of an accepted command or send a

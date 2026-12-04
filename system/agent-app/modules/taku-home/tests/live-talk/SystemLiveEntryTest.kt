@@ -67,10 +67,11 @@ fun main() {
     check(lockedRequest.params.getJSONArray("history").length() == 0)
     check(talk.snapshot!!.lockScreenMode)
     locked.listener.event(JSONObject().put("type", "response").put("id", lockedRequest.id).put("ok", true)
-      .put("result", JSONObject().put("sessionId", "engine").put("profileId", "moss-live")).toString())
+      .put("result", JSONObject().put("sessionId", "engine").put("profileId", "gemini-live")).toString())
     locked.listener.event(JSONObject().put("type", "event").put("data", JSONObject().put("sessionId", "engine")
       .put("kind", "Live").put("live", JSONObject().put("kind", "Mic").put("muted", false))).toString())
     check(talk.snapshot!!.lifecycle == "active")
+    // Live Talk's own reconnect (providers without engine-side reconnect; MOSS-Live retries in the engine).
     AudioClient.promotionAllowed = false
     locked.listener.event(JSONObject().put("type", "event").put("data", JSONObject().put("sessionId", "engine")
       .put("kind", "Closed").put("reason", "NETWORK_FAILED")).toString())
@@ -84,7 +85,7 @@ fun main() {
     check(reopened.params.getString("video") == "none")
     check(talk.snapshot!!.lifecycle == "connecting" && talk.snapshot!!.error != "FOREGROUND_REQUIRED")
     replacement.listener.event(JSONObject().put("type", "response").put("id", reopened.id).put("ok", true)
-      .put("result", JSONObject().put("sessionId", "engine").put("profileId", "moss-live")).toString())
+      .put("result", JSONObject().put("sessionId", "engine").put("profileId", "gemini-live")).toString())
     replacement.listener.event(JSONObject().put("type", "event").put("data", JSONObject().put("sessionId", "engine")
       .put("kind", "Live").put("live", JSONObject().put("kind", "Mic").put("muted", false))).toString())
     check(talk.snapshot!!.lifecycle == "active" && talk.snapshot!!.lockScreenMode)

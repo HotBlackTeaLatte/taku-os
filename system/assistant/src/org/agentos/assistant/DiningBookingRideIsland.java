@@ -43,12 +43,9 @@ final class DiningBookingRideIsland {
         JSONObject payload = DiningFollowupIsland.payload(title, body, actions, "edit");
         String value = payload + "\n" + e.getString("id") + "\n" + e.getString("key");
         if (value.equals(fingerprint)) return;
-        NotificationManager manager = c.getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(
-                new NotificationChannel(
-                        "codex_tasks", "Taku phone task", NotificationManager.IMPORTANCE_LOW));
+        NotificationManager manager = TaskNotificationReceiver.diningNotifications(c);
         Notification.Builder n =
-                new Notification.Builder(c, "codex_tasks")
+                new Notification.Builder(c, TaskNotificationReceiver.DINING_CHANNEL)
                         .setSmallIcon(android.R.drawable.ic_dialog_info)
                         .setContentTitle(title)
                         .setContentText(body)

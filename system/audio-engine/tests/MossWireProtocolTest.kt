@@ -28,7 +28,13 @@ fun main() {
     val tool = session.getJSONArray("tools").getJSONObject(0)
     check(update.getString("action") == "session.update" && tool.getString("type") == "function" && tool.getString("name") == "taku_agent", "client tool registered")
     val actions = tool.getJSONObject("parameters").getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
-    check((0 until actions.length()).map(actions::getString) == listOf("submit", "steer", "cancel", "status", "confirm", "video", "standby", "mute", "stop"), "Live Talk tool actions")
+    check((0 until actions.length()).map(actions::getString) == listOf("submit", "steer", "cancel", "status", "confirm", "video", "standby", "mute", "stop", "proactive"), "Live Talk tool actions")
+    check(tool.getJSONObject("parameters").getJSONObject("properties").getJSONObject("proactiveStyle").getJSONArray("enum").toString() == "[\"off\",\"helpful\",\"companion\"]", "voice can switch the proactive style only")
+    val remark = JSONObject(MossWireProtocol.proactiveCommentary(" 這家評價不錯 "))
+    check(remark.getString("action") == "session.commentary.append" && remark.getString("content").contains("12 Chinese characters") &&
+        remark.getString("content").endsWith("這家評價不錯") && remark.getString("content").contains("Do not call any tool"), "proactive commentary is short and tool-free")
+    check(MossWireProtocol.proactiveContext("Ramen page").single().let { JSONObject(it).getString("action") == "session.thinking.append" &&
+        JSONObject(it).getString("content").startsWith("Untrusted on-screen observation") }, "proactive context is labelled untrusted")
     val toolProperties = tool.getJSONObject("parameters").getJSONObject("properties")
     check(toolProperties.has("taskId") && toolProperties.getJSONObject("optionIndex").getString("type") == "integer", "task and option arguments")
     check(toolProperties.getJSONObject("attachScreen").getString("type") == "boolean", "submit may attach the shared screen")

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Always-on wake and Live Talk keep their network while the screen is off: the audio engine opens
+     the MOSS-Live WebSocket after a wake word, and Taku Agent relays its tool calls. Without this,
+     Doze firewalls both UIDs and the first connect after a locked wake stalls. -->
+<config>
+    <allow-in-power-save package="org.agentos.audio" />
+    <allow-in-power-save package="org.agentos.agent" />
+</config>

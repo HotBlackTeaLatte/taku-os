@@ -3,6 +3,7 @@ package org.agentos.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -12,6 +13,8 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import java.util.ArrayDeque
@@ -74,9 +77,26 @@ internal class LiveAudioIo(
         .setAudioAttributes(attributes).setOnAudioFocusChangeListener { change ->
             if(change < 0) failure.compareAndSet(null, "AUDIO_FOCUS_LOST")
         }.build()
-    private val deviceListener = AudioManager.OnCommunicationDeviceChangedListener { device ->
-        if(routeDevice != 0 && device?.id != routeDevice && !stopped.get()) failure.compareAndSet(null, "AUDIO_ROUTE_CHANGED")
+    // Callback payloads can be stale by the time they run; every handler re-reads the actual device.
+    private val deviceListener = AudioManager.OnCommunicationDeviceChangedListener { reconcile("platform_changed") }
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = reconcile("device_added", arrivals = true)
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = reconcile("device_removed", removed.mapTo(HashSet()) { it.id })
     }
+    /**
+     * Communication device ids already accounted for; a headset outside this set is a new arrival.
+     * Only the device-added and device-removed callbacks change it, so a platform report handled
+     * first cannot swallow a headset whose added callback is still queued.
+     */
+    private var knownDevices = emptySet<Int>()
+    /**
+     * A selection the platform accepted but had not applied yet, made while [from] was the actual
+     * device. [announce] reports the switch once the actual device becomes [device].
+     */
+    private class Selection(val device: LiveAudioRoute.Device, val from: Int?, val reason: String, val announce: Boolean)
+    private var applying: Selection? = null
+    /** Route switch confirmed on the main thread, reported by the worker on its next [capture]. */
+    private val pendingRoute = AtomicReference<LiveAudioEvent.Route?>()
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var player: AudioTrack? = null
     @Volatile private var routeDevice = 0
@@ -86,6 +106,7 @@ internal class LiveAudioIo(
     private var routeOwned = false
     private var focusOwned = false
     private var deviceListenerAdded = false
+    private var deviceCallbackAdded = false
 
     val outputs = ArrayDeque<LiveOutputTurn>()
     private val pcm = ArrayDeque<PcmChunk>()
@@ -114,7 +135,22 @@ internal class LiveAudioIo(
     /** Fully written chunks awaiting playback, in write order; only these may be acknowledged. */
     private val inFlightChunks = ArrayDeque<InFlightChunk>()
 
+    /** A recorder exists (prepared or capturing); the legacy [start] path checks this. */
     val active get() = recorder != null
+    /** The recorder is actually recording (started by [startCapture]). */
+    val capturing get() = recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING
+    /** Route, focus, echo-cancelled recorder and output track exist; the microphone is not recording yet. */
+    val prepared get() = recorder != null && player != null
+    /** Current output track rate; [reconfigureOutputRate] changes it. */
+    var outputRate = outputSampleRate
+        private set
+    /** Milliseconds [prepare] spent on focus/mode/route, recorder + echo canceller, and the output track. */
+    var routeMs: Long? = null
+        private set
+    var recordAecMs: Long? = null
+        private set
+    var trackMs: Long? = null
+        private set
 
     /** Stops capture and output from any thread without waiting for the worker. */
     fun stopNow() {
@@ -125,8 +161,21 @@ internal class LiveAudioIo(
         } finally { lock.unlock() }
     }
 
+    /** Prepares and starts capture in one step (providers that do not overlap setup with the network). */
     fun start() {
+        if(!prepared) prepare()
+        startCapture()
+    }
+
+    /**
+     * Takes focus, the communication route, a hardware echo-cancelled recorder and the output track,
+     * without starting the recorder: no microphone indicator and no buffer that fills before the
+     * provider is ready. Runs on the owning worker only; [release] undoes every step taken.
+     */
+    fun prepare() {
+        check(!prepared) { "Live audio is already prepared" }
         if(!AcousticEchoCanceler.isAvailable()) throw AudioFailure("AEC_UNAVAILABLE", "This device cannot enable echo cancellation")
+        val began = SystemClock.elapsedRealtime()
         oldMode = manager.mode; oldDevice = manager.communicationDevice
         if(oldMode == AudioManager.MODE_IN_CALL || oldMode == AudioManager.MODE_IN_COMMUNICATION)
             throw AudioFailure("RESOURCE_BUSY", "A call is using audio resources")
@@ -135,30 +184,167 @@ internal class LiveAudioIo(
         focusOwned = true
         routeOwned = true
         manager.mode = AudioManager.MODE_IN_COMMUNICATION
-        val selected = oldDevice?.takeIf { it.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
-            ?: manager.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        val devices = manager.availableCommunicationDevices
+        val available = devices.map { LiveAudioRoute.Device(it.id, it.type) }
+        val chosen = LiveAudioRoute.choose(available, oldDevice?.id ?: 0)
             ?: throw AudioFailure("AUDIO_ROUTE_UNAVAILABLE", "No communication output is available")
+        val selected = devices.first { it.id == chosen.id }
         if(!manager.setCommunicationDevice(selected)) throw AudioFailure("AUDIO_ROUTE_UNAVAILABLE", "Communication audio route could not be selected")
-        routeDevice = selected.id
+        lock.withLock {
+            routeDevice = selected.id
+            knownDevices = available.mapTo(HashSet()) { it.id }
+            applying = if(manager.communicationDevice?.id == selected.id) null else Selection(chosen, oldDevice?.id, "open", announce = false)
+        }
         manager.addOnCommunicationDeviceChangedListener(context.mainExecutor, deviceListener)
         deviceListenerAdded = true
+        // Registration replays every present device as "added"; they are all known, so nothing switches.
+        manager.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+        deviceCallbackAdded = true
+        Log.i("AudioLive", "route device=${LiveAudioRoute.name(selected.type)} reason=open")
+        val routed = SystemClock.elapsedRealtime()
+        routeMs = routed - began
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if(minimum <= 0) throw AudioFailure("CAPTURE_FAILED", "Microphone PCM format is unavailable")
         val capture = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(6400, minimum))
         recorder = capture
         if(capture.state != AudioRecord.STATE_INITIALIZED) throw AudioFailure("CAPTURE_FAILED", "Microphone could not initialize")
+        // Hardware echo cancellation only; no software canceller is substituted.
         echo = AcousticEchoCanceler.create(capture.audioSessionId)
         if(echo?.setEnabled(true) != AudioEffect.SUCCESS || echo?.enabled != true)
             throw AudioFailure("AEC_UNAVAILABLE", "Microphone echo cancellation could not be enabled")
-        val trackMinimum = AudioTrack.getMinBufferSize(outputSampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val recordReady = SystemClock.elapsedRealtime()
+        recordAecMs = recordReady - routed
+        player = buildTrack(outputRate)
+        trackMs = SystemClock.elapsedRealtime() - recordReady
+    }
+
+    private fun buildTrack(rate: Int): AudioTrack {
+        val trackMinimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if(trackMinimum <= 0) throw AudioFailure("PLAYBACK_FAILED", "Live output PCM format is unavailable")
         val track = AudioTrack.Builder().setAudioAttributes(attributes)
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(outputSampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(outputSampleRate / 5, trackMinimum)).build()
-        player = track
-        if(track.state != AudioTrack.STATE_INITIALIZED) throw AudioFailure("PLAYBACK_FAILED", "Live output could not initialize")
+            .setBufferSizeInBytes(maxOf(rate / 5, trackMinimum)).build()
+        if(track.state != AudioTrack.STATE_INITIALIZED) { runCatching { track.release() }; throw AudioFailure("PLAYBACK_FAILED", "Live output could not initialize") }
+        return track
+    }
+
+    /**
+     * Rebuilds only the output track when the provider negotiated a different rate; route, focus,
+     * recorder and echo canceller stay. Nothing may be queued yet (called before capture starts).
+     */
+    fun reconfigureOutputRate(rate: Int) {
+        if(rate == outputRate && player != null) return
+        check(pcm.isEmpty() && outputs.isEmpty()) { "Output rate changes only before playback" }
+        val previous = player
+        player = null
+        previous?.let { lock.withLock { runCatching { it.release() } } }
+        outputRate = rate
+        player = buildTrack(rate)
+    }
+
+    /**
+     * Follows headsets and USB audio while Live runs, on the main thread (audio callbacks). A newly
+     * connected headset takes over, a device the platform switched to is kept unless it is the
+     * earpiece, and a device that disappears falls back to the next best one. Only when no usable
+     * device accepts the route does Live end, with `AUDIO_ROUTE_UNAVAILABLE`. [release] holds [lock]
+     * while it gives the route back, so nothing is switched after that.
+     */
+    private fun routing(): Boolean = routeOwned && routeDevice != 0 && !stopped.get()
+
+    /**
+     * Brings the route in line with the actual communication device, read now rather than taken
+     * from the callback. Android sends no callback when a selection does not change the device, so
+     * nothing here waits for an echo of our own selection.
+     */
+    private fun reconcile(reason: String, removed: Set<Int> = emptySet(), arrivals: Boolean = false) {
+        lock.withLock {
+            if(!routing()) return
+            knownDevices = knownDevices - removed
+            val devices = runCatching { manager.availableCommunicationDevices }.getOrElse { return }
+            val available = devices.map { LiveAudioRoute.Device(it.id, it.type) }
+            // Registration replays every present device; they are all known, so nothing switches.
+            val arrival = if(arrivals) LiveAudioRoute.arrived(knownDevices, available) else null
+            if(arrivals) knownDevices = knownDevices + available.map { it.id }
+            val reported = runCatching { manager.communicationDevice }.getOrElse { return }
+            val actual = reported?.let { device -> available.firstOrNull { it.id == device.id } }
+            val usable = actual != null && LiveAudioRoute.usable(actual.type)
+            if(arrival != null && arrival.id != routeDevice) return reroute(devices, arrival, reason)
+            val pending = applying
+            if(pending != null) {
+                if(actual?.id == pending.device.id) {
+                    applying = null
+                    if(pending.announce) announce(pending.device, pending.reason)
+                    return
+                }
+                // Not applied yet: the actual device is still the one it replaces (even the earpiece, or a
+                // device that just left), and the target is still there. Accepted is not failed; keep waiting.
+                if(reported?.id == pending.from && available.any { it.id == pending.device.id }) return
+                applying = null
+                // The user or platform picked another usable device meanwhile: keep it.
+                if(usable && actual!!.id != pending.from) return adopt(actual, reason)
+                // Applying failed (earpiece, nothing, or the device left): try the others.
+                return reroute(devices, null, reason, refused = setOf(pending.device.id))
+            }
+            if(actual != null && actual.id == routeDevice) return
+            if(usable) return adopt(actual!!, reason)
+            reroute(devices, null, reason)
+        }
+    }
+
+    private fun adopt(device: LiveAudioRoute.Device, reason: String) {
+        if(device.id == routeDevice) return
+        routeDevice = device.id
+        Log.i("AudioLive", "route device=${LiveAudioRoute.name(device.type)} reason=$reason adopted=true")
+        announce(device, reason)
+    }
+
+    /**
+     * Picks and applies a route under [lock]. A device the platform refuses (it may vanish between
+     * reading the list and selecting it) is skipped and the list re-read, a bounded number of times.
+     */
+    private fun reroute(first: List<AudioDeviceInfo>, prefer: LiveAudioRoute.Device?, reason: String, refused: Set<Int> = emptySet()) {
+        val skipped = HashSet(refused)
+        var devices = first
+        repeat(MAX_ROUTE_ATTEMPTS) {
+            val available = devices.filter { it.id !in skipped }.map { LiveAudioRoute.Device(it.id, it.type) }
+            val chosen = LiveAudioRoute.choose(available, routeDevice, prefer) ?: return routeUnavailable(reason)
+            val before = runCatching { manager.communicationDevice?.id }.getOrNull()
+            if(before == chosen.id) { applying = null; adopt(chosen, reason); return }
+            val info = devices.first { it.id == chosen.id }
+            if(runCatching { manager.setCommunicationDevice(info) }.getOrDefault(false)) {
+                val announce = chosen.id != routeDevice
+                routeDevice = chosen.id
+                val applied = runCatching { manager.communicationDevice?.id }.getOrNull() == chosen.id
+                Log.i("AudioLive", "route device=${LiveAudioRoute.name(chosen.type)} reason=$reason applied=$applied")
+                if(applied) { applying = null; if(announce) announce(chosen, reason) }
+                else applying = Selection(chosen, before, reason, announce)
+                return
+            }
+            Log.w("AudioLive", "route select refused device=${LiveAudioRoute.name(chosen.type)} reason=$reason")
+            skipped += chosen.id
+            devices = runCatching { manager.availableCommunicationDevices }.getOrElse { devices }
+        }
+        routeUnavailable(reason)
+    }
+
+    private companion object { const val MAX_ROUTE_ATTEMPTS = 3 }
+
+    private fun routeUnavailable(reason: String) {
+        Log.w("AudioLive", "route unavailable reason=$reason")
+        failure.compareAndSet(null, "AUDIO_ROUTE_UNAVAILABLE")
+    }
+
+    private fun announce(device: LiveAudioRoute.Device, reason: String) {
+        pendingRoute.set(LiveAudioEvent.Route(LiveAudioRoute.name(device.type), reason))
+    }
+
+    /** Starts the prepared recorder once the provider is ready. */
+    fun startCapture() {
+        if(!prepared) prepare()
+        val capture = recorder ?: return
+        val track = player ?: return
         lock.withLock {
             if(!allowed()) return
             capture.startRecording()
@@ -167,7 +353,7 @@ internal class LiveAudioIo(
         if(!allowed()) { stopNow(); return }
         voicedFrames = 0; quietFrames = 0; noiseRms = 100.0
         resumeClock()
-        Log.i("AudioLive", "captureReady monotonicMs=$lastCapture source=VOICE_COMMUNICATION rate=16000 aec=${echo?.enabled} captureBufferFrames=${capture.bufferSizeInFrames} outputBufferFrames=${track.bufferSizeInFrames} outputRate=$outputSampleRate playbackBoundMs=8000 uploadBoundBytes=48000")
+        Log.i("AudioLive", "captureReady monotonicMs=$lastCapture source=VOICE_COMMUNICATION rate=16000 aec=${echo?.enabled} captureBufferFrames=${capture.bufferSizeInFrames} outputBufferFrames=${track.bufferSizeInFrames} outputRate=$outputRate playbackBoundMs=8000 uploadBoundBytes=48000")
     }
 
     /** Restarts the capture stall clock after the worker intentionally paused capture (reconnect). */
@@ -179,6 +365,11 @@ internal class LiveAudioIo(
 
     fun capture() {
         val capture = recorder ?: return
+        pendingRoute.getAndSet(null)?.let { route ->
+            // A different microphone has a different noise floor.
+            voicedFrames = 0; quietFrames = 0; noiseRms = 100.0
+            listener.emit(route)
+        }
         val now = SystemClock.elapsedRealtime()
         if(now - lastCapture > 250) throw AudioFailure("QUEUE_BACKLOG", "Live capture processing stalled")
         lastCapture = now
@@ -241,7 +432,7 @@ internal class LiveAudioIo(
         if(bytes.size % 2 != 0) throw AudioFailure("PROVIDER_PROTOCOL_ERROR", "Live PCM is not aligned")
         val track = player ?: throw AudioFailure("PLAYBACK_FAILED", "Live output is unavailable")
         val pending = queuedBytes + (writtenFrames - playedFrames(track)).coerceAtLeast(0) * 2
-        if(pending + bytes.size > outputSampleRate * 2 * 8) throw AudioFailure("QUEUE_BACKLOG", "Live playback exceeds eight seconds")
+        if(pending + bytes.size > outputRate * 2 * 8) throw AudioFailure("QUEUE_BACKLOG", "Live playback exceeds eight seconds")
         if(bytes.isNotEmpty()) {
             queuedBytes += bytes.size; turn.pendingBytes += bytes.size
             pcm.addLast(PcmChunk(turn, bytes, ack))
@@ -298,7 +489,7 @@ internal class LiveAudioIo(
         }
         val pending = queuedBytes + (writtenFrames - played).coerceAtLeast(0) * 2
         val now = SystemClock.elapsedRealtime()
-        if(pending > outputSampleRate * 2 * 4) {
+        if(pending > outputRate * 2 * 4) {
             if(backlogSince == 0L) backlogSince = now
             if(now - backlogSince > 5000) throw AudioFailure("QUEUE_BACKLOG", "Live playback backlog persists")
         } else backlogSince = 0
@@ -343,7 +534,7 @@ internal class LiveAudioIo(
         if(turn == null || turn.startFrame < 0) return 0L
         val head = maxOf(turn.startFrame, turn.ackedFrame)
         val heard = (played - head).coerceIn(0L, (turn.endFrame - head).coerceAtLeast(0L))
-        return heard * 1000L / outputSampleRate
+        return heard * 1000L / outputRate
     }
 
     fun clear() { pcm.clear(); inFlightChunks.clear(); outputs.clear(); queuedBytes = 0 }
@@ -366,11 +557,20 @@ internal class LiveAudioIo(
             if(runCatching { manager.removeOnCommunicationDeviceChangedListener(deviceListener) }.isFailure) restored = false
             deviceListenerAdded = false
         }
+        if(deviceCallbackAdded) {
+            if(runCatching { manager.unregisterAudioDeviceCallback(deviceCallback) }.isFailure) restored = false
+            deviceCallbackAdded = false
+        }
+        pendingRoute.set(null); applying = null
         if(routeOwned) {
             if(runCatching {
-                val previous = oldDevice
-                if(previous != null) { if(!manager.setCommunicationDevice(previous)) restored = false }
-                else manager.clearCommunicationDevice()
+                // A device unplugged during the session cannot be restored; give the route back to the platform.
+                val previous = oldDevice?.takeIf { old -> manager.availableCommunicationDevices.any { it.id == old.id } }
+                if(previous == null || !manager.setCommunicationDevice(previous)) {
+                    val gone = previous != null && manager.availableCommunicationDevices.none { it.id == previous.id }
+                    if(previous != null && !gone) restored = false
+                    manager.clearCommunicationDevice()
+                }
                 manager.mode = oldMode
             }.isFailure) restored = false
             routeOwned = false

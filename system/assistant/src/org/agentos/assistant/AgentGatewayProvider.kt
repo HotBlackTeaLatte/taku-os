@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.database.Cursor
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
@@ -40,6 +41,8 @@ import org.json.JSONObject
 /** Signed ordinary-UID UI to system-owned runtime boundary. */
 class AgentGatewayProvider : ContentProvider() {
     private val calls = Semaphore(4)
+    /** `live/proactiveEvaluate` has its own single flight (Semaphore(1)) and never uses [calls]. */
+    private val proactiveJudge = LiveProactiveJudge()
     private val streams = LinkedHashMap<String, SessionStream>()
     private val streamExpiry = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "agent-stream-expiry").apply { isDaemon = true }
@@ -123,6 +126,7 @@ class AgentGatewayProvider : ContentProvider() {
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+        if (!AgentGatewayProtocol.usesSharedSlots(method)) return proactiveEvaluate(method, arg, extras)
         val callerUid = Binder.getCallingUid()
         if (method.startsWith("composer/") || method.startsWith("workspaces/") || method.startsWith("capture/") ||
             method.startsWith("accounts/") || method.startsWith("requests/") || method.startsWith("live/") ||
@@ -494,6 +498,72 @@ class AgentGatewayProvider : ContentProvider() {
         }
         AssistantInvocationCapture.settle(context!!, matters.services.liveScreenshotRequest(request), receipt)
         return receipt
+    }
+
+    /**
+     * `live/proactiveEvaluate`: the same caller checks as every `live/` method, then [LiveProactiveJudge]'s
+     * own single flight instead of the shared [calls] slots, so a slow judge never starves the chat. The
+     * screenshot descriptor is closed on every path, refusals included.
+     */
+    private fun proactiveEvaluate(method: String, arg: String?, extras: Bundle?): Bundle {
+        val output = Bundle()
+        val descriptor = try { extras?.getParcelable("screenshot", ParcelFileDescriptor::class.java) } catch (_: RuntimeException) { null }
+        try {
+            ComposerState.userError(context!!, Binder.getCallingUid())?.let { return error(output, it) }
+            enforceCaller()
+            val identity = Binder.clearCallingIdentity()
+            try {
+                val request = AgentGatewayProtocol.request(method, arg)
+                if (descriptor == null || extras?.keySet() != setOf("screenshot")) throw IOException("INVALID_ARGUMENT")
+                val result = proactiveJudge.evaluate(request, ProactivePorts(descriptor))
+                output.putString("result", JSONObject().put("ok", true).put("result", result).toString())
+            } catch (failure: Exception) {
+                val code = failure.message
+                error(output, if (code != null && java.util.regex.Pattern.matches("[A-Z][A-Z_]{2,80}", code)) code else "RUNTIME_UNAVAILABLE")
+            } finally {
+                Binder.restoreCallingIdentity(identity)
+            }
+        } finally {
+            try { descriptor?.close() } catch (_: IOException) { }
+        }
+        return output
+    }
+
+    private inner class ProactivePorts(private val descriptor: ParcelFileDescriptor) : LiveProactiveJudge.Ports {
+        override fun now(): Long = SystemClock.elapsedRealtime()
+
+        override fun unlocked(): Boolean =
+            context!!.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false &&
+                context!!.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
+
+        override fun screenshotAllowed(): Boolean = AssistantInvocationCapture.liveScreenshotAllowed(context!!)
+
+        /** Never the PNG as is: long edge ≤ 768 px, JPEG at falling quality until the data URI fits. */
+        override fun image(): String {
+            val image = AssistantCaptureBackend.decode(descriptor, false)
+            try {
+                val size = LiveProactiveJudge.scaledSize(image.width, image.height)
+                val scaled = if (size[0] == image.width && size[1] == image.height) image
+                    else Bitmap.createScaledBitmap(image, size[0], size[1], true)
+                try {
+                    return LiveProactiveJudge.dataUri { quality ->
+                        val bytes = ByteArrayOutputStream()
+                        if (!scaled.compress(Bitmap.CompressFormat.JPEG, quality, bytes)) throw IOException("SCREENSHOT_UNAVAILABLE")
+                        bytes.toByteArray()
+                    }
+                } finally {
+                    if (scaled !== image) scaled.recycle()
+                }
+            } finally {
+                image.recycle()
+            }
+        }
+
+        override fun systemAi(request: JSONObject, timeoutMs: Int): JSONObject = try {
+            NativeClient.exchange(request, timeoutMs)
+        } catch (failure: NativeClient.Failure) {
+            throw LiveProactiveJudge.AiFailure(failure.code, failure.message)
+        }
     }
 
     private fun checkSubmit(thread: String) { matters.services.checkSubmit(thread) }

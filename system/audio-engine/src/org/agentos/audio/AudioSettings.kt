@@ -25,7 +25,8 @@ internal enum class AudioLiveProvider(val profileId: String) {
 internal enum class AudioGeminiError { KEY_UNREADABLE }
 internal data class AudioGeminiSettings(val configured: Boolean, val masked: String?, val error: AudioGeminiError?)
 internal data class AudioLiveSettings(val provider: AudioLiveProvider, val configured: Boolean, val gemini: AudioGeminiSettings,
-    val moss: AudioGeminiSettings = AudioGeminiSettings(false, null, null), val standby: AudioLiveStandby = AudioLiveStandby())
+    val moss: AudioGeminiSettings = AudioGeminiSettings(false, null, null), val standby: AudioLiveStandby = AudioLiveStandby(),
+    val proactive: LiveProactiveConfig = LiveProactiveConfig(), val imageModelConfigured: Boolean = false)
 internal data class AudioSettingsSnapshot(
     val enabled: Boolean,
     val audioEnabled: Boolean,
@@ -53,7 +54,8 @@ internal data class AudioSettingsSnapshot(
                     .put("masked", live.gemini.masked ?: JSONObject.NULL).put("error", live.gemini.error?.name ?: JSONObject.NULL))
                 .put("moss", JSONObject().put("configured", live.moss.configured)
                     .put("masked", live.moss.masked ?: JSONObject.NULL).put("error", live.moss.error?.name ?: JSONObject.NULL))
-                .put("standby", live.standby.toJson().put("alwaysOnState", AlwaysOnWake.effectiveState(live.standby.alwaysOnWake))))
+                .put("standby", live.standby.toJson().put("alwaysOnState", AlwaysOnWake.effectiveState(live.standby.alwaysOnWake)))
+                .put("proactive", live.proactive.json()).put("imageModelConfigured", live.imageModelConfigured))
     }
 }
 
@@ -84,6 +86,9 @@ internal sealed class AudioSettingsCommand {
     data class SetAudioEnabled(val enabled: Boolean) : AudioSettingsCommand()
     data class ConfigureLiveStandby(val standby: AudioLiveStandby) : AudioSettingsCommand()
     data class ConfigureWake(val enabled: Boolean, val mode: String, val keywords: List<String>) : AudioSettingsCommand()
+    /** Partial `liveProactive` update; null fields are left as saved. At least one field is set. */
+    data class ConfigureLiveProactive(val style: String? = null, val cooldownSec: Int? = null, val dwellMs: Int? = null,
+        val maxPer10Min: Int? = null) : AudioSettingsCommand()
     data class WakeControl(val mode: String) : AudioSettingsCommand()
     data class ConfigureReading(val language: String, val voiceId: String, val speed: Double) : AudioSettingsCommand()
     data class ResetReading(val language: String) : AudioSettingsCommand()
@@ -106,6 +111,7 @@ internal object AudioSettings {
             val request = tokens.nextValue() as? JSONObject ?: invalid()
             if (tokens.nextClean() != '\u0000') invalid()
             val action = string(request, "action")
+            if (action == "configureLiveProactive") return liveProactive(request)
             val fields = when (action) {
                 "read", "removeFalKey", "removeLiveKey", "removeMossKey" -> setOf("action")
                 "saveFalKey", "saveLiveKey", "saveMossKey" -> setOf("action", "key")
@@ -163,6 +169,16 @@ internal object AudioSettings {
         } catch (_: Exception) {
             invalid()
         }
+    }
+
+    /** Same rules as the broker: [LiveProactiveConfig.update] rejects an empty, unknown, mistyped or out-of-range change. */
+    private fun liveProactive(request: JSONObject): AudioSettingsCommand.ConfigureLiveProactive {
+        val change = JSONObject()
+        for (key in request.keys()) if (key != "action") change.put(key, request.get(key))
+        val updated = LiveProactiveConfig.update(LiveProactiveConfig(), change)
+        return AudioSettingsCommand.ConfigureLiveProactive(
+            updated.style.takeIf { change.has("style") }, updated.cooldownSec.takeIf { change.has("cooldownSec") },
+            updated.dwellMs.takeIf { change.has("dwellMs") }, updated.maxPer10Min.takeIf { change.has("maxPer10Min") })
     }
 
     fun execute(context: Context, command: AudioSettingsCommand): AudioSettingsSnapshot {
@@ -228,6 +244,13 @@ internal object AudioSettings {
             is AudioSettingsCommand.WakeControl -> error("WakeControl is service-local")
             is AudioSettingsCommand.ConfigureWake -> { put("action", "configureWake"); put("alwaysOnWake", command.enabled); put("wakeMode", command.mode); put("keywords", JSONArray(command.keywords)) }
             is AudioSettingsCommand.ConfigureLiveStandby -> { put("action", "configureLiveStandby"); command.standby.toJson().let { v -> listOf("enabled","hotTimeoutSec","coldTimeoutSec","lockScreenWakeEnabled").forEach { put(it, v.get(it)) } } }
+            is AudioSettingsCommand.ConfigureLiveProactive -> {
+                put("action", "configureLiveProactive")
+                command.style?.let { put("style", it) }
+                command.cooldownSec?.let { put("cooldownSec", it) }
+                command.dwellMs?.let { put("dwellMs", it) }
+                command.maxPer10Min?.let { put("maxPer10Min", it) }
+            }
             is AudioSettingsCommand.ConfigureReading -> put("action", "configureReading").put("language", command.language)
                 .put("voiceId", command.voiceId).put("speed", command.speed)
             is AudioSettingsCommand.ResetReading -> put("action", "resetReading").put("language", command.language)
@@ -277,7 +300,8 @@ internal object AudioSettings {
             revision("systemRevision"), revision("audioRevision"), Collections.unmodifiableMap(reading),
             AudioFalSettings(boolean(fal, "configured"), masked, text(fal, "model"), Collections.unmodifiableList(models), falError),
             AudioLiveSettings(provider, boolean(live, "configured"), AudioGeminiSettings(boolean(gemini, "configured"), geminiMasked, geminiError), mossSettings,
-                AudioLiveStandby.from(live.optJSONObject("standby"))),
+                AudioLiveStandby.from(live.optJSONObject("standby")), LiveProactiveConfig.from(live.optJSONObject("proactive")),
+                live.opt("imageModelConfigured") == true),
             DictationResolver(context).inspect(value))
     }
 

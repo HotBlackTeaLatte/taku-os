@@ -44,6 +44,17 @@ class EntryPointSecurityTest(unittest.TestCase):
         self.assertEqual(receiver.get(ANDROID + 'exported'), 'true')
         self.assertEqual(receiver.get(ANDROID + 'permission'), 'android.permission.DUMP')
 
+    def test_boot_receiver_is_private_and_only_reminds(self):
+        # Decision B: a reboot never re-arms the microphone; the receiver only posts a reminder.
+        receiver = self.component('receiver', '.EarBootReceiver')
+        self.assertEqual(receiver.get(ANDROID + 'exported'), 'false')
+        actions = {a.get(ANDROID + 'name') for a in receiver.iter('action')}
+        self.assertEqual(actions, {'android.intent.action.BOOT_COMPLETED'})
+        source = (ROOT / 'system/audio-engine/src/org/agentos/audio/EarStore.kt').read_text()
+        body = source.split('class EarBootReceiver', 1)[1].split('internal object WakeCue', 1)[0]
+        for forbidden in ('startForegroundService', 'startService', 'AudioRecord', 'StandbyVadEngine'):
+            self.assertNotIn(forbidden, body)
+
     def test_recording_requires_local_service_and_confirmation(self):
         service = self.component('service', '.RecordingService')
         self.assertEqual(service.get(ANDROID + 'exported'), 'false')

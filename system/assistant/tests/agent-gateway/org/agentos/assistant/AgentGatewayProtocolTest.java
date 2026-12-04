@@ -121,6 +121,11 @@ public final class AgentGatewayProtocolTest {
             rejects(() -> AgentGatewayProtocol.request(action, new JSONObject(live.toString()).put("text", " ").toString()));
             rejects(() -> AgentGatewayProtocol.request(action, new JSONObject(live.toString()).put("text", "x".repeat(16001)).toString()));
         }
+        // Live Talk's proactive judge: whitelisted, exact arguments only (full coverage in LiveProactiveJudgeTest).
+        JSONObject judge = new JSONObject().put("sessionId", "live-1").put("style", "helpful").put("seq", 0);
+        check(AgentGatewayProtocol.request("live/proactiveEvaluate", judge.toString()).similar(judge));
+        rejectsWithCode("INVALID_ARGUMENT", () -> AgentGatewayProtocol.request("live/proactiveEvaluate", new JSONObject(judge.toString()).put("threadId", THREAD).toString()));
+        check(!AgentGatewayProtocol.usesSharedSlots("live/proactiveEvaluate") && AgentGatewayProtocol.usesSharedSlots("live/sendMessage"));
         rejects(() -> AgentGatewayProtocol.request("rpc", "{}"));
         rejects(() -> AgentGatewayProtocol.request("sendMessage", new JSONObject(send.toString()).put("command", "sh").toString()));
         rejects(() -> AgentGatewayProtocol.request("sendMessage", new JSONObject(send.toString()).put("text", " ").toString()));

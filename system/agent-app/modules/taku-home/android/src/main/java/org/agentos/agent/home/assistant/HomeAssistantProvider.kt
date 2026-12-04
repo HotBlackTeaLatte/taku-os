@@ -30,7 +30,7 @@ class HomeAssistantProvider : ContentProvider() {
     // The scope is chosen and checked before any parsing for execution or clearing identity.
     val parsed = try { if (arg.isNullOrBlank()) JSONObject() else JSONObject(arg) } catch (_: Exception) { null }
     val scope = HomeAssistantAccess.requiredScope(method, parsed)
-    val allowed = if (method == "assistant/live-wake") appCtx != null &&
+    val allowed = if (method == "assistant/live-attach") appCtx != null &&
       callingPackage == "org.agentos.audio" && appCtx.packageManager.getPackagesForUid(callerUid)?.contains("org.agentos.audio") == true &&
       appCtx.packageManager.checkSignatures("android", "org.agentos.audio") == android.content.pm.PackageManager.SIGNATURE_MATCH
     else appCtx != null && allowsHomeAssistantCall(method,
@@ -108,7 +108,7 @@ class HomeAssistantProvider : ContentProvider() {
           "gesture/event" -> session.gestureEvent(p)
           "gesture/activate" -> session.activateHold(p.getString("id"))
           "assistant/voice-continue" -> session.keepTalking()
-          "assistant/live-wake" -> session.wakeLiveTalk(p.requiredString("wakeToken"))
+          "assistant/live-attach" -> session.attachLiveTalk(p.requiredString("sessionId"))
           "assistant/live-start" -> session.startLiveTalk(p.optionalString("threadId").orEmpty(),
             if (!p.has("detached")) false else p.opt("detached") as? Boolean
               ?: throw AssistantException("INVALID_ARGUMENT", "detached must be a boolean"))

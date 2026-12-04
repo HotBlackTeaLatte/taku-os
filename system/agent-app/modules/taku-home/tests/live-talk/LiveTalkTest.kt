@@ -20,12 +20,12 @@ private fun respond(client: AudioClient, id: String, ok: Boolean, code: String? 
   }.toString())
 }
 /** Opens the engine session as Taku Audio would and returns the open request. */
-private fun open(talk: LiveTalk): AudioClient.Call {
+private fun open(talk: LiveTalk, provider: String = "moss-live"): AudioClient.Call {
   talk.connect(talk.snapshot!!.sessionId)
   val client = AudioClient.latest
   client.listener.connected()
   val request = client.calls.last { it.method == "audio.session.open" }
-  respond(client, request.id, true, result = JSONObject().put("sessionId", "engine").put("profileId", "moss-live"))
+  respond(client, request.id, true, result = JSONObject().put("sessionId", "engine").put("profileId", provider))
   live(client, JSONObject().put("kind", "Mic").put("muted", false))
   return request
 }
@@ -38,29 +38,45 @@ fun main() {
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
   val talk = LiveTalk(Context(), scope, LiveTalkDelivery(), {}, {})
 
-  // Always-on wake opens a new conversation without history or video, even locked.
+  // Always-on wake attaches a new conversation (no history, no video) to the engine's session, even locked.
   org.agentos.agent.home.ScreenState.isUsable=false
   talk.begin(null)
   talk.refreshLock()
-  talk.connect(talk.snapshot!!.sessionId,"wake-00000000-0000-0000-0000-000000000000")
+  talk.connect(talk.snapshot!!.sessionId,attachTo="audio-3")
   AudioClient.latest.listener.connected()
-  val wake=AudioClient.latest.calls.last { it.method=="audio.session.open" }
-  check(wake.params.getString("requestKey").startsWith("wake-") && wake.params.getString("video")=="none")
-  check(wake.params.getJSONArray("history").length()==0 && talk.snapshot!!.lockScreenMode)
+  val wake=AudioClient.latest.calls.last { it.method=="audio.session.attach" }
+  check(wake.params.getString("sessionId")=="audio-3" && AudioClient.latest.calls.none { it.method=="audio.session.open" })
+  check(talk.snapshot!!.lockScreenMode && talk.snapshot!!.video.source=="none")
   talk.close()
   org.agentos.agent.home.ScreenState.isUsable=true
-  println("PASS keyword wake: fresh headless session has no history or video in locked mode")
+  println("PASS keyword wake: fresh headless session attaches without history or video in locked mode")
 
-  // M2: quick handshake-then-drop cycles share one budget and end in an actionable terminal state.
+  // CON-477: MOSS-Live reconnects inside the Audio Engine. Live Talk shows its `reconnecting` phase
+  // while staying active, and an engine close (its retries used up) is final: no second retry layer.
   talk.begin(null)
   open(talk)
+  live(AudioClient.latest, JSONObject().put("kind", "Connection").put("phase", "reconnecting"))
+  check(talk.snapshot!!.lifecycle == "active" && talk.snapshot!!.connection.phase == "reconnecting" && talk.snapshot!!.connection.attempt == 0)
+  live(AudioClient.latest, JSONObject().put("kind", "Connection").put("phase", "connected").put("rttMs", 80))
+  check(talk.snapshot!!.connection.phase == "connected")
+  val mossClient = AudioClient.latest
+  closed(mossClient, "NETWORK_FAILED")
+  check(talk.snapshot!!.lifecycle == "disconnected" && talk.snapshot!!.error == "NETWORK_FAILED" && talk.snapshot!!.connection.phase == "disconnected")
+  runBlocking { delay(1_700) }
+  check(AudioClient.latest === mossClient) { "Live Talk must not reopen a MOSS-Live session the engine closed" }
+  println("PASS CON-477: MOSS-Live engine reconnecting is shown as-is; an engine close is not retried again")
+
+  // M2: providers without engine-side reconnect: quick handshake-then-drop cycles share one budget
+  // and end in an actionable terminal state.
+  talk.begin(null)
+  open(talk, "gemini-live")
   val attempts = mutableListOf<Int>()
   while (true) {
     closed(AudioClient.latest, "NETWORK_FAILED")
     if (talk.snapshot!!.lifecycle != "connecting") break
     attempts.add(talk.snapshot!!.connection.attempt)
     check(talk.snapshot!!.connection.phase == "reconnecting")
-    open(talk)
+    open(talk, "gemini-live")
     check(talk.snapshot!!.connection.phase == "connected")
   }
   check(attempts == listOf(1, 2, 3)) { "attempts $attempts" }
@@ -68,14 +84,14 @@ fun main() {
   println("PASS M2: handshake-then-drop cycles => attempts=$attempts, then disconnected/NETWORK_FAILED")
   // A user's reconnect restores the budget; a connection stable for 60 s restores it too.
   talk.begin(null)
-  open(talk)
+  open(talk, "gemini-live")
   closed(AudioClient.latest, "NETWORK_FAILED"); check(talk.snapshot!!.connection.attempt == 1)
-  open(talk)
+  open(talk, "gemini-live")
   closed(AudioClient.latest, "NETWORK_FAILED"); check(talk.snapshot!!.connection.attempt == 2)
-  open(talk)
+  open(talk, "gemini-live")
   SystemClock.now += 61_000L
   closed(AudioClient.latest, "NETWORK_FAILED"); check(talk.snapshot!!.connection.attempt == 1) { "stable reset ${talk.snapshot!!.connection}" }
-  open(talk)
+  open(talk, "gemini-live")
   closed(AudioClient.latest, "PROVIDER_BILLING"); check(talk.snapshot!!.lifecycle == "failed" && talk.snapshot!!.connection.attempt == 1)
   println("PASS M2: manual reconnect and a 60 s stable connection restore the budget; billing never retries")
 
@@ -85,10 +101,12 @@ fun main() {
   check(!first.params.has("video")) { "a new conversation uses the engine default" }
   talk.setVideo("none")
   closed(AudioClient.latest, "NETWORK_FAILED")
+  talk.begin(null) // MOSS-Live: the user reconnects after the engine gave up
   val again = open(talk)
   check(again.params.optString("video") == "none") { again.params.toString() }
   talk.setVideo("camera")
   closed(AudioClient.latest, "PROVIDER_DISCONNECTED")
+  talk.begin(null)
   check(open(talk).params.optString("video") == "camera")
   println("PASS M3: none and camera choices are sent with the replacement audio.session.open")
 

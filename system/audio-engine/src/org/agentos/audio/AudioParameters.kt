@@ -12,7 +12,7 @@ object AudioParameters {
             "audio.legacy.acquire" -> emptySet()
             "audio.session.open" -> setOf("purpose","language","profileId","voiceId","speed","requestKey","targetLanguage","targetPackage","output","originalAudio","outgoingProfileId","outgoingVoiceId","outgoingSpeed","interruptible","settingsScope","muted","history","video")
             "audio.session.append" -> setOf("sessionId","index","text")
-            "audio.session.finish","audio.session.close","audio.session.status" -> setOf("sessionId")
+            "audio.session.finish","audio.session.close","audio.session.status","audio.session.attach" -> setOf("sessionId")
             "audio.live.mute" -> setOf("sessionId","muted")
             "audio.live.text" -> setOf("sessionId","text")
             "audio.live.result" -> setOf("sessionId","offerId","afterInput","text")
@@ -22,6 +22,7 @@ object AudioParameters {
             "audio.live.context" -> setOf("sessionId","text")
             "audio.live.snapshot" -> setOf("sessionId")
             "audio.live.standby" -> setOf("sessionId","mode","callId")
+            "audio.live.proactive" -> setOf("sessionId","offerId","context","hook")
             else -> throw AudioFailure("METHOD_NOT_FOUND","Audio method is not implemented")
         }
         if(params.keys().asSequence().any{it !in keys})invalid("Audio parameters contain an unknown field")
@@ -117,6 +118,14 @@ object AudioParameters {
                     if(params.has("callId") && string(params,"callId","").let { it.isBlank() || it.length>256 })invalid("Invalid tool call identifier")
                 }
                 "audio.live.keyframe" -> if(!string(params,"reason","").matches(Regex("[a-z_]{1,32}")))invalid("Invalid keyframe reason")
+                "audio.live.proactive" -> {
+                    val offerId=string(params,"offerId","")
+                    if(offerId.isBlank() || offerId.length>64)invalid("Invalid proactive offer")
+                    val context=string(params,"context","")
+                    if(context.isBlank() || context.length>600)invalid("Proactive context must contain 1–600 characters")
+                    val hook=string(params,"hook","")
+                    if(hook.isBlank() || hook.length>120)invalid("Proactive hook must contain 1–120 characters")
+                }
                 "audio.live.context" -> {
                     val text=string(params,"text","")
                     if(text.isBlank() || text.length>4000)invalid("Live context must contain 1–4000 characters")

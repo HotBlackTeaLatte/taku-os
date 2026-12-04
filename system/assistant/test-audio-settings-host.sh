@@ -19,3 +19,4 @@ PY
   system/assistant/broker/org/agentos/lab/AudioConfigFailure.java \
   system/assistant/tests/audio-settings/org/agentos/lab/*.java
 "$JDK/bin/java" -cp "$out/classes:$out/json-20240303.jar:$ANDROID_JAR" org.agentos.lab.AudioWakeSettingsTest
+"$JDK/bin/java" -cp "$out/classes:$out/json-20240303.jar:$ANDROID_JAR" org.agentos.lab.AudioProactiveSettingsTest

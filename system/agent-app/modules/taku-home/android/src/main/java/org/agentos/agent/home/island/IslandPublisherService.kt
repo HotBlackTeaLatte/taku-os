@@ -155,13 +155,15 @@ class IslandPublisherService : Service() {
     val icon = Icon.createWithResource(this, applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info)
     val notification = Notification.Builder(this, CHANNEL).setSmallIcon(icon)
       .setContentTitle(LiveIslandCard.title(view)).setContentText(LiveIslandCard.body(view).take(200))
-      .apply { if (!view.locked) setContentIntent(open) }
+      // Until a detached Live has its conversation there is nothing to open; an empty intent could
+      // reopen an unrelated chat. The capsule is re-posted once the conversation exists.
+      .apply { if (!view.locked && live.threadId != null) setContentIntent(open) }
       .setVisibility(if (view.locked) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
       .setPublicVersion(Notification.Builder(this, CHANNEL).setSmallIcon(icon).setContentTitle("Taku Live")
         .setContentText("Unlock to view the conversation.").build())
       .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE).setOngoing(true)
       .setShortCriticalText(LiveIslandCard.status(view)).setRequestPromotedOngoing(true)
-    for (id in actionIds) intents[id]?.let { (label, intent) ->
+    for (id in actionIds) intents[id]?.takeIf { id != LiveIslandCard.OPEN || live.threadId != null }?.let { (label, intent) ->
       val action = Notification.Action.Builder(null as Icon?, label, intent).build()
       actions.putParcelable(id, action)
       notification.addAction(action)
