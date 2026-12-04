@@ -834,6 +834,16 @@ internal class LiveTalk(
       val quality = value.optString("quality").ifBlank { "unknown" }
       val queued = value.optLong("uploadQueueBytes", 0L)
       value.optJSONObject("timings")?.let { engine -> engineTiming(s, phase, engine) }
+      // The engine started reconnecting an established conversation by itself. Notes it accepted but
+      // had not sent yet died with the old connection, so every task's progress is shared again once
+      // connected (the regular poll sends it once); replies to notes from before do not roll anything back.
+      if (phase in ENGINE_RECONNECT_PHASES && s.view.provider in ENGINE_RECONNECT_PROVIDERS &&
+        s.view.lifecycle == "active" && s.view.connection.phase !in ENGINE_RECONNECT_PHASES) {
+        s.progressNotes.clear()
+        (listOfNotNull(s.task) + s.background).forEach { task ->
+          task.notedState = null; task.notedProgress = null; task.lastProgressNotedAt = 0L
+        }
+      }
       update(s) {
         val retrying = s.reconnecting && phase != "connected"
         it.copy(connection = LiveConnectionView(

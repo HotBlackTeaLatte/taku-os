@@ -96,6 +96,25 @@ fun main() = runBlocking {
       android.os.SystemClock.now += 20_000
       f.talk.step(observe)
       check(notes().count { it.params.getString("text").contains("Booking a table") } == 2) { "$label: refused note resent" }
+
+      // R2-M1: the engine accepted a note (ok:true) but the connection died before its worker sent it.
+      // After the engine's own reconnect the same, unchanged progress is shared again, once.
+      f.states["t-1"] = status("t-1", "Confirming the reservation")
+      android.os.SystemClock.now += 20_000
+      f.talk.step(observe)
+      val accepted = notes().last()
+      check(accepted.params.getString("text").contains("Confirming the reservation"))
+      AudioClient.latest.listener.event(JSONObject().put("type", "response").put("id", accepted.id).put("ok", true).put("result", JSONObject()).toString())
+      phase("reconnecting"); phase("handshaking")
+      f.talk.step(observe)
+      check(notes().count { it.params.getString("text").contains("Confirming the reservation") } == 1) { "$label: nothing sent while reconnecting" }
+      event(JSONObject().put("kind", "Mic").put("muted", false)); phase("connected")
+      for (poll in 1..3) { f.talk.step(observe); android.os.SystemClock.now += 20_000 }
+      check(notes().count { it.params.getString("text").contains("Confirming the reservation") } == 2) { "$label: accepted-then-lost note resent exactly once" }
+      // Control: a plain quality update (no reconnect) never resends.
+      phase("connected"); f.talk.step(observe)
+      check(notes().count { it.params.getString("text").contains("Confirming the reservation") } == 2) { "$label: no resend without a reconnect" }
+      println("PASS R2-M1 ($label): a note accepted before the connection dropped is shared again once after the engine reconnects")
       println("PASS R1-M3 ($label): progress changed during an engine reconnect, or refused with LIVE_CONNECTING, reaches the model once connected")
     } finally { f.close() }
   }
