@@ -19,7 +19,9 @@ import org.json.JSONObject
 object TaskQuestionNotifications {
     const val CHANNEL = "task_questions"
     private const val ID = 7
-    private const val GROUP = "taku-question-"
+    private const val GROUP = "taku-questions"
+    /** Not under [TAG_PREFIX], so reconcile never mistakes it for a question. */
+    private const val SUMMARY_TAG = "task-questions-summary"
 
     /**
      * Reads the broker and reconciles; true only if both succeeded. Call off the main thread. A
@@ -46,6 +48,12 @@ object TaskQuestionNotifications {
         val (post, cancel) = TaskQuestionPlan.plan(questions, showing)
         for (tag in cancel) manager.cancel(tag, ID)
         for (question in post) manager.notify(TAG_PREFIX + question.key, ID, build(context, question))
+        // A group without a summary is folded by Android into the app's alerting section, whose
+        // collapsed row opens the launcher page; a real summary keeps the questions together and
+        // opens the oldest one's conversation.
+        if (questions.isEmpty()) manager.cancel(SUMMARY_TAG, ID)
+        else if (post.isNotEmpty() || cancel.isNotEmpty() || SUMMARY_TAG !in manager.activeNotifications.mapNotNull { it.tag })
+            manager.notify(SUMMARY_TAG, ID, build(context, questions.first(), summary = true))
     }
 
     private fun ensureChannel(context: Context, manager: NotificationManager) {
@@ -58,12 +66,12 @@ object TaskQuestionNotifications {
 
     /**
      * The notification never carries the question: whatever the phone's lock-screen setting, it
-     * shows only that Taku has a question, and the card itself is read after unlocking. It has its
-     * own group, so Android does not fold it into Taku's other notices, whose summary opens elsewhere.
+     * shows only that Taku has a question, and the card itself is read after unlocking. Questions
+     * share one group with its own summary, so Android does not fold them into Taku's other notices.
      */
-    private fun build(context: Context, question: Question): Notification {
+    private fun build(context: Context, question: Question, summary: Boolean = false): Notification {
         val open = Intent(context, PanelActivity::class.java)
-            .setData(Uri.fromParts("taku-question", question.key, null))
+            .setData(Uri.fromParts(if (summary) "taku-question-summary" else "taku-question", question.key, null))
             .putExtra("conversationId", question.threadId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val link = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)
@@ -73,7 +81,10 @@ object TaskQuestionNotifications {
             .setContentText(context.getString(R.string.task_question_text))
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setGroup(GROUP + question.key)
+            .setGroup(GROUP)
+            .setGroupSummary(summary)
+            // Each question alerts once; the summary never adds a second sound.
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .setContentIntent(link)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
