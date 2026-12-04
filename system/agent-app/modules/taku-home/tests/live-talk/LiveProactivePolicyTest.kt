@@ -128,5 +128,54 @@ fun main() {
     ScreenState.isUsable = true
     talk.refreshLock()
     println("PASS voice proactive: style-only write through Taku Audio; locked phone refused (lockedGate)")
+
+    // R1-m1: the user spoke a short turn while the judge was thinking (it already ended): no remark.
+    lv(client, JSONObject().put("kind", "ProactiveConfig").put("style", "helpful").put("cooldownSec", 45).put("dwellMs", 3000)
+      .put("maxPer10Min", 4).put("available", true).put("reason", ""))
+    SystemClock.now += LiveProactiveGate.WINDOW_MS
+    lv(client, JSONObject().put("kind", "ResponseDone").put("responseId", "rv").put("itemId", "v2"))
+    val offersBefore = offers(client).size
+    delivery.onProactive = { _, _, _ ->
+      lv(client, JSONObject().put("kind", "Speech").put("active", true))
+      lv(client, JSONObject().put("kind", "Speech").put("active", false))
+      lv(client, JSONObject().put("kind", "Input").put("itemId", "mid").put("text", "嗯好").put("final", true))
+      lv(client, JSONObject().put("kind", "ResponseDone").put("responseId", "r2").put("itemId", "mid"))
+      speakResult("mid")
+    }
+    check(settle(client, delivery)) { "admitted: ${talk.snapshot!!.proactive}" }
+    check(offers(client).size == offersBefore && talk.snapshot!!.proactive!!.getString("lastReason") == "USER_SPOKE") { "${talk.snapshot!!.proactive}" }
+    println("PASS R1-m1: a user turn during the evaluation drops the remark even after it ended")
+
+    // R1-m3: turning proactive off while the snapshot is pending; the late descriptor is closed.
+    SystemClock.now += 15_000
+    val pendingShots = client.calls.count { it.method == "audio.live.snapshot" }
+    lv(client, JSONObject().put("kind", "ScreenSettled").put("seq", ++seq).put("visualHash", "cd").put("dwellMs", 3000))
+    val shotCall = client.calls.filter { it.method == "audio.live.snapshot" }.drop(pendingShots).single()
+    config(client, "off")
+    val late = ParcelFileDescriptor()
+    client.listener.file(shotCall.id, late)
+    check(late.closed) { "a descriptor arriving after cancellation is closed" }
+    config(client)
+    println("PASS R1-m3: cancelling an evaluation during the snapshot closes the late descriptor")
+
+    // R1-M2: a reconnect starts a new engine connection whose screen sequence restarts at 1.
+    SystemClock.now += 15_000
+    lv(client, JSONObject().put("kind", "ScreenMotion").put("seq", 42))
+    ev(client, JSONObject().put("kind", "Closed").put("reason", "NETWORK_FAILED"))
+    runBlocking { delay(1_700) }
+    val next = AudioClient.latest
+    check(next !== client) { "reconnected through a new engine connection" }
+    next.listener.connected()
+    val reopen = next.calls.last { it.method == "audio.session.open" }
+    next.listener.event(JSONObject().put("type", "response").put("id", reopen.id).put("ok", true)
+      .put("result", JSONObject().put("sessionId", "engine").put("profileId", "moss-live")).toString())
+    lv(next, JSONObject().put("kind", "Mic").put("muted", false))
+    lv(next, JSONObject().put("kind", "Video").put("source", "screen").put("active", true).put("masked", false).put("phase", "active"))
+    config(next)
+    delivery.onProactive = { _, _, _ -> speakResult("after-reconnect") }
+    seq = 0
+    check(settle(next, delivery)) { "evaluates after reconnect: ${talk.snapshot!!.proactive}" }
+    check(offers(next).size == 1) { "sequence 1 of the new connection is current, not stale: ${talk.snapshot!!.proactive}" }
+    println("PASS R1-M2: after a reconnect the new connection's sequence 1 is current and the remark is offered")
   } finally { talk.close(); scope.cancel(); ScreenState.isUsable = true }
 }

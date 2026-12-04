@@ -181,6 +181,8 @@ internal class LiveTalk(
     val proactive = LiveProactiveGate { android.os.SystemClock.elapsedRealtime() }
     /** Latest visual sequence of the shared screen; an evaluation for an older one is stale. */
     var screenSeq = 0L
+    /** Bumped on every user speech start or final input; an evaluation that saw it change is dropped. */
+    var userInputs = 0L
     var proactiveJob: Job? = null
     /** The remark sent to the engine, by offer id, with its topic. */
     var proactiveOffer: Pair<String, String>? = null
@@ -314,6 +316,8 @@ internal class LiveTalk(
     refreshLock()
     if (s.timing.finished) s.timing = ConnectTiming(if (s.reconnecting) "reconnect" else s.timing.entry)
     s.timing.connectAt = android.os.SystemClock.elapsedRealtime()
+    // A new engine connection numbers its screen changes from 1 again; the evaluation budget stays.
+    s.screenSeq = 0
     val generation = s.view.generation + 1
     val connPhase = if (s.reconnecting) "reconnecting" else "connecting"
     update(s) { it.copy(generation = generation, error = if (s.reconnecting) it.error else null, setup = null,
@@ -712,7 +716,7 @@ internal class LiveTalk(
     publishProactive(s)
     val style = s.proactive.style
     val started = android.os.SystemClock.elapsedRealtime()
-    val activity = s.activity
+    val inputs = s.userInputs
     s.proactiveJob = scope.launch {
       var outcome = "silent"; var reason = ""
       try {
@@ -723,6 +727,8 @@ internal class LiveTalk(
             delivery.proactiveEvaluate(s.view.sessionId, style, seq, s.proactive.recentTopics(), shot)
           }
         } catch (failure: GatewayException) { outcome = "error"; reason = failure.code; return@launch }
+        // The delivery closes it; a cancellation before the call starts must not leak it either.
+        finally { runCatching { shot.close() } }
         if (result == null) { outcome = "error"; reason = "PROACTIVE_TIMEOUT"; return@launch }
         if (!result.optBoolean("speak")) { reason = result.optString("reason").ifBlank { "MODEL_DECLINED" }; return@launch }
         val topic = result.optString("topicKey").take(64)
@@ -732,7 +738,8 @@ internal class LiveTalk(
           session !== s || !s.view.open -> "SESSION_CHANGED"
           android.os.SystemClock.elapsedRealtime() - started > LiveProactiveGate.EVALUATION_DEADLINE_MS -> "STALE"
           s.screenSeq != seq -> "SCREEN_CHANGED"
-          s.activity != activity && (s.view.speech || s.awaitingResponse) -> "USER_SPOKE"
+          // Anything the user said meanwhile, even a short turn that already ended, wins.
+          s.userInputs != inputs -> "USER_SPOKE"
           proactiveBlocker(s) != null -> proactiveBlocker(s)!!
           hook.isBlank() || observation.isBlank() -> "INVALID_MODEL_OUTPUT"
           s.proactive.duplicate(topic) -> "DUPLICATE_TOPIC"
@@ -831,8 +838,10 @@ internal class LiveTalk(
       publishProactive(s)
       return
     }
-    if (kind == "ScreenMotion") { s.screenSeq = maxOf(s.screenSeq, value.getLong("seq")); s.proactive.tick(); return }
-    if (kind == "ScreenSettled") { s.screenSeq = maxOf(s.screenSeq, value.getLong("seq")); screenSettled(s, value.getLong("seq")); return }
+    // The visual sequence belongs to one engine connection (a new one restarts at 1), so the latest
+    // event is the current screen; release() cancels any evaluation of the previous connection.
+    if (kind == "ScreenMotion") { s.screenSeq = value.getLong("seq"); s.proactive.tick(); return }
+    if (kind == "ScreenSettled") { s.screenSeq = value.getLong("seq"); screenSettled(s, value.getLong("seq")); return }
     if (kind == "ProactiveResult") {
       val offer = s.proactiveOffer?.takeIf { it.first == value.getString("offerId") } ?: return
       s.proactiveOffer = null
@@ -894,7 +903,7 @@ internal class LiveTalk(
         val active = value.getBoolean("active")
         if (active) {
           s.awaitingResponse = true
-          s.proactive.userActivity()
+          s.proactive.userActivity(); s.userInputs++
         }
         update(s) { it.copy(speech = active) }
       }
@@ -905,7 +914,7 @@ internal class LiveTalk(
         s.awaitingResponse = true
         update(s) { it.copy(input = caption) }
         if (caption.final && caption.text.isNotBlank()) {
-          s.proactive.userActivity()
+          s.proactive.userActivity(); s.userInputs++
           s.afterInput = caption.id
           s.seenInputs.add(key)
           s.input = LiveInput(key, caption.text)
@@ -1255,9 +1264,15 @@ internal class LiveTalk(
     val waiter = kotlinx.coroutines.CompletableDeferred<android.os.ParcelFileDescriptor?>()
     val id = send(s, "audio.live.snapshot", JSONObject().put("sessionId", engine)) ?: return null
     s.snapshots[id] = waiter
-    val file = kotlinx.coroutines.withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) { waiter.await() }
-    s.snapshots.remove(id)
-    if (file == null && waiter.isCompleted) runCatching { waiter.getCompleted()?.close() }
+    var file: android.os.ParcelFileDescriptor? = null
+    try {
+      file = kotlinx.coroutines.withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) { waiter.await() }
+    } finally {
+      // Timeout or cancellation: completing the waiter first makes a late descriptor bounce (and be
+      // closed by the listener); one that already arrived but was not taken is closed here.
+      s.snapshots.remove(id)
+      if (!waiter.complete(null) && file == null) runCatching { waiter.getCompleted()?.close() }
+    }
     return file
   }
 
