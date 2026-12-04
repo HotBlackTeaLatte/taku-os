@@ -57,11 +57,13 @@ class AudioOpenAccessProvider : ContentProvider() {
             }
             if (method == "live") {
                 // State names and reasons only; no transcript, audio or credential is ever logged.
-                if (arg != "transitions" || extras != null && !extras.isEmpty) throw AudioSettings.failure("INVALID_ARGUMENT")
+                if (arg !in setOf("transitions", "ear") || extras != null && !extras.isEmpty) throw AudioSettings.failure("INVALID_ARGUMENT")
                 if (!isTrustedCaller(appContext, callerUid) && !isControlGranted(appContext, callerUid))
                     return envelope(JSONObject().put("ok", false).put("code", "PERMISSION_DENIED").put("message", "Voice access denied by App Permission Center"))
-                val result = LiveTransitionLog.shared(appContext).read()
-                    .put("wake", JSONObject().put("armed", AlwaysOnWake.armed).put("state", AlwaysOnWake.state))
+                val wake = JSONObject().put("armed", AlwaysOnWake.armed).put("state", AlwaysOnWake.state)
+                // `ear`: wake front-end counters of this engine process (counts and timings only).
+                val result = if (arg == "ear") JSONObject().put("wake", wake).put("ear", EarDiagnostics.toJson())
+                    else LiveTransitionLog.shared(appContext).read().put("wake", wake)
                 return envelope(JSONObject().put("ok", true).put("result", result))
             }
             if (method != "settings") throw AudioSettings.failure("UNSUPPORTED_OPERATION")

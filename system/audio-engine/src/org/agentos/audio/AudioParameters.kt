@@ -12,7 +12,7 @@ object AudioParameters {
             "audio.legacy.acquire" -> emptySet()
             "audio.session.open" -> setOf("purpose","language","profileId","voiceId","speed","requestKey","targetLanguage","targetPackage","output","originalAudio","outgoingProfileId","outgoingVoiceId","outgoingSpeed","interruptible","settingsScope","muted","history","video")
             "audio.session.append" -> setOf("sessionId","index","text")
-            "audio.session.finish","audio.session.close","audio.session.status" -> setOf("sessionId")
+            "audio.session.finish","audio.session.close","audio.session.status","audio.session.attach" -> setOf("sessionId")
             "audio.live.mute" -> setOf("sessionId","muted")
             "audio.live.text" -> setOf("sessionId","text")
             "audio.live.result" -> setOf("sessionId","offerId","afterInput","text")

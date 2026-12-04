@@ -13,7 +13,7 @@ class AudioRuntime(private val clock: ()->Long = {System.nanoTime()/1_000_000},
     companion object {
         private val deadlines=ScheduledThreadPoolExecutor(1) { task -> Thread(task,"audio-deadlines").apply{isDaemon=true} }.apply{removeOnCancelPolicy=true}
     }
-    private data class Entry(val id: String, val owner: String, val request: AudioRequest, val requestKey: String,
+    private data class Entry(val id: String, var owner: String, val request: AudioRequest, val requestKey: String,
         val listener: (AudioEvent) -> Unit, val driver: AudioDriver?, val dictation: DictationSessionMetadata?, var phase: AudioPhase = AudioPhase.Preparing,
         var sequence: Long = 0, var segment: Long = 0, var latest: AudioEvent? = null,
         var released: Boolean = false, var restored: Boolean = true, var endReason: String = "", var completion: String = "unknown",
@@ -198,6 +198,15 @@ class AudioRuntime(private val clock: ()->Long = {System.nanoTime()/1_000_000},
     }
     @Synchronized fun timeout(owner: String,id: String) {terminate(owned(owner,id),"PROCESSING_TIMEOUT","incomplete")}
     @Synchronized fun close(owner: String,id: String) {terminate(owned(owner,id),"canceled","incomplete")}
+    /**
+     * Hands a running session to another owner, once: a Live Talk session the engine opened itself
+     * on a wake word is attached by Taku Agent, which from then on sends its commands and closes it.
+     */
+    @Synchronized fun transfer(from: String, to: String, id: String) {
+        val e=owned(from,id)
+        if(e.phase in listOf(AudioPhase.Stopping,AudioPhase.Closed) || e.endReason.isNotEmpty())throw AudioFailure("SESSION_CHANGED","The session has ended")
+        e.owner=to
+    }
     @Synchronized fun microphoneBusy(): Boolean = active?.let { entries[it]?.request?.usesMicrophone() } == true
     @Synchronized fun resources(owner: String): AudioResourceState {
         val e=active?.let{entries[it]} ?: return AudioResourceState(false,previousRestoreConfirmed=previousRestoreConfirmed)

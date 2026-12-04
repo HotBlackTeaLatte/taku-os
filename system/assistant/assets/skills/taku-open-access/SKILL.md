@@ -1539,10 +1539,19 @@ Recording status includes `lastStopReason` for unexpected stops. Temporary confi
 taku_call "$V" settings '{"action":"configureWake","alwaysOnWake":true,"wakeMode":"keyword","keywords":["Hey Taku","嘿 Taku"]}'
 ```
 Use `alwaysOnWake:false` to stop; `{"action":"wakeControl","mode":"pause"}` or `"resume"` controls an armed listener; `wakeMode` is `keyword` or `speech` (cold standby only).
-Keywords are a unique nonempty subset of the two shown presets. Read `result.live.standby`
+Keywords are a unique nonempty subset of the two shown presets (each preset accepts several
+common pronunciations). Read `result.live.standby`
 and `alwaysOnState` for preference and actual state. Enable only unlocked with microphone FGS
-access; no reboot auto-start. Fresh arming requires visible Taku Audio settings; otherwise `FOREGROUND_REQUIRED`. If `alwaysOnState` is `rearm_required`, open Taku Audio and enable again. A missing model, provider, permission or hardware AEC prevents
+access. Fresh arming requires visible Taku Audio settings; otherwise `FOREGROUND_REQUIRED`. An armed
+listener comes back by itself if the audio engine process is killed or restarted; after a reboot it
+stays off (`rearm_required`) and the phone shows one reminder notification whose tap opens Taku Audio
+and turns it back on. Otherwise, if `alwaysOnState` is `rearm_required`, open Taku Audio and enable again. A missing model, provider, permission or hardware AEC prevents
 listening. Calls/media, low battery/saver, active audio leases and an active local recording
 (`alwaysOnState:"recording"`) pause passive capture; pausing or stopping the recording resumes it.
-`assistant/live-wake` is an internal signed Audio Engine handoff, not a public Agent command;
-use the normal Live controls for manual conversations. Lock-screen D3 restrictions still apply. A bounded local handoff buffer preserves speech during connection; `WAKE_CAPTURE_EXPIRED` means it was interrupted or exceeded its bound, so say the wake word again.
+On a wake word the Audio Engine plays a short tone (a vibration in vibrate mode, nothing in silent
+mode or Do Not Disturb) and starts Live Talk itself; Taku Agent then attaches through
+`assistant/live-attach`, an internal signed Audio Engine call, not a public Agent command. Use the
+normal Live controls for manual conversations. If Taku Agent cannot attach, the conversation still
+runs and task requests are answered as unavailable. Lock-screen D3 restrictions still apply. A bounded local buffer preserves speech during connection; `WAKE_CAPTURE_EXPIRED` means it was interrupted or exceeded its bound, so say the wake word again.
+Wake front-end counters (no audio or words) are readable with
+`content call --uri content://org.agentos.audio.open-access --method live --arg ear`.

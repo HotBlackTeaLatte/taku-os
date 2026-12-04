@@ -18,7 +18,7 @@ spec.loader.exec_module(verify)
 
 class AudioRom(unittest.TestCase):
     def setUp(self):
-        self.files = {verify.ASSISTANT_POLICY: (verify.HERE / 'permissions/org.agentos.assistant.audio.xml').read_bytes(), verify.APK: b'fixture apk', verify.POLICY: (verify.HERE / 'permissions/org.agentos.audio.xml').read_bytes(),
+        self.files = {verify.ASSISTANT_POLICY: (verify.HERE / 'permissions/org.agentos.assistant.audio.xml').read_bytes(), verify.APK: b'fixture apk', verify.POLICY: (verify.HERE / 'permissions/org.agentos.audio.xml').read_bytes(), verify.POWER_SAVE: (verify.HERE / 'permissions/taku-audio-power-save.xml').read_bytes(),
                       verify.MODEL_PREFIX + 'tts/model.onnx': b'fixed model',
                       'SYSTEM_EXT/etc/taku-audio/taku-audio-bridge.jar': b'fixed bridge'}
         self.lock = {'apkEntries': {'classes.dex': 'fixed'}, 'assets': []}
@@ -84,6 +84,14 @@ class AudioRom(unittest.TestCase):
     def test_assistant_routing_policy_is_required(self):
         del self.files[verify.ASSISTANT_POLICY]
         with self.assertRaises(KeyError):
+            self.check()
+
+    def test_wake_doze_exemption_is_required(self):
+        del self.files[verify.POWER_SAVE]
+        with self.assertRaises(KeyError):
+            self.check()
+        self.files[verify.POWER_SAVE] = b'<config/>'
+        with self.assertRaisesRegex(ValueError, 'Doze exemption'):
             self.check()
 
     def test_space_path_is_normalized_in_voice_blueprint(self):

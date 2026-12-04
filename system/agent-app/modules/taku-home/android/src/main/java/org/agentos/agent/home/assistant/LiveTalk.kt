@@ -198,6 +198,8 @@ internal class LiveTalk(
     var client: AudioClient? = null
     var engineId: String? = null
     var openId: String? = null
+    /** The engine session this conversation attached to after a wake word, instead of opening one. */
+    var attachTo: String? = null
     var openMuted = false
     var muteId: String? = null
     var engineSequence = 0L
@@ -318,11 +320,16 @@ internal class LiveTalk(
     else start()
   }
 
-  fun connect(sessionId: String, wakeToken: String? = null, audioOnly: Boolean = false) {
+  /**
+   * Connects [sessionId] to the Audio Engine. With [attachTo] the engine already opened that Live
+   * Talk session itself on a wake word; this conversation attaches to it instead of opening one.
+   */
+  fun connect(sessionId: String, attachTo: String? = null, audioOnly: Boolean = false) {
     val s = session?.takeIf { it.view.sessionId == sessionId && it.view.lifecycle == "connecting" && !it.handoff && it.client == null } ?: return
     s.reconnectJob?.cancel(); s.reconnectJob = null
+    s.attachTo = attachTo
     // A fresh locked entry never requests video, including if keyguard appeared during admission.
-    if (wakeToken != null || audioOnly || locked() && s.view.generation == 0L) s.videoIntent = "none"
+    if (attachTo != null || audioOnly || locked() && s.view.generation == 0L) s.videoIntent = "none"
     refreshLock()
     if (s.timing.finished) s.timing = ConnectTiming(if (s.reconnecting) "reconnect" else s.timing.entry)
     s.timing.connectAt = android.os.SystemClock.elapsedRealtime()
@@ -346,9 +353,11 @@ internal class LiveTalk(
         if (s.timing.boundAt == 0L) s.timing.boundAt = android.os.SystemClock.elapsedRealtime()
         val history = JSONArray(s.history.map { (role, text) -> JSONObject().put("role", role).put("text", text) })
         s.openMuted = s.view.muted
+        // The engine replies to an attach like an open, then replays what happened before it.
+        s.openId = if (attachTo != null) send(s, "audio.session.attach", JSONObject().put("sessionId", attachTo))
         // A replacement connection restores the conversation's video choice before any capture starts.
-        s.openId = send(s, "audio.session.open", JSONObject().put("purpose", "LIVE_TALK")
-          .put("requestKey", wakeToken ?: UUID.randomUUID().toString()).put("muted", s.view.muted).put("history", history)
+        else send(s, "audio.session.open", JSONObject().put("purpose", "LIVE_TALK")
+          .put("requestKey", UUID.randomUUID().toString()).put("muted", s.view.muted).put("history", history)
           .apply { s.videoIntent?.let { put("video", it) } })
       }
 
@@ -378,7 +387,8 @@ internal class LiveTalk(
       // Promote AudioEngineService from our foreground process before binding so Android grants WIU mic/camera access.
       // Reconnect keeps the engine's existing foreground ownership. A failed best-effort
       // re-promotion must not prevent the normal bind/open path from rechecking admission.
-      if (wakeToken == null && !client.promoteForeground(camera = s.videoIntent == "camera") && generation == 1L) {
+      // An attached wake session already runs under the engine's own foreground service.
+      if (attachTo == null && !client.promoteForeground(camera = s.videoIntent == "camera") && generation == 1L) {
         disconnect(s, "FOREGROUND_REQUIRED")
         return
       }
@@ -466,6 +476,9 @@ internal class LiveTalk(
       video = LiveVideoView(), connection = LiveConnectionView(phase = "idle", timings = it.connection.timings)) }
     dropSpare()
   }
+
+  /** Whether the open conversation is (being) attached to engine session [engineSession]. */
+  fun attachedTo(engineSession: String): Boolean = session?.let { it.view.open && it.attachTo == engineSession } == true
 
   fun failHandoff(code: String) {
     session?.let { disconnect(it, code) }

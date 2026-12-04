@@ -570,10 +570,28 @@ Recording status includes `lastStopReason` for unexpected stops. Temporary confi
 `configureWake` on `content://org.agentos.audio.open-access` method `settings` accepts exactly
 `{"action":"configureWake","alwaysOnWake":true,"wakeMode":"keyword","keywords":["Hey Taku","嘿 Taku"]}`.
 The switch is opt-in, and enabling must happen while unlocked with Android microphone foreground
-service access. It is not a boot receiver. A saved preference is not proof of an active listener:
+service access. A saved preference is not proof of an active listener:
 `result.live.standby.alwaysOnState` shows the current engine state (`off`, `listening`, `paused`,
-`call`, `media`, `battery`, `locked`, `audio_busy`, `recording`, `connecting`, or an unavailable reason).
-After process death or reboot, the saved preference is retained but the state is explicitly `rearm_required`; open Taku Audio and turn the switch on again. Fresh arming requires Taku Audio settings to be visible; a background provider enable returns `FOREGROUND_REQUIRED` rather than starting a microphone FGS without while-in-use access. The public foreground
+`call`, `media`, `battery`, `locked`, `audio_busy`, `recording`, or an unavailable reason).
+An armed listener is recorded with the boot it was armed in (device-protected storage). If the
+engine process dies in the same boot, the service is restarted (`START_STICKY`) and re-arms itself.
+After a reboot nothing listens until the user enables it again: the state is `rearm_required`, and a
+boot receiver (which never opens the microphone) posts one reminder whose tap opens Taku Audio and
+re-arms. Turning the switch off, Stop in the notification, or disabling audio clears the record.
+
+One listener, the Ear, serves always-on wake and Live Talk's cold standby. Its reader thread runs at
+audio priority with a two-second `AudioRecord` buffer and hands 32 ms windows to a separate inference
+thread (Silero VAD and the zipformer2 keyword spotter), so slow decoding with the screen off no longer
+overflows the record buffer; dropped windows and overruns are counted (`live` / `ear` on open access).
+When the wake word is heard the engine plays a short local cue (tone; vibration in vibrate mode;
+nothing in silent mode or Do Not Disturb), opens the MOSS-Live session itself with the Ear's audio as
+its opening turn, and notifies Taku Agent once (`assistant/live-attach {sessionId}`). Taku Agent
+attaches with `audio.session.attach` and then owns the session; events from before the attach are
+replayed. If it does not attach within 3 s, tool calls are answered by the engine (standby changes
+applied, task requests reported unavailable) and the conversation continues. When any Live Talk ends
+while the Ear is armed, the engine goes back to listening. The ROM exempts `org.agentos.audio` and
+`org.agentos.agent` from Doze network restrictions (`sysconfig/taku-audio-power-save.xml`) so the
+first connection after a locked wake is not firewalled. Fresh arming requires Taku Audio settings to be visible; a background provider enable returns `FOREGROUND_REQUIRED` rather than starting a microphone FGS without while-in-use access. The public foreground
 notification offers Pause/Resume and Stop, with no transcripts. Stop disarms the current service.
 The same `settings` provider accepts `{"action":"wakeControl","mode":"pause"}`
 or `"resume"` (`WAKE_NOT_ARMED` if not running). Microphone and visible notifications

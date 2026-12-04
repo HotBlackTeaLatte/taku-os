@@ -118,6 +118,9 @@
  <string name="audio_wake_state_title">Taku · 喚醒詞</string>
  <string name="audio_wake_state_channel">關鍵詞監聽</string>
  <string name="audio_wake_state_stop">停止</string>
+ <string name="audio_wake_state_rearm_channel">喚醒詞提醒</string>
+ <string name="audio_wake_state_rearm_title">重新開機後 Hey Taku 已關閉</string>
+ <string name="audio_wake_state_rearm_text">點一下重新開啟喚醒詞監聽</string>
  <string name="audio_home_proactive">主動開口</string>
  <string name="audio_home_proactive_value">主動開口：%1$s</string>
  <string name="audio_home_proactive_off">關閉</string>

@@ -6,22 +6,35 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.AudioTimestamp
 import android.os.PowerManager
+import android.os.Process
 import android.util.Log
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.TenVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.sqrt
 
 /**
- * Cold-standby listener: low-power `VOICE_RECOGNITION` capture with on-device Silero VAD, no provider
- * connection and no communication route. The last 1.5 s of audio stays in a [PcmRingBuffer] so the
- * words that woke Live Talk reach the provider. It yields the microphone to a real call
- * (`MODE_IN_CALL`, ringtone, another app's communication) and stops listening while other apps
- * play media, resuming afterwards. It holds a partial wake lock only while listening.
+ * The Ear: low-power `VOICE_RECOGNITION` capture with on-device Silero VAD (and the keyword spotter
+ * in keyword mode), no provider connection and no communication route. Always-on wake and Live
+ * Talk's cold standby both listen through this one implementation, one instance at a time.
+ *
+ * Capture and inference run on separate threads. The reader runs at audio priority with about two
+ * seconds of `AudioRecord` buffer and only copies 32 ms windows into a [PcmFrameQueue]; VAD and
+ * keyword decoding (which can take hundreds of milliseconds per window while the screen is off) run
+ * on the inference thread, so a slow decode no longer overflows the record buffer.
+ *
+ * The last 1.5 s of audio stays in a [PcmRingBuffer] so the words that woke Live Talk reach the
+ * provider. It yields the microphone to a real call (`MODE_IN_CALL`, ringtone, another app's
+ * communication) and stops listening while other apps play media, resuming afterwards. It holds a
+ * partial wake lock only while listening.
  */
 internal class StandbyVadEngine(
     private val context: Context,
@@ -30,6 +43,8 @@ internal class StandbyVadEngine(
     private val onPaused: (reason: String?) -> Unit,
     private val keywords: List<String>? = null,
     private val additionalYield: () -> String? = { null },
+    /** `always_on` or `cold_standby`, for [EarDiagnostics] only. */
+    private val source: String = "cold_standby",
 ) {
     private val running = AtomicBoolean()
     private var thread: Thread? = null
@@ -43,7 +58,7 @@ internal class StandbyVadEngine(
     fun start() {
         if(!running.compareAndSet(false, true)) return
         lock.acquire(MAX_WAKE_LOCK_MS)
-        thread = Thread({ listen() }, "audio-live-standby").also { it.start() }
+        thread = Thread({ listen() }, "audio-ear-capture").also { it.start() }
     }
 
     /** Stops listening and discards any pending wake audio. */
@@ -65,11 +80,12 @@ internal class StandbyVadEngine(
         return buffer?.take() ?: throw AudioFailure("WAKE_CAPTURE_EXPIRED","Wake audio was interrupted; say the wake word again")
     }
 
+    /** Stops the reader; its exit drains the queue into a pending wake command and ends inference. */
     private fun stopCapture(): Boolean {
         running.set(false)
         runCatching { activeRecorder?.stop() }
         val worker=thread
-        if(worker!=null && worker!==Thread.currentThread()) { worker.interrupt();runCatching { worker.join(1000) } }
+        if(worker!=null && worker!==Thread.currentThread()) { worker.interrupt();runCatching { worker.join(STOP_JOIN_MS) } }
         val released=worker?.isAlive!=true
         if(released)thread=null
         runCatching { if(lock.isHeld)lock.release() }
@@ -84,25 +100,29 @@ internal class StandbyVadEngine(
         else -> null
     }
 
+    /** Reader thread: owns the recorder, never runs a model. */
     private fun listen() {
-        val vad = try {
-            Vad(null, VadModelConfig(SileroVadModelConfig(model.path, 0.5f, 0.25f, 0.25f, WINDOW, 10f), TenVadModelConfig(), 16000, 1, "cpu", false))
-        } catch(error: Throwable) {
-            Log.w("AudioLive", "standby vad unavailable ${error.javaClass.simpleName}")
-            running.set(false); runCatching { if(lock.isHeld) lock.release() }; onPaused("VAD_UNAVAILABLE"); return
-        }
-        val ring = PcmRingBuffer()
-        val detector = LiveStandbyPolicy.WakeDetector(WINDOW * 1000 / 16000)
-        val keywordGate = KeywordWindow()
-        var kws: StandbyKeywordSpotter? = null
-        val bytes = ByteArray(WINDOW * 2)
-        val samples = FloatArray(WINDOW)
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+        val queue = PcmFrameQueue(QUEUE_WINDOWS)
+        val failure = AtomicReference<String?>()
+        val ready = CountDownLatch(1)
+        val readerDone = AtomicBoolean()
+        val inference = Thread({ infer(queue, ready, readerDone, failure) }, "audio-ear-infer").also { it.start() }
         var recorder: AudioRecord? = null
         var paused: String? = null
         var renewed = System.currentTimeMillis()
+        val timestamp = AudioTimestamp()
+        var framesRead = 0L
+        var lagBaseline = -1L
+        var checkedAt = 0L
+        var droppedSeen = 0L
+        val bytes = ByteArray(WINDOW * 2)
         try {
-            if(keywords != null) kws = StandbyKeywordSpotter(ModelResources.root(context), keywords, context.cacheDir)
+            // Models load before the microphone opens, so loading never counts as dropped audio.
+            if(!ready.await(MODEL_LOAD_MS, TimeUnit.MILLISECONDS)) throw AudioFailure("KWS_UNAVAILABLE", "Wake model did not load")
+            failure.get()?.let { throw AudioFailure(it, "Wake model unavailable") }
             while(running.get()) {
+                failure.get()?.let { throw AudioFailure(it, "Wake inference failed") }
                 val reason = yieldReason()
                 if(reason != null) {
                     if(wakeBuffer!=null) { wakeBuffer?.invalidate();break }
@@ -112,9 +132,11 @@ internal class StandbyVadEngine(
                 if(!lock.isHeld || System.currentTimeMillis() - renewed >= RENEW_MS) { renewed = System.currentTimeMillis(); lock.acquire(MAX_WAKE_LOCK_MS) }
                 if(paused != null) { paused = null; onPaused(null) }
                 val capture = recorder ?: AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, maxOf(WINDOW * 8, AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT))).also {
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(RECORD_BUFFER_BYTES, AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT))).also {
                     if(it.state != AudioRecord.STATE_INITIALIZED) { it.release(); throw AudioFailure("CAPTURE_FAILED", "Standby microphone could not start") }
-                    recorder = it; activeRecorder = it; if(!running.get()) throw InterruptedException(); it.startRecording(); ring.clear(); detector.reset(); vad.reset(); keywordGate.reset(); kws?.reset()
+                    recorder = it; activeRecorder = it; if(!running.get()) throw InterruptedException(); it.startRecording(); queue.reset()
+                    framesRead = 0L; lagBaseline = -1L; checkedAt = System.currentTimeMillis()
+                    EarDiagnostics.captureStarted(source)
                 }
                 if(capture.activeRecordingConfiguration?.isClientSilenced == true)
                     throw AudioFailure("CAPTURE_FAILED","Standby microphone is silenced")
@@ -125,13 +147,80 @@ internal class StandbyVadEngine(
                     if(count < 0) throw AudioFailure("CAPTURE_FAILED", "Standby microphone failed")
                     read += count
                 }
-                val pending=wakeBuffer
-                if(pending!=null) {
-                    if(read>0 && !pending.append(bytes,read-read%2))break
-                    if(!running.get())break
+                if(read > 0) queue.push(bytes, read - read % 2)
+                framesRead += read / 2
+                val now = System.currentTimeMillis()
+                if(now - checkedAt >= HEALTH_CHECK_MS) {
+                    checkedAt = now
+                    if(queue.dropped > droppedSeen) {
+                        EarDiagnostics.dropped(queue.dropped - droppedSeen, queue.highWater)
+                        Log.w("AudioLive", "ear source=$source dropped=${queue.dropped - droppedSeen} queueHighWater=${queue.highWater}")
+                        droppedSeen = queue.dropped
+                    } else EarDiagnostics.queueDepth(queue.highWater)
+                    // Frames the HAL captured but this client never read mean the record buffer overflowed.
+                    if(capture.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                        val lag = timestamp.framePosition - framesRead
+                        if(lagBaseline < 0) lagBaseline = lag
+                        else if(lag - lagBaseline > capture.bufferSizeInFrames) {
+                            EarDiagnostics.overrun(); lagBaseline = lag
+                            Log.w("AudioLive", "ear source=$source record overrun")
+                        }
+                    }
+                }
+            }
+            // Inference stops the loop when it fails; report that like a capture failure.
+            failure.get()?.let { throw AudioFailure(it, "Wake inference failed") }
+        } catch(_: InterruptedException) {
+        } catch(error: Throwable) {
+            val code = (error as? AudioFailure)?.code ?: "CAPTURE_FAILED"
+            Log.w("AudioLive", "standby listen failure=$code")
+            EarDiagnostics.captureFailed(code)
+            wakeBuffer?.invalidate();running.set(false); onPaused(code)
+        } finally {
+            running.set(false)
+            recorder?.let { runCatching { it.stop() }; it.release() }
+            activeRecorder = null
+            // Inference appends every queued window to a pending wake command, then exits. [stop]
+            // interrupts this thread to break a sleep; clear that so the join below really waits.
+            Thread.interrupted()
+            readerDone.set(true); queue.wake()
+            runCatching { inference.join(INFER_JOIN_MS) }
+            if(inference.isAlive) { inference.interrupt(); wakeBuffer?.invalidate() }
+            runCatching { if(lock.isHeld) lock.release() }
+        }
+    }
+
+    /** Inference thread: VAD, keyword decoding and the wake decision. */
+    private fun infer(queue: PcmFrameQueue, ready: CountDownLatch, readerDone: AtomicBoolean, failure: AtomicReference<String?>) {
+        val vad = try {
+            Vad(null, VadModelConfig(SileroVadModelConfig(model.path, 0.5f, 0.25f, 0.25f, WINDOW, 10f), TenVadModelConfig(), 16000, 1, "cpu", false))
+        } catch(error: Throwable) {
+            Log.w("AudioLive", "standby vad unavailable ${error.javaClass.simpleName}")
+            failure.set("VAD_UNAVAILABLE"); ready.countDown(); return
+        }
+        var kws: StandbyKeywordSpotter? = null
+        try {
+            if(keywords != null) kws = try { StandbyKeywordSpotter(ModelResources.root(context), keywords, context.cacheDir) } catch(error: Throwable) {
+                Log.w("AudioLive", "standby kws unavailable ${error.javaClass.simpleName}")
+                failure.set("KWS_UNAVAILABLE"); return
+            }
+            ready.countDown()
+            val ring = PcmRingBuffer()
+            val detector = LiveStandbyPolicy.WakeDetector(WINDOW * 1000 / 16000)
+            val keywordGate = KeywordWindow()
+            val samples = FloatArray(WINDOW)
+            while(true) {
+                val frame = queue.take(TAKE_WAIT_MS)
+                if(frame == null) { if(readerDone.get()) break; continue }
+                if(frame.reset) { ring.clear(); detector.reset(); vad.reset(); keywordGate.reset(); kws?.reset(); continue }
+                val pending = wakeBuffer
+                if(pending != null) {
+                    // A hole in the command, or more than the buffer holds, fails the wake instead of sending part of it.
+                    if(frame.gapBefore || !pending.append(frame.data, frame.count)) { pending.invalidate(); running.set(false) }
                     continue
                 }
-                if(!running.get()) break
+                if(!running.get() || frame.count < WINDOW * 2) continue
+                val bytes = frame.data
                 ring.write(bytes)
                 var sum = 0.0
                 for(i in 0 until WINDOW) {
@@ -140,34 +229,39 @@ internal class StandbyVadEngine(
                 }
                 val probability = vad.compute(samples)
                 val rms = sqrt(sum / WINDOW)
+                val speech = probability >= LiveStandbyPolicy.WakeDetector.SPEECH_PROBABILITY && rms >= LiveStandbyPolicy.WakeDetector.NEAR_FIELD_RMS
+                EarDiagnostics.window(speech)
                 val hit = if(kws == null) detector.accept(probability, rms) else {
-                    when(keywordGate.next(probability >= LiveStandbyPolicy.WakeDetector.SPEECH_PROBABILITY &&
-                            rms >= LiveStandbyPolicy.WakeDetector.NEAR_FIELD_RMS)) {
+                    val began = System.nanoTime()
+                    val feed = keywordGate.next(speech)
+                    val matched = when(feed) {
                         KeywordWindow.Feed.Skip -> false
-                        KeywordWindow.Feed.Start -> kws.accept(ring.snapshot().let { it.copyOfRange(maxOf(0,it.size-20_480),it.size) }.toSamples())
+                        KeywordWindow.Feed.Start -> { EarDiagnostics.keywordWindow(); kws.accept(ring.snapshot().let { it.copyOfRange(maxOf(0,it.size-KEYWORD_PREROLL_BYTES),it.size) }.toSamples()) }
                         KeywordWindow.Feed.Continue -> kws.accept(samples)
-                        KeywordWindow.Feed.Reset -> kws.accept(samples).also { kws.reset() }
+                        KeywordWindow.Feed.Reset -> kws.accept(samples).also { if(!it) EarDiagnostics.keywordMiss(); kws.reset() }
                     }
+                    if(feed != KeywordWindow.Feed.Skip && System.nanoTime() - began > SLOW_DECODE_NS) EarDiagnostics.keywordSlow()
+                    if(matched) { keywordGate.reset(); kws.reset() }
+                    matched
                 }
                 if(hit && running.get() && yieldReason() == null) {
                     // Continue a bounded local capture while the provider connects. The Live driver
                     // claims the buffer and releases this microphone before starting its AEC route.
                     val prefix=ring.snapshot()
                     wakeBuffer=WakeAudioBuffer(prefix)
+                    EarDiagnostics.hit(source, kws != null, System.currentTimeMillis())
+                    Log.i("AudioLive", "ear source=$source wake hit keyword=${kws != null}")
                     onWake(prefix)
                 }
             }
         } catch(_: InterruptedException) {
         } catch(error: Throwable) {
-            Log.w("AudioLive", "standby listen failure=${(error as? AudioFailure)?.code ?: error.javaClass.simpleName}")
-            wakeBuffer?.invalidate();running.set(false); onPaused((error as? AudioFailure)?.code ?: "CAPTURE_FAILED")
-        } finally {
+            failure.compareAndSet(null, (error as? AudioFailure)?.code ?: "CAPTURE_FAILED")
             running.set(false)
-            recorder?.let { runCatching { it.stop() }; it.release() }
-            activeRecorder = null
+        } finally {
+            ready.countDown()
             runCatching { kws?.close() }
             runCatching { vad.release() }
-            runCatching { if(lock.isHeld) lock.release() }
         }
     }
 
@@ -182,5 +276,19 @@ internal class StandbyVadEngine(
         /** The listener renews this lease every [RENEW_MS]; the cap keeps a stuck listener from holding the CPU. */
         const val MAX_WAKE_LOCK_MS = 5L * 60 * 1000
         const val RENEW_MS = 60_000L
+        /** Two seconds of 16 kHz PCM16 in the record buffer: a screen-off scheduling gap no longer overflows it. */
+        const val RECORD_BUFFER_BYTES = 16000 * 2 * 2
+        /** Two seconds of 32 ms windows between the reader and inference. */
+        const val QUEUE_WINDOWS = 64
+        /** Audio fed to the keyword spotter when speech starts (640 ms before the first speech window). */
+        const val KEYWORD_PREROLL_BYTES = 20_480
+        const val TAKE_WAIT_MS = 100L
+        const val MODEL_LOAD_MS = 15_000L
+        /** The reader waits this long for inference to drain; [stop] waits a little longer for the reader. */
+        const val INFER_JOIN_MS = 1_500L
+        const val STOP_JOIN_MS = 2_500L
+        const val HEALTH_CHECK_MS = 1_000L
+        /** One keyword decode slower than its own audio (the 640 ms start feed) means inference is falling behind. */
+        const val SLOW_DECODE_NS = 640_000_000L
     }
 }

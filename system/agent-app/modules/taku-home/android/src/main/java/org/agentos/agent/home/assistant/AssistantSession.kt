@@ -551,10 +551,15 @@ class AssistantSession private constructor(private val context: Context, private
     connectLiveTalk()
   }
 
-  /** A fresh local wake starts without a chat or history. Only the signed audio engine may call it. */
+  /**
+   * The audio engine heard the wake word and already started Live Talk [engineSession] itself; this
+   * attaches a fresh conversation (no chat, no history) for captions and tool calls. Only the signed
+   * audio engine may call it; a repeated call for the same session is a no-op.
+   */
   private var wakeSession: String? = null
-  fun wakeLiveTalk(token: String) {
-    if (!token.matches(Regex("wake-[0-9a-f-]{36}"))) throw AssistantException("INVALID_ARGUMENT", "Invalid wake token")
+  fun attachLiveTalk(engineSession: String) {
+    if (!engineSession.matches(Regex("audio-[0-9]{1,18}"))) throw AssistantException("INVALID_ARGUMENT", "Invalid session id")
+    if (live.attachedTo(engineSession)) return
     if (live.snapshot?.let { it.open && it.lifecycle !in setOf("failed","disconnected") } == true || voice.state.value.listening)
       throw AssistantException("VOICE_BUSY", "Voice is already active")
     live.close()
@@ -564,8 +569,8 @@ class AssistantSession private constructor(private val context: Context, private
     val current = live.snapshot ?: throw AssistantException("SESSION_CHANGED", "Wake session unavailable")
     wakeSession=current.sessionId
     live.refreshLock()
-    // No activity launch or video capture. The existing engine FGS owns the microphone.
-    live.connect(current.sessionId, token)
+    // No activity launch or video capture. The engine's own foreground service owns the microphone.
+    live.connect(current.sessionId, attachTo = engineSession)
   }
 
   /** Power-key toggle: no activity, no existing chat/history, and no duplicate pending start. */

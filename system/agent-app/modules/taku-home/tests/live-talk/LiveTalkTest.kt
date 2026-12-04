@@ -38,18 +38,18 @@ fun main() {
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
   val talk = LiveTalk(Context(), scope, LiveTalkDelivery(), {}, {})
 
-  // Always-on wake opens a new conversation without history or video, even locked.
+  // Always-on wake attaches a new conversation (no history, no video) to the engine's session, even locked.
   org.agentos.agent.home.ScreenState.isUsable=false
   talk.begin(null)
   talk.refreshLock()
-  talk.connect(talk.snapshot!!.sessionId,"wake-00000000-0000-0000-0000-000000000000")
+  talk.connect(talk.snapshot!!.sessionId,attachTo="audio-3")
   AudioClient.latest.listener.connected()
-  val wake=AudioClient.latest.calls.last { it.method=="audio.session.open" }
-  check(wake.params.getString("requestKey").startsWith("wake-") && wake.params.getString("video")=="none")
-  check(wake.params.getJSONArray("history").length()==0 && talk.snapshot!!.lockScreenMode)
+  val wake=AudioClient.latest.calls.last { it.method=="audio.session.attach" }
+  check(wake.params.getString("sessionId")=="audio-3" && AudioClient.latest.calls.none { it.method=="audio.session.open" })
+  check(talk.snapshot!!.lockScreenMode && talk.snapshot!!.video.source=="none")
   talk.close()
   org.agentos.agent.home.ScreenState.isUsable=true
-  println("PASS keyword wake: fresh headless session has no history or video in locked mode")
+  println("PASS keyword wake: fresh headless session attaches without history or video in locked mode")
 
   // CON-477: MOSS-Live reconnects inside the Audio Engine. Live Talk shows its `reconnecting` phase
   // while staying active, and an engine close (its retries used up) is final: no second retry layer.

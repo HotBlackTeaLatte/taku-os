@@ -109,5 +109,36 @@ fun main() {
     check(talk.snapshot!!.threadId == "thread-parallel") { "a bound conversation is never replaced" }
     talk.close()
     println("PASS M2: bindThread after connect, early request awaits the shared conversation, no duplicate thread")
+
+    // Wake word: the engine already runs the session; Live Talk attaches to it instead of opening one.
+    talk.begin(null, entry = "always_on_wake")
+    talk.connect(talk.snapshot!!.sessionId, attachTo = "audio-7")
+    val woken = AudioClient.latest
+    check(woken.promotions == 0) { "an attached wake session keeps the engine's own foreground service" }
+    check(talk.attachedTo("audio-7") && !talk.attachedTo("audio-8")) { "attach target is known for idempotent repeats" }
+    woken.listener.connected()
+    check(woken.calls.none { it.method == "audio.session.open" }) { "no second session is opened" }
+    val attach = woken.calls.single { it.method == "audio.session.attach" }
+    check(attach.params.getString("sessionId") == "audio-7" && attach.params.length() == 1) { "attach names only the engine session: ${attach.params}" }
+    woken.listener.event(JSONObject().put("type", "response").put("id", attach.id).put("ok", true).put("result",
+      JSONObject().put("sessionId", "engine").put("profileId", "moss-live")).toString())
+    check(talk.snapshot!!.provider == "moss-live" && talk.snapshot!!.video.source == "none")
+    // Replayed events from before the attach drive the same state as live ones.
+    liveEvent(woken, JSONObject().put("kind", "Mic").put("muted", false))
+    liveEvent(woken, JSONObject().put("kind", "Connection").put("phase", "connected").put("timings", engineTimings(true)))
+    check(talk.snapshot!!.lifecycle == "active") { "attached wake session is active: ${talk.snapshot!!.lifecycle}" }
+    talk.close()
+    check(!talk.attachedTo("audio-7"))
+    // A wake session that ended before Live Talk reached it fails the attach like a refused open.
+    talk.begin(null, entry = "always_on_wake")
+    talk.connect(talk.snapshot!!.sessionId, attachTo = "audio-9")
+    val late = AudioClient.latest
+    late.listener.connected()
+    val lateAttach = late.calls.single { it.method == "audio.session.attach" }
+    late.listener.event(JSONObject().put("type", "response").put("id", lateAttach.id).put("ok", false)
+      .put("error", JSONObject().put("code", "SESSION_NOT_FOUND")).toString())
+    check(talk.snapshot!!.lifecycle in setOf("failed", "disconnected") && talk.snapshot!!.error == "SESSION_NOT_FOUND") { "late attach: ${talk.snapshot}" }
+    talk.close()
+    println("PASS wake attach: Live Talk attaches to the engine's wake session without opening or promoting")
   } finally { talk.close(); scope.cancel() }
 }

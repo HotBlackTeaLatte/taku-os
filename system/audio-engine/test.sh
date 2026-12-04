@@ -34,6 +34,11 @@ PY
 "$JDK/bin/java" -cp system/audio-engine/out/tests/moss.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.MossWireProtocolTestKt
 "$JDK/bin/java" -cp system/audio-engine/out/tests/moss.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.AudioParametersLiveTestKt
 "$JDK/bin/java" -cp system/audio-engine/out/tests/moss.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.StandbyVadBufferTestKt
+# Ear: reader/inference queue, restore decision, hit cue, front-end counters, presets and wake attach.
+"$KOTLINC" system/audio-engine/contract/org/agentos/audio/*.kt system/audio-engine/src/org/agentos/audio/Ear.kt \
+  system/audio-engine/src/org/agentos/audio/LiveStandbyPolicy.kt system/audio-engine/tests/EarTest.kt \
+  -classpath system/audio-engine/out/tests/json-20240303.jar -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/ear.jar
+"$JDK/bin/java" -cp system/audio-engine/out/tests/ear.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.EarTestKt
 # Live/wake transition log: ring, dedupe, restart readback (Context is linked, never called).
 "$KOTLINC" system/audio-engine/src/org/agentos/audio/LiveTransitionLog.kt system/audio-engine/tests/LiveTransitionLogTest.kt \
   -classpath system/audio-engine/out/tests/json-20240303.jar:"$ANDROID_JAR" -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/transition-log.jar
@@ -74,6 +79,6 @@ LIVE_HTTP_CP="system/audio-engine/out/network/okhttp-4.12.0.jar:system/audio-eng
 "$KOTLINC" system/audio-engine/tests/open-access/*.kt \
   system/audio-engine/contract/org/agentos/audio/AudioContract.kt system/audio-engine/src/org/agentos/audio/AudioOpenAccessProvider.kt \
   system/audio-engine/src/org/agentos/audio/AudioSettings.kt system/audio-engine/src/org/agentos/audio/LiveStandbyPolicy.kt \
-  system/audio-engine/src/org/agentos/audio/LiveProactivePolicy.kt system/audio-engine/src/org/agentos/audio/DictationPolicy.kt \
+  system/audio-engine/src/org/agentos/audio/LiveProactivePolicy.kt system/audio-engine/src/org/agentos/audio/DictationPolicy.kt system/audio-engine/src/org/agentos/audio/Ear.kt \
   -classpath system/audio-engine/out/tests/json-20240303.jar -include-runtime -jvm-target 17 -nowarn -d system/audio-engine/out/tests/open-access.jar
 "$JDK/bin/java" -cp system/audio-engine/out/tests/open-access.jar:system/audio-engine/out/tests/json-20240303.jar org.agentos.audio.AudioOpenAccessProviderTestKt

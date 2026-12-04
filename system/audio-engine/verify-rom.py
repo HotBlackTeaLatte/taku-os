@@ -17,6 +17,7 @@ spec.loader.exec_module(rom)
 APK = 'SYSTEM_EXT/priv-app/TakuAudioEngine/TakuAudioEngine.apk'
 POLICY = 'SYSTEM_EXT/etc/permissions/privapp-permissions-org.agentos.audio.xml'
 ASSISTANT_POLICY = 'SYSTEM_EXT/etc/permissions/privapp-permissions-org.agentos.assistant.audio.xml'
+POWER_SAVE = 'SYSTEM_EXT/etc/sysconfig/taku-audio-power-save.xml'
 MODEL_PREFIX = 'SYSTEM_EXT/etc/taku-audio/models/'
 
 
@@ -40,6 +41,8 @@ def verify(read, names, lock, aapt2=None):
         raise ValueError('Missing or extra ROM model files')
     if read(ASSISTANT_POLICY) != (HERE / 'permissions/org.agentos.assistant.audio.xml').read_bytes():
         raise ValueError('Assistant audio routing permission policy differs')
+    if read(POWER_SAVE) != (HERE / 'permissions/taku-audio-power-save.xml').read_bytes():
+        raise ValueError('Wake/Live Doze exemption differs')
     policy = read(POLICY)
     if policy != (HERE / 'permissions/org.agentos.audio.xml').read_bytes():
         raise ValueError('Audio privileges differ from the approved six permissions')

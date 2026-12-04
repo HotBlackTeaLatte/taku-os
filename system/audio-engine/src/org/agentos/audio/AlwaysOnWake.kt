@@ -6,9 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 
-/** Only a deliberate, unlocked enable arms the current service lifetime. No boot receiver. */
+/**
+ * Only a deliberate, unlocked enable arms wake listening. The arm survives the engine process within
+ * one boot ([EarStore], restored by the service); a reboot needs a new enable ([EarBootReceiver] only
+ * reminds the user, it never opens the microphone).
+ */
 internal object AlwaysOnWake {
     const val START = "org.agentos.audio.WAKE_START"
+    /** The service restarting an arm it restored after its process died (self-sent). */
+    const val RESTORE = "org.agentos.audio.WAKE_RESTORE"
     const val STOP = "org.agentos.audio.WAKE_STOP"
     const val PAUSE = "org.agentos.audio.WAKE_PAUSE"
     const val RESUME = "org.agentos.audio.WAKE_RESUME"

@@ -74,4 +74,23 @@ fun main() {
     check(answer.getBoolean("ok") && EngineConfig.requests.last().get("dwellMs") == 5000) { "whole-valued decimal normalised to an integer" }
     check(AudioSettings.decode(proactive("style" to "off")) == AudioSettingsCommand.ConfigureLiveProactive(style = "off"))
     println("PASS AudioOpenAccessProviderTest: configureLiveProactive is gated by taku.control and validated before the broker")
+
+    // `live` / `ear`: the wake front-end counters, under the same caller rule; unknown views are refused.
+    fun live(uid: Int, arg: String?): JSONObject {
+        Binder.caller = uid
+        return JSONObject(provider.call("live", arg, null).getString("result")!!)
+    }
+    EarDiagnostics.clear()
+    EarDiagnostics.hit("always_on", true, 99L)
+    permissions.allowed = false
+    answer = live(thirdParty, "ear")
+    check(!answer.getBoolean("ok") && answer.getString("code") == "PERMISSION_DENIED") { "ear needs taku.control: $answer" }
+    permissions.allowed = true
+    answer = live(thirdParty, "ear")
+    check(answer.getBoolean("ok")) { "granted caller reads ear: $answer" }
+    val ear = answer.getJSONObject("result")
+    check(ear.getJSONObject("ear").getJSONObject("wake").getLong("hits") == 1L && ear.getJSONObject("wake").has("state")) { "ear counters and wake state: $ear" }
+    check(live(2000, "transitions").getJSONObject("result").has("wake")) { "transitions view unchanged" }
+    for (arg in listOf(null, "", "counters")) check(live(2000, arg).getString("code") == "INVALID_ARGUMENT") { "unknown live view $arg" }
+    println("PASS AudioOpenAccessProviderTest: live ear exposes wake front-end counters behind taku.control")
 }

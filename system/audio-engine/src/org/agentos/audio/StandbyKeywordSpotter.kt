@@ -21,7 +21,8 @@ internal class StandbyKeywordSpotter(base: File, keywords: List<String>, cache: 
                 modelConfig=OnlineModelConfig(transducer=OnlineTransducerModelConfig(
                     encoder=File(dir,"encoder.onnx").path, decoder=File(dir,"decoder.onnx").path,
                     joiner=File(dir,"joiner.onnx").path), tokens=File(dir,"tokens.txt").path,
-                    modelType="zipformer2", numThreads=1), keywordsFile=file.path))
+                    modelType="zipformer2", numThreads=1), keywordsFile=file.path,
+                keywordsScore=WakeKeywords.SCORE, keywordsThreshold=WakeKeywords.THRESHOLD))
             stream=try { spotter.createStream() } catch(error: Throwable) { spotter.release(); throw error }
         } finally { file.delete() }
     }

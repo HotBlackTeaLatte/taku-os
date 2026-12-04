@@ -118,6 +118,9 @@
  <string name="audio_wake_state_title">Taku · wake word</string>
  <string name="audio_wake_state_channel">Wake word listening</string>
  <string name="audio_wake_state_stop">Stop</string>
+ <string name="audio_wake_state_rearm_channel">Wake word reminders</string>
+ <string name="audio_wake_state_rearm_title">Hey Taku is off after restart</string>
+ <string name="audio_wake_state_rearm_text">Tap to turn wake word listening back on</string>
  <string name="audio_home_proactive">Proactive remarks</string>
  <string name="audio_home_proactive_value">Proactive remarks: %1$s</string>
  <string name="audio_home_proactive_off">Off</string>
