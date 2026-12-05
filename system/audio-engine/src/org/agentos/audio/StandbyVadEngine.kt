@@ -182,9 +182,16 @@ internal class StandbyVadEngine(
             activeRecorder = null
             // Inference appends every queued window to a pending wake command, then exits. [stop]
             // interrupts this thread to break a sleep; clear that so the join below really waits.
+            // The recorder stop can end the loop before that interrupt is delivered, so it may also
+            // arrive during the join: keep waiting, or a complete wake command is thrown away.
             Thread.interrupted()
             readerDone.set(true); queue.wake()
-            runCatching { inference.join(INFER_JOIN_MS) }
+            val joinDeadline = System.nanoTime() + INFER_JOIN_MS * 1_000_000L
+            while(inference.isAlive) {
+                val left = (joinDeadline - System.nanoTime()) / 1_000_000L
+                if(left <= 0L) break
+                try { inference.join(left) } catch(_: InterruptedException) { }
+            }
             if(inference.isAlive) { inference.interrupt(); wakeBuffer?.invalidate() }
             runCatching { if(lock.isHeld) lock.release() }
         }
